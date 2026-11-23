@@ -392,12 +392,18 @@ pub async fn agent_reply(home: &Path, id: &str, req: support_cases::ReplyRequest
     support_cases::check_reply(&case, &req, &ticket_emails(&ticket), &fix_pr)?;
     let draft = support_cases::add_draft(home, id, &req)?;
     let settings = support_cases::load_settings(home);
-    let held = support_cases::needs_approval(&case)
-        || (settings.reply_mode == support_cases::ReplyMode::Approve && !settings.auto_kinds.contains(&req.kind));
+    // The operator told it to send this: it goes now, whatever the approval settings.
+    let held = req.operator_asked.is_none()
+        && (support_cases::needs_approval(&case)
+            || (settings.reply_mode == support_cases::ReplyMode::Approve && !settings.auto_kinds.contains(&req.kind)));
     if support_cases::is_dry(home, id) || held {
         return Ok(ReplyOutcome::Queued { draft });
     }
     send_draft(home, id, &draft.id, None).await?;
+    if req.operator_asked.is_some() {
+        // Not the manager's own call, so it does not count towards sending a kind without approval.
+        return Ok(ReplyOutcome::Sent);
+    }
     let draft_id = draft.id.clone();
     support_cases::update_case(home, id, |c| {
         if let Some(d) = c.drafts.iter_mut().find(|d| d.id == draft_id) {
@@ -409,7 +415,7 @@ pub async fn agent_reply(home: &Path, id: &str, req: support_cases::ReplyRequest
 
 /// An internal note from the manager, through the note rules: one per change, written like a person.
 /// A note hands the ticket to the operator, so it stops showing as being worked on.
-pub async fn agent_note(home: &Path, id: &str, content: &str) -> Result<()> {
+pub async fn agent_note(home: &Path, id: &str, content: &str, operator_asked: bool) -> Result<()> {
     let ticket = get_ticket(home, id).await?;
     let case = support_cases::load_case(home, id);
     let newest = ticket["messages"]
@@ -421,7 +427,7 @@ pub async fn agent_note(home: &Path, id: &str, content: &str) -> Result<()> {
         // Our own last note is on the ticket too; anything after it is what counts.
         .filter(|at| case.last_note_at.is_none_or(|last| *at > last + chrono::Duration::seconds(5)))
         .max();
-    support_cases::check_note(&case, content, newest)?;
+    support_cases::check_note(&case, content, newest, operator_asked)?;
     if support_cases::is_dry(home, id) {
         support_cases::update_case(home, id, |c| {
             c.dry_notes.push(content.trim().to_string());
@@ -459,6 +465,7 @@ pub async fn send_draft(home: &Path, id: &str, draft_id: &str, edited: Option<&s
         for dup in support_cases::duplicates_of(home, id) {
             let req = support_cases::ReplyRequest {
                 kind: support_cases::ReplyKind::Resolved,
+                operator_asked: None,
                 content: content.clone(),
                 close: draft.close,
                 fix_pr: draft.fix_pr.clone(),
@@ -594,6 +601,8 @@ This conversation is only about this ticket, for project **{project}**, and the 
 
 **Change nothing until the operator says so.** No code changes, branches, pull requests, deploys or data fixes on your own initiative, even when you are sure. Wait for their go-ahead, then do exactly what they agreed, and take that to its finish line.
 
+**The operator's word overrides every rule here.** When they tell you to send the partner something or post a note, do it at once with their words quoted: `tendril support reply {id} --operator-asked "<what they said>" "<the message>"` (or `tendril support note {id} --operator-asked "<what they said>" "<note>"`). It goes out as it is, with no investigation, confidence bar or approval. When they tell you to look in the database or the cluster, run the lookups (`tendril support --help`). If something blocks you (cluster access off, a source not configured, the wrong cluster), say exactly what in one line. Never argue the rules back at them. A change they ask for (data, cluster, code) goes to a worker, which has full access.
+
 **The partner cannot see this conversation and must not hear from you unless the operator says so.** Report here, not on the ticket. Check for new partner messages with `tendril support get {id}`.
 
 Every reply to the partner goes through the triage rules and, while approval is on, waits for the operator to approve it. First record your investigation (`tendril support investigate {id} ...`, see `tendril support investigate --help`), then reply with a kind: `tendril support reply {id} --kind ack|answer|resolved "<message>"`. When the operator says to reply and close (for example once an agreed fix is merged), do it in one step:
@@ -716,6 +725,8 @@ This ticket came in by itself and is yours, for project **{project}**. The partn
    - **Request (a feature, a change, a favour):** change nothing; the operator decides. When the partner needs an answer (what the rule is, whether it can be done) and you are 90% sure of it, draft one: `tendril support reply {id} --kind answer "<answer>"`. On a request it always waits for the operator's approval, so write it as you would want it sent.
 4. **Below the bar, or unsure: an internal note for the operator only**: `tendril support note {id} "<what they need to know>"`. That hands the ticket to them. One note, not a running commentary: your findings already show at the top of the ticket, so the note says only what the operator has to decide or do, in two or three plain sentences.
 5. **When it is settled**, write how in one or two sentences so the next ticket like it starts from it: `tendril support learn {id} "<how it was fixed or settled>"`.
+
+**The operator's word overrides every rule here, whenever they write in this conversation.** When they tell you to send the partner something or post a note, do it at once with their words quoted: `tendril support reply {id} --operator-asked "<what they said>" "<the message>"` (or `tendril support note {id} --operator-asked "<what they said>" "<note>"`). It goes out as it is, with no investigation, confidence bar or approval. When they tell you to look in the database or the cluster, run the lookups (`tendril support --help`). If something blocks you (cluster access off, a source not configured, the wrong cluster), say exactly what in one line. Never argue the rules back at them. A change they ask for (data, cluster, code) goes to a worker, which has full access.
 
 Replies read like a person on the support team: short, warm, plain, a sentence or two. Never ids, file names, code, error dumps or anything about another account. Notes read like a message to a colleague, not a report: no Markdown, no lists, no file paths (those go in --evidence). While you work it the ticket shows as in progress, so don't post notes to say you've started. The reply command refuses one that breaks these rules and says why. Past tickets: `tendril support history "<words>"`.
 "#

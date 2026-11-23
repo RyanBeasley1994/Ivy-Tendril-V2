@@ -340,6 +340,9 @@ pub struct Draft {
     /// Sent by the manager on its own, not approved by the operator.
     #[serde(default)]
     pub auto: bool,
+    /// What the operator said when they told the manager to send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator_asked: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -598,6 +601,9 @@ pub type FixPrLookup<'a> = &'a dyn Fn(&str) -> Result<FixPr>;
 #[derive(Debug, Clone)]
 pub struct ReplyRequest {
     pub kind: ReplyKind,
+    /// The operator told the manager to send this, in these words. Their word overrides the triage
+    /// rules: no investigation, confidence or category is asked for, and it goes out at once.
+    pub operator_asked: Option<String>,
     pub content: String,
     pub close: bool,
     pub fix_pr: Option<String>,
@@ -607,6 +613,10 @@ pub struct ReplyRequest {
 /// Why `request` may not go to the partner on `case`, or `Ok` when it may.
 pub fn check_reply(case: &Case, request: &ReplyRequest, allowed_emails: &[String], fix_pr: FixPrLookup) -> Result<()> {
     let refuse = |why: String| Err(TendrilError::Validation(why));
+    if request.operator_asked.is_some() {
+        // The operator's own instruction: send what they asked for, as they asked.
+        return if request.content.trim().is_empty() { refuse("Write the reply.".into()) } else { Ok(()) };
+    }
     let Some(inv) = &case.investigation else {
         return refuse(
             "Investigate first: run your read-only lookups, then record what you found with `tendril support investigate`. No reply goes out before that.".into(),
@@ -711,8 +721,11 @@ pub fn style_problems(content: &str, max_chars: usize) -> Vec<String> {
 
 /// Whether the manager may leave an internal note now. One note per change on the ticket: when its
 /// last note is still the newest thing on it, a second only clutters the thread.
-pub fn check_note(case: &Case, content: &str, newest_other_message: Option<DateTime<Utc>>) -> Result<()> {
+pub fn check_note(case: &Case, content: &str, newest_other_message: Option<DateTime<Utc>>, operator_asked: bool) -> Result<()> {
     let refuse = |why: String| Err(TendrilError::Validation(why));
+    if operator_asked {
+        return if content.trim().is_empty() { refuse("Write the note.".into()) } else { Ok(()) };
+    }
     if let Some(last) = case.last_note_at {
         if newest_other_message.is_none_or(|at| at <= last) {
             return refuse(
@@ -743,6 +756,7 @@ pub fn add_draft(home: &Path, ticket: &str, request: &ReplyRequest) -> Result<Dr
         state: DraftState::Pending,
         decided_at: None,
         auto: false,
+        operator_asked: request.operator_asked.clone(),
     };
     let saved = draft.clone();
     update_case(home, ticket, |c| {
@@ -1099,6 +1113,18 @@ mod tests {
     }
 
     #[test]
+    fn the_operators_word_skips_the_triage_rules() {
+        let none: FixPrLookup = &|_| panic!("no lookup");
+        // Nothing investigated: a reply of the manager's own is refused, one the operator asked for goes.
+        let case = Case::default();
+        assert!(check_reply(&case, &reply(ReplyKind::Answer, "Your gold leverage is now 1:20."), &[], none).is_err());
+        let asked = ReplyRequest { operator_asked: Some("tell James it's done".into()), ..reply(ReplyKind::Answer, "Your gold leverage is now 1:20.") };
+        assert!(check_reply(&case, &asked, &[], none).is_ok());
+        let empty = ReplyRequest { operator_asked: Some("send it".into()), ..reply(ReplyKind::Answer, "  ") };
+        assert!(check_reply(&case, &empty, &[], none).is_err());
+    }
+
+    #[test]
     fn decisions_teach_tone_and_suggest_auto_after_a_run_of_unchanged_approvals() {
         let home = tempfile::tempdir().unwrap();
         let draft = |content: &str, state| Draft {
@@ -1112,6 +1138,7 @@ mod tests {
             state,
             decided_at: None,
             auto: false,
+            operator_asked: None,
         };
         for _ in 0..9 {
             record_decision(home.path(), "t", &draft("We're on it.", DraftState::Sent), "We're on it.");
@@ -1127,10 +1154,11 @@ mod tests {
     #[test]
     fn one_note_per_change_on_the_ticket() {
         let mut c = case(Category::Bug, 80, 1);
-        assert!(check_note(&c, "Bigger than a micro fix, so it's yours. A worker has the cause.", None).is_ok());
+        assert!(check_note(&c, "Bigger than a micro fix, so it's yours. A worker has the cause.", None, false).is_ok());
         c.last_note_at = Some(Utc::now() - chrono::Duration::minutes(5));
-        assert!(check_note(&c, "Still looking.", None).is_err(), "nothing happened since the last note");
-        assert!(check_note(&c, "They replied with a screenshot; it's the same bug.", Some(Utc::now())).is_ok());
+        assert!(check_note(&c, "Still looking.", None, false).is_err(), "nothing happened since the last note");
+        assert!(check_note(&c, "Still looking.", None, true).is_ok(), "the operator asked for it");
+        assert!(check_note(&c, "They replied with a screenshot; it's the same bug.", Some(Utc::now()), false).is_ok());
     }
 
     #[test]
@@ -1145,7 +1173,7 @@ mod tests {
     }
 
     fn reply(kind: ReplyKind, content: &str) -> ReplyRequest {
-        ReplyRequest { kind, content: content.into(), close: false, fix_pr: None, test: None }
+        ReplyRequest { kind, operator_asked: None, content: content.into(), close: false, fix_pr: None, test: None }
     }
 
     fn no_pr(_: &str) -> Result<FixPr> {

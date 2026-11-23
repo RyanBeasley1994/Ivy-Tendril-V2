@@ -55,10 +55,19 @@ pub enum SupportCommands {
         /// Same as `tendril support note`.
         #[arg(long)]
         internal: bool,
+        /// The operator told you to send this: quote their words. Skips the triage rules and approval.
+        #[arg(long, value_name = "THEIR_WORDS")]
+        operator_asked: Option<String>,
     },
 
     #[command(about = "An internal note on a ticket: only the team sees it")]
-    Note { id: String, message: String },
+    Note {
+        id: String,
+        message: String,
+        /// The operator told you to post this: quote their words. Skips the one-note rule.
+        #[arg(long, value_name = "THEIR_WORDS")]
+        operator_asked: Option<String>,
+    },
 
     #[command(about = "Move a ticket: PENDING, OPEN, IN_PROGRESS, AWAITING_REPLY, RESOLVED or CLOSED")]
     Status { id: String, status: String },
@@ -279,18 +288,24 @@ pub async fn handle_support_command(cmd: SupportCommands, home: &Path) -> anyhow
                 }
             }
         }
-        SupportCommands::Reply { id, message, kind, fix_pr, test, close, internal } => {
+        SupportCommands::Reply { id, message, kind, fix_pr, test, close, internal, operator_asked } => {
             if internal {
-                support::agent_note(home, &id, &message).await?;
+                support::agent_note(home, &id, &message, operator_asked.is_some()).await?;
                 println!("Internal note posted on {id}.");
                 return Ok(());
             }
-            let kind = kind.ok_or_else(|| anyhow::anyhow!("Say what kind of reply this is: --kind ack, answer or resolved"))?;
-            let req = reply_request(&kind, message, fix_pr, test, close);
+            // A message the operator asked for needs no kind: it is theirs, not a triage reply.
+            let kind = match (kind, &operator_asked) {
+                (Some(k), _) => k,
+                (None, Some(_)) => "answer".to_string(),
+                (None, None) => anyhow::bail!("Say what kind of reply this is: --kind ack, answer or resolved"),
+            };
+            let mut req = reply_request(&kind, message, fix_pr, test, close);
+            req.operator_asked = operator_asked.map(|w| w.trim().to_string()).filter(|w| !w.is_empty());
             print_outcome(&id, support::agent_reply(home, &id, req).await?);
         }
-        SupportCommands::Note { id, message } => {
-            support::agent_note(home, &id, &message).await?;
+        SupportCommands::Note { id, message, operator_asked } => {
+            support::agent_note(home, &id, &message, operator_asked.is_some()).await?;
             println!("Internal note posted on {id}.");
         }
         SupportCommands::Status { id, status } => {
@@ -460,7 +475,7 @@ fn reply_request(kind: &str, content: String, fix_pr: Option<String>, test: Opti
         "answer" => ReplyKind::Answer,
         _ => ReplyKind::Resolved,
     };
-    ReplyRequest { kind, content, close, fix_pr, test }
+    ReplyRequest { kind, operator_asked: None, content, close, fix_pr, test }
 }
 
 fn print_outcome(id: &str, outcome: ReplyOutcome) {
