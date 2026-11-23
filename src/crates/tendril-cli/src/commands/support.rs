@@ -336,7 +336,8 @@ pub async fn handle_support_command(cmd: SupportCommands, home: &Path) -> anyhow
                 "Investigation recorded on {id} ({} lookups logged). {}",
                 case.lookups.len(),
                 match category {
-                    Category::Request => "It is a request: send no reply.",
+                    Category::Request if confidence < support_cases::ANSWER_CONFIDENCE => "It is a request, and below 90%: write an internal note, not a reply.",
+                    Category::Request => "It is a request: you may draft an answer with --kind answer, and it waits for the operator's approval.",
                     _ if confidence < support_cases::ANSWER_CONFIDENCE => "Below 90%: write an internal note, not a reply.",
                     _ => "You may reply within the rules.",
                 }

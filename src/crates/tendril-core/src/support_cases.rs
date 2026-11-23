@@ -613,9 +613,6 @@ pub fn check_reply(case: &Case, request: &ReplyRequest, allowed_emails: &[String
         );
     };
     let note = "Write your findings as an internal note for the operator instead (`tendril support note`).";
-    if inv.category == Category::Request {
-        return refuse(format!("This ticket is a request, and requests get no reply. {note}"));
-    }
     if case.lookups.is_empty() && inv.evidence.is_empty() {
         return refuse(format!(
             "Your investigation cites no evidence: no lookups were run on this ticket and none were listed with --evidence. {note}"
@@ -628,8 +625,11 @@ pub fn check_reply(case: &Case, request: &ReplyRequest, allowed_emails: &[String
         ReplyKind::Ack if inv.category != Category::Bug => {
             return refuse("Only a bug gets a \"we're looking into it\" reply.".into());
         }
-        ReplyKind::Answer if inv.category != Category::Question => {
-            return refuse("Only a question gets an answer. A bug gets --kind ack, then --kind resolved once fixed.".into());
+        // A request (a change, a feature, a favour) may be answered too, saying what the rule is or
+        // whether it can be done; `needs_approval` then holds it for the operator whatever the reply
+        // mode, because what a request is told is the operator's call.
+        ReplyKind::Answer if !matches!(inv.category, Category::Question | Category::Request) => {
+            return refuse("Only a question or a request gets an answer. A bug gets --kind ack, then --kind resolved once fixed.".into());
         }
         ReplyKind::Answer if inv.confidence < ANSWER_CONFIDENCE => {
             return refuse(format!(
@@ -679,6 +679,12 @@ pub fn check_reply(case: &Case, request: &ReplyRequest, allowed_emails: &[String
         return refuse(format!("That doesn't read like a person wrote it: {}.", problems.join("; ")));
     }
     Ok(())
+}
+
+/// Whether a reply must wait for the operator even when replies would otherwise go out by themselves
+/// (`ReplyMode::Auto`, or a kind in `auto_kinds`): every reply on a request does.
+pub fn needs_approval(case: &Case) -> bool {
+    case.investigation.as_ref().is_some_and(|i| i.category == Category::Request)
 }
 
 /// A reply to a partner is a couple of sentences, the way a person on the support team writes.
@@ -1157,11 +1163,16 @@ mod tests {
     }
 
     #[test]
-    fn answers_need_ninety_percent_and_requests_get_nothing() {
+    fn answers_need_ninety_percent_and_a_request_is_answered_only_with_approval() {
         let answer = reply(ReplyKind::Answer, "Payouts are processed within two working days.");
         assert!(check_reply(&case(Category::Question, 89, 1), &answer, &[], &no_pr).unwrap_err().to_string().contains("90%"));
         assert!(check_reply(&case(Category::Question, 90, 1), &answer, &[], &no_pr).is_ok());
-        assert!(check_reply(&case(Category::Request, 100, 1), &answer, &[], &no_pr).unwrap_err().to_string().contains("no reply"));
+        // A request may be answered, at the same bar, and that answer always waits for the operator.
+        let request = case(Category::Request, 95, 1);
+        assert!(check_reply(&request, &answer, &[], &no_pr).is_ok());
+        assert!(check_reply(&case(Category::Request, 80, 1), &answer, &[], &no_pr).unwrap_err().to_string().contains("90%"));
+        assert!(check_reply(&request, &reply(ReplyKind::Ack, "We're looking into it now."), &[], &no_pr).is_err());
+        assert!(needs_approval(&request) && !needs_approval(&case(Category::Question, 95, 1)));
     }
 
     #[test]

@@ -470,11 +470,18 @@ export const TicketPanel: React.FC<{
   onMinimize?: (ticket: DockedTicket) => void;
   /** Opens the ticket on the Support page. */
   onExpand?: () => void;
-}> = ({ id, projects, onClose, onChanged, variant = "side", onMinimize, onExpand }) => {
+  /** Which side to open on: the ticket, or its manager chat. */
+  initialView?: "ticket" | "manager";
+  onViewChange?: (view: "ticket" | "manager") => void;
+}> = ({ id, projects, onClose, onChanged, variant = "side", onMinimize, onExpand, initialView, onViewChange }) => {
   const [ticket, setTicket] = React.useState<TicketDetail | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [mode, setMode] = React.useState<"reply" | "close">("reply");
-  const [view, setView] = React.useState<"ticket" | "manager">("ticket");
+  const [view, setViewState] = React.useState<"ticket" | "manager">(initialView ?? "ticket");
+  const setView = (next: "ticket" | "manager") => {
+    setViewState(next);
+    onViewChange?.(next);
+  };
   const [loads, setLoads] = React.useState(0);
   const [drySession, setDrySession] = React.useState<string | null>(null);
   const bottom = React.useRef<HTMLDivElement>(null);
@@ -561,7 +568,7 @@ export const TicketPanel: React.FC<{
         {onMinimize && ticket && (
           <IconButton
             label="Minimise to a bubble"
-            onClick={() => onMinimize({ id, subject: ticket.subject, partner: ticket.partner?.name })}
+            onClick={() => onMinimize({ kind: "ticket", id, subject: ticket.subject, partner: ticket.partner?.name, view })}
           >
             <Minus className="size-4" aria-hidden="true" />
           </IconButton>

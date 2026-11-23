@@ -1,5 +1,5 @@
 import React from "react";
-import { ArrowLeft, Box, Brain, GitBranch, GitPullRequest, History, Network, Plus, SquareTerminal, X } from "lucide-react";
+import { ArrowLeft, Box, Brain, GitBranch, GitPullRequest, History, Minus, Network, Plus, SquareTerminal, X } from "lucide-react";
 import {
   cn,
   DropdownMenu,
@@ -13,14 +13,22 @@ import { bridge } from "../../api/bridge";
 import { openUrl } from "../../utils/opener";
 import { usePortForwards } from "../../api/portForwards";
 import { chatStore } from "../../state/chatStore";
+import { supportDock } from "../../state/supportDock";
 import { recordRecentProject } from "../../state/recentProjects";
 import { useManagerActivity } from "../../state/managerActivity";
 import { subscribeProjectIntent, takeProjectIntent, type ProjectTab } from "../../state/projectIntent";
 import { isLiveMission, projectStatus } from "../../utils/projectStatus";
 import { formatAge } from "../../utils/commandCenter";
-import type { ChatMessage } from "../../types/chat";
 import { Card, Dot, GhostButton, Label, Pill, PrimaryButton, Seg, type Tone } from "../../components/page/kit";
 import { ChatView } from "../ChatView";
+import {
+  isManagerNote,
+  MANAGER_COMMANDS,
+  MANAGER_PROMPTS,
+  rememberedTab,
+  rememberTab,
+  subscribeManagerTabRequests,
+} from "./managerChat";
 import { useMissions } from "./ProjectsHomeView";
 import { MissionGraph, MissionRun } from "./MissionRun";
 import { ModelsPanel } from "./ModelsPanel";
@@ -706,41 +714,6 @@ const MemoryPanel: React.FC<{ project: ProjectSummary }> = ({ project }) => {
 
 /* ------------------------------------------------------------- manager chat */
 
-/** What is worth asking a project manager, in place of the generic chat's suggestions. */
-const MANAGER_PROMPTS = [
-  { label: "What's the state of things?", prompt: "Give me a quick status: what's running, what's stuck, and what needs me." },
-  { label: "What should we build next?", prompt: "Looking at this project, what are the most valuable next things to build? Suggest three and recommend one." },
-  { label: "Check my open PRs", prompt: "Check my open pull requests and their CI. Fix anything that's red by delegating it, and tell me what you did." },
-  { label: "Tidy up the repo", prompt: "Look for stale branches, old worktrees and finished missions that can be cleaned up, and tell me what you'd remove." },
-];
-
-const MANAGER_COMMANDS = [{ name: "/clear", description: "Start the conversation over" }];
-
-/**
- * Only the operator and the manager talk here. Everything the daemon sends (the briefing, patrols,
- * wake-ups, worker reports) is for the manager, and its `[quiet]` answers to those are not news.
- */
-const isManagerNote = (m: ChatMessage): boolean =>
-  m.role === "system" ||
-  (m.role === "assistant" && /^`?\[quiet\]/i.test(m.content.trim()));
-
-/** The tab picked last on each project, so coming back opens the same one. A convenience only. */
-const ACTIVE_TAB_KEY = "forge.managerTab.";
-const rememberTab = (project: string, tab: string) => {
-  try {
-    localStorage.setItem(ACTIVE_TAB_KEY + project, tab);
-  } catch {
-    /* storage unavailable: the main manager opens next time */
-  }
-};
-const rememberedTab = (project: string): string | null => {
-  try {
-    return localStorage.getItem(ACTIVE_TAB_KEY + project);
-  } catch {
-    return null;
-  }
-};
-
 /** A tab's "working" dot. It listens to the chat store itself, so a streaming reply re-renders only it. */
 const WorkingDot: React.FC<{ session: string }> = ({ session }) => {
   const working = React.useSyncExternalStore(
@@ -820,6 +793,29 @@ const ManagerChat: React.FC<{
       live = false;
     };
   }, [project.name, show]);
+
+  // A floating manager's expand button asking for one of this project's managers.
+  React.useEffect(
+    () =>
+      subscribeManagerTabRequests(({ project: p, tab }) => {
+        if (p !== project.name || !mainId) return;
+        const target = tabs.find((t) => t.id === tab && !t.closedAt);
+        if (target) void show(target.id, target.sessionId);
+        else if (tab === "main") void show("main", mainId);
+      }),
+    [project.name, mainId, tabs, show],
+  );
+
+  const minimise = () => {
+    if (!sessionId) return;
+    supportDock.dock({
+      kind: "manager",
+      id: sessionId,
+      project: project.name,
+      tab: activeTab ? activeTab.id : "main",
+      title: activeTab ? activeTab.title : "Main",
+    });
+  };
 
   const addTab = async () => {
     if (busy) return;
@@ -980,6 +976,7 @@ const ManagerChat: React.FC<{
         >
           <Plus className="size-3.5" aria-hidden="true" />
         </button>
+        <span className="ml-auto" />
         {closedTabs.length > 0 && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -987,7 +984,7 @@ const ManagerChat: React.FC<{
                 type="button"
                 aria-label="Closed managers"
                 title="Reopen a closed manager"
-                className="mb-1 ml-auto grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="mb-1 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
               >
                 <History className="size-3.5" aria-hidden="true" />
               </button>
@@ -1004,6 +1001,16 @@ const ManagerChat: React.FC<{
             </DropdownMenuContent>
           </DropdownMenu>
         )}
+        <button
+          type="button"
+          aria-label="Minimise this manager"
+          title="Minimise to a bubble: it floats in the corner on every page"
+          data-testid="manager-minimise"
+          onClick={minimise}
+          className="mb-1 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          <Minus className="size-3.5" aria-hidden="true" />
+        </button>
       </div>
       <ChatView
         key={sessionId ?? "main"}

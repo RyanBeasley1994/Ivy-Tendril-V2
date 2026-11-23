@@ -142,8 +142,14 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
     }
 }
 
+/// Where a project's agents keep notes and findings: on the daemon's machine, beside the project's
+/// other Tendril files, and in no repository, so nothing there is ever committed or pushed.
+pub fn notes_dir(tendril_home: &Path, project: &str) -> PathBuf {
+    tendril_core::config::get_project_root_dir(tendril_home, project).join("Notes")
+}
+
 /// What the worker is told around the manager's instruction.
-fn worker_prompt(project: &str, dir: &Path, branch: Option<&str>, own_worktree: bool, instruction: &str) -> String {
+fn worker_prompt(project: &str, dir: &Path, notes: &Path, branch: Option<&str>, own_worktree: bool, instruction: &str) -> String {
     let place = match (branch, own_worktree) {
         (Some(b), true) => format!("`{}`, a git worktree made for this task on its own branch `{b}`", dir.display()),
         (Some(b), false) => format!("`{}`, on branch `{b}`", dir.display()),
@@ -156,9 +162,15 @@ You are working in {place}. Stay in it: do not change files outside it, do not s
 or open a pull request unless the task says to.\n\n\
 # The task\n{instruction}\n\n\
 # Finishing\n\
-Check your work the way the task asks, or the quickest honest way if it does not say (build it, run the tests it touches). \
-Commit what you changed with a clear message. Then end with a short report, a few lines at most: what you changed, how you \
-checked it and what the check showed, and anything you did not do or are not sure of. Say plainly if you could not do it."
+# Notes and findings\n\
+Notes, findings and write-ups go in `{notes}`, a folder on this machine outside every repository: name the file for the \
+date and subject (`2026-11-21-sure-leverage-daily-reset.md`) and say its path in your report. Never put them in the \
+repository, never commit them. If the task only asks you to find something out (investigate, check, look up, trace), \
+change nothing in the repository and commit nothing.\n\n\
+When you did change code, check your work the way the task asks, or the quickest honest way if it does not say (build it, \
+run the tests it touches), and commit it with a clear message. Then end with a short report, a few lines at most: what you changed, how you \
+checked it and what the check showed, and anything you did not do or are not sure of. Say plainly if you could not do it.",
+        notes = notes.display(),
     )
 }
 
@@ -244,7 +256,9 @@ pub async fn start(
         stopped: None,
         manager_session,
     };
-    let prompt = worker_prompt(project, &dir, task.branch.as_deref(), own_worktree, instruction);
+    let notes = notes_dir(&state.tendril_home, project);
+    let _ = std::fs::create_dir_all(&notes);
+    let prompt = worker_prompt(project, &dir, &notes, task.branch.as_deref(), own_worktree, instruction);
     if let Err(e) = run_turn(state, &task, &prompt).await {
         // Nothing ran, so nothing can be lost: take the worktree and branch made a moment ago back out.
         if own_worktree {
@@ -323,6 +337,21 @@ fn leftovers(task: &Task) -> Leftovers {
     Leftovers { commits, uncommitted }
 }
 
+/// A task in a worktree made for it that left nothing behind (a look-up, an investigation): its
+/// worktree and branch hold nothing, so they are removed as soon as it stops instead of piling up.
+pub fn tidied_away(task: &Task, left: &Leftovers) -> bool {
+    task.own_worktree && left.commits == 0 && left.uncommitted == 0
+}
+
+/// Takes an empty task's worktree and branch out. Nothing is lost: it committed nothing and left no file.
+fn remove_empty(task: &Task) {
+    let repo = Path::new(&task.repo);
+    let _ = run_git(&["worktree", "remove", "--force", &task.dir], repo);
+    if let Some(branch) = &task.branch {
+        let _ = run_git(&["branch", "-D", branch], repo);
+    }
+}
+
 /// The message a manager is woken with when a task's worker stops.
 pub fn finished_message(task: &Task, report: &str, left: &Leftovers) -> String {
     let report = report.trim();
@@ -338,11 +367,20 @@ pub fn finished_message(task: &Task, report: &str, left: &Leftovers) -> String {
         Some(b) => format!("on branch `{b}` in `{}`", task.dir),
         None => format!("in `{}`", task.dir),
     };
-    let warn = if left.uncommitted > 0 { " Uncommitted work is not finished work." } else { "" };
     let stopped = match &task.stopped {
         Some(why) => format!(" It did not finish: it was stopped ({why}). What it left may be half done."),
         None => String::new(),
     };
+    if tidied_away(task, left) {
+        return format!(
+            "Task {id} \"{title}\" has stopped.{stopped} Its worker's report:\n\n{report}\n\n\
+It changed nothing, so its worktree and branch were removed: the report is the whole result. A report is a claim: check it \
+answers what you asked. If it does not, start a new task.",
+            id = task.id,
+            title = task.title,
+        );
+    }
+    let warn = if left.uncommitted > 0 { " Uncommitted work is not finished work." } else { "" };
     let clean = if task.own_worktree {
         format!(
             " If it is right, push the branch and open its pull request as your standing orders say (or leave it for the pull request the rest of the request goes into); remove its worktree with `tendril manager task-clean --project \"{}\" {}` once it is pushed.",
@@ -432,11 +470,21 @@ pub async fn report_finished(state: &AppState) {
             .and_then(|s| s.messages.iter().rev().find(|m| m.role == "assistant").map(|m| m.content.clone()))
             .unwrap_or_default();
         let for_git = task.clone();
-        let left = tokio::task::spawn_blocking(move || leftovers(&for_git)).await.unwrap_or_default();
+        let left = tokio::task::spawn_blocking(move || {
+            let left = leftovers(&for_git);
+            if tidied_away(&for_git, &left) {
+                remove_empty(&for_git);
+            }
+            left
+        })
+        .await
+        .unwrap_or_default();
         {
             let _guard = FILE_LOCK.lock().await;
             let mut file = read(&state.tendril_home);
-            if let Some(t) = file.tasks.iter_mut().find(|t| t.id == task.id) {
+            if tidied_away(&task, &left) {
+                file.tasks.retain(|t| t.id != task.id);
+            } else if let Some(t) = file.tasks.iter_mut().find(|t| t.id == task.id) {
                 t.finished_at = Some(chrono::Utc::now().to_rfc3339());
             }
             write(&state.tendril_home, &file);
@@ -677,11 +725,12 @@ mod tests {
 
     #[test]
     fn the_worker_is_told_where_it_is_and_how_to_finish() {
-        let text = worker_prompt("Acme", Path::new("/w"), Some("b"), true, "Rename --foo to --bar");
+        let text = worker_prompt("Acme", Path::new("/w"), Path::new("/home/Projects/Acme/Notes"), Some("b"), true, "Rename --foo to --bar");
         assert!(text.contains("Rename --foo to --bar"));
         assert!(text.contains("own branch `b`"));
         assert!(text.contains("do not push, merge"));
-        assert!(text.contains("Commit what you changed"));
+        assert!(text.contains("commit it with a clear message"));
+        assert!(text.contains("go in `/home/Projects/Acme/Notes`") && text.contains("never commit them"), "{text}");
     }
 
     #[test]
@@ -696,8 +745,13 @@ mod tests {
         // A worker that was cut off says nothing, and the manager is told so rather than shown a blank.
         let cut = finished_message(&task("ab12", false), "  ", &Leftovers::default());
         assert!(cut.contains("it said nothing") && !cut.contains("task-clean"), "{cut}");
+        // A look-up that changed nothing has had its worktree and branch removed already.
+        let looked = finished_message(&task("ab12", true), "The groups are G1 and G2.", &Leftovers::default());
+        assert!(looked.contains("worktree and branch were removed") && !looked.contains("task-clean") && !looked.contains("--continue"), "{looked}");
+        assert!(!tidied_away(&task("ab12", false), &Leftovers::default()), "a directory not made for it is left alone");
+        assert!(!tidied_away(&task("ab12", true), &Leftovers { commits: 1, uncommitted: 0 }));
         // A long report is clipped.
-        let long = finished_message(&task("ab12", true), &"x".repeat(5000), &Leftovers::default());
+        let long = finished_message(&task("ab12", true), &"x".repeat(5000), &Leftovers { commits: 1, uncommitted: 0 });
         assert!(long.len() < 3000);
     }
 

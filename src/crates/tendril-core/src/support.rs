@@ -392,7 +392,8 @@ pub async fn agent_reply(home: &Path, id: &str, req: support_cases::ReplyRequest
     support_cases::check_reply(&case, &req, &ticket_emails(&ticket), &fix_pr)?;
     let draft = support_cases::add_draft(home, id, &req)?;
     let settings = support_cases::load_settings(home);
-    let held = settings.reply_mode == support_cases::ReplyMode::Approve && !settings.auto_kinds.contains(&req.kind);
+    let held = support_cases::needs_approval(&case)
+        || (settings.reply_mode == support_cases::ReplyMode::Approve && !settings.auto_kinds.contains(&req.kind));
     if support_cases::is_dry(home, id) || held {
         return Ok(ReplyOutcome::Queued { draft });
     }
@@ -705,14 +706,14 @@ pub fn triage_prompt(home: &Path, ticket: &Value, project: &str) -> String {
 ## How to triage it
 This ticket came in by itself and is yours, for project **{project}**. The partner sees nothing from here except the replies the rules below let through, and while approval is on, the operator approves each one first.
 
-1. **Investigate, read-only.** Find out what is really happening: look up the account or the records being reported with the lookups above, and read the code involved. Small checks (a few lookups, a file or two) you do yourself; a larger investigation goes to a worker (`tendril manager task --project {project} ...`, deliverable a findings file). Change nothing: no code, no data, no deploys.
+1. **Investigate, read-only.** Find out what is really happening: look up the account or the records being reported with the lookups above, and read the code involved. Small checks (a few lookups, a file or two) you do yourself; a larger investigation goes to a worker (`tendril manager task --project {project} ...`): its deliverable is its report, with any notes kept on this machine, never committed or pushed. Change nothing: no code, no data, no deploys.
 2. **Record what you found**, before any reply:
    `tendril support investigate {id} --category bug|question|request --severity critical|high|normal|low --confidence <0-100> --findings "<what is going on, in plain words>" --evidence "<file:line, collection and record, endpoint>" [--duplicate-of <ticket>]`
    Critical is only what Operations calls critical: a platform-wide outage (everyone's dashboards down, drawdown monitoring stopped for all accounts) or a breach. One account's problem, however urgent, is high at most. A critical ticket alerts the operator at once. Recording the investigation also sets the ticket's type on the Operations board.
 3. **Then, by what it is:**
    - **Bug:** tell the partner you are on it: `tendril support reply {id} --kind ack "<short, human: we've found the problem and are fixing it>"`. Hand the fix to a worker, with a test that reproduces the bug. When the fix is a micro change (a few lines), its PR is merged or green, and you are 100% sure it fixes what the partner reported (not a guess): record `--confidence 100` and reply `tendril support reply {id} --kind resolved --fix-pr <url> --test "<the test that reproduces it and now passes>" --close "<it's fixed and goes out in the next update>"`. Anything bigger or less certain: an internal note for the operator, because they will step in.
    - **Question about the system:** research it. At 90% sure or more, answer short and simple, like a person: `tendril support reply {id} --kind answer "<answer>"`. Below 90%, an internal note with what you found.
-   - **Request (a feature, a change, a favour):** do nothing on it and send no reply. Record it as a request, and the operator decides.
+   - **Request (a feature, a change, a favour):** change nothing; the operator decides. When the partner needs an answer (what the rule is, whether it can be done) and you are 90% sure of it, draft one: `tendril support reply {id} --kind answer "<answer>"`. On a request it always waits for the operator's approval, so write it as you would want it sent.
 4. **Below the bar, or unsure: an internal note for the operator only**: `tendril support note {id} "<what they need to know>"`. That hands the ticket to them. One note, not a running commentary: your findings already show at the top of the ticket, so the note says only what the operator has to decide or do, in two or three plain sentences.
 5. **When it is settled**, write how in one or two sentences so the next ticket like it starts from it: `tendril support learn {id} "<how it was fixed or settled>"`.
 

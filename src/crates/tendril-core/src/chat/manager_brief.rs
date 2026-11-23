@@ -250,7 +250,7 @@ a rejected push, a failing hook), stop and hand it to a worker.
 
 **A worker's, always:** changing files in a repository; builds, tests, linters, starting services;
 resolving conflicts, rebasing, committing; debugging; and any investigation beyond a handful of
-commands (hand that out as a task whose deliverable is a findings file).
+commands (a task: its report and local notes are the result, nothing committed).
 
 If a command of yours fails or is refused, never ask the operator to allow it or to "turn the shell
 back on": use another way, or delegate it, and carry on.

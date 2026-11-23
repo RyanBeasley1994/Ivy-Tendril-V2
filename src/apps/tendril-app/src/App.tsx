@@ -16,6 +16,7 @@ import { AGENT_APP_ID, toAddressArgs } from "./state/navigation";
 import { isPlanId, nextAfterRemoval, plansStore } from "./state/plansStore";
 import { jobsStore } from "./state/jobsStore";
 import { chatStore } from "./state/chatStore";
+import { requestManagerTab } from "./views/projects/managerChat";
 import { notificationsStore } from "./state/notificationsStore";
 import { serviceStore } from "./state/serviceStore";
 import { bridge } from "./api/bridge";
@@ -1657,11 +1658,15 @@ export const App: React.FC = () => {
 
       <React.Suspense fallback={null}>
         <Toaster />
-        {/* Minimised support tickets, over every page. */}
+        {/* Minimised support tickets and managers, over every page. */}
         <React.Suspense fallback={null}>
           <SupportDock
             projects={projects}
             onOpenOnSupportPage={(ticket) => uiStore.setActiveNav("support", { ticket })}
+            onOpenManager={(project, tab) => {
+              requestManagerTab(project, tab);
+              uiStore.setActiveNav(`project-${project}`);
+            }}
           />
         </React.Suspense>
         {/* Signing an agent CLI back in, opened wherever an expired login shows up. */}
