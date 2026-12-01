@@ -49,6 +49,7 @@ async fn pass(state: &Arc<AppState>) -> Result<(), String> {
     let settings = support_cases::load_settings(home);
     let tickets = support::list_tickets(home, false).await.map_err(|e| e.to_string())?;
     let tickets = tickets["tickets"].as_array().cloned().unwrap_or_default();
+    learn_voice(home, &tickets).await;
 
     let project = settings
         .manager_project
@@ -169,6 +170,45 @@ async fn triage(state: &Arc<AppState>, project: &str, id: &str) {
         let case = support_cases::load_case(home, id);
         alert(state, &support_cases::load_settings(home), &ticket, &case).await;
     }
+}
+
+/// Keeps the operator's voice (`support_cases::Voice`) current: what they write to partners in
+/// Operations is what the manager's replies copy. Past tickets are read once; after that a ticket is
+/// read again only when the team was the last to write on it and that message is new.
+async fn learn_voice(home: &std::path::Path, open: &[Value]) {
+    let me = support::status(home).user_name;
+    let voice = support_cases::load_voice(home);
+    let mut tickets: Vec<Value> = open.to_vec();
+    if !voice.backfilled {
+        if let Ok(all) = support::list_tickets(home, true).await {
+            tickets = all["tickets"].as_array().cloned().unwrap_or_default();
+        }
+    }
+    let mut seen = Vec::new();
+    let mut samples = Vec::new();
+    for t in &tickets {
+        let Some(id) = t["id"].as_str() else { continue };
+        let print = fingerprint(&t["lastMessage"]);
+        let team_wrote = t["lastMessage"]["authorType"].as_str().is_some_and(|a| a != "PARTNER");
+        let fresh = voice.seen.get(id) != Some(&print);
+        // The backfill reads every ticket; after it, only ones the team just wrote on.
+        if fresh && (team_wrote || !voice.backfilled) {
+            if let Ok(full) = support::get_ticket(home, id).await {
+                samples.extend(support_cases::operator_messages(home, &full, me.as_deref()));
+            }
+        }
+        if fresh {
+            seen.push((id.to_string(), print));
+        }
+    }
+    if seen.is_empty() && voice.backfilled {
+        return;
+    }
+    let _ = support_cases::update_voice(home, |v| {
+        v.backfilled = true;
+        v.seen.extend(seen);
+        support_cases::add_voice(v, samples);
+    });
 }
 
 fn partner(ticket: &Value) -> &str {

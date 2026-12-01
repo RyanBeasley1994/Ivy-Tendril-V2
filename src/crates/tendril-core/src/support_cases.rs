@@ -25,6 +25,7 @@ use crate::fs_lock::{with_file_lock, write_atomic};
 use chrono::{DateTime, Utc};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -684,11 +685,60 @@ pub fn check_reply(case: &Case, request: &ReplyRequest, allowed_emails: &[String
             problems.join("; ")
         ));
     }
-    let problems = style_problems(&request.content, REPLY_MAX_CHARS);
+    let mut problems = style_problems(&request.content, REPLY_MAX_CHARS);
+    problems.extend(canned_phrases(&request.content));
     if !problems.is_empty() {
         return refuse(format!("That doesn't read like a person wrote it: {}.", problems.join("; ")));
     }
     Ok(())
+}
+
+/// Stock support-desk lines no mate would write. A reply goes out under the operator's name to people
+/// they know, so these give it away as a bot.
+const CANNED: &[&str] = &[
+    "thank you for reaching out",
+    "thanks for reaching out",
+    "thank you for contacting",
+    "thank you for your patience",
+    "we appreciate your patience",
+    "apologize for any inconvenience",
+    "apologise for any inconvenience",
+    "apologies for any inconvenience",
+    "sorry for any inconvenience",
+    "for the inconvenience",
+    "please don't hesitate",
+    "please do not hesitate",
+    "feel free to reach out",
+    "i hope this helps",
+    "hope this helps!",
+    "i understand your frustration",
+    "i understand how frustrating",
+    "rest assured",
+    "kind regards",
+    "best regards",
+    "warm regards",
+    "we value your",
+    "great question",
+    "i'd be happy to help",
+    "i would be happy to help",
+    "happy to assist",
+    "thank you for bringing this",
+    "thanks for bringing this",
+    "our team is actively",
+    "is actively investigating",
+];
+
+/// The stock phrases in `content` that make it read like a support bot rather than the operator.
+pub fn canned_phrases(content: &str) -> Vec<String> {
+    let text = content.to_lowercase().replace('\u{2019}', "'");
+    let found: Vec<&str> = CANNED.iter().copied().filter(|p| text.contains(p)).collect();
+    if found.is_empty() {
+        return Vec::new();
+    }
+    vec![format!(
+        "drop the support-desk lines (\"{}\"); say it the way the operator would to a mate",
+        found.join("\", \"")
+    )]
 }
 
 /// Whether a reply must wait for the operator even when replies would otherwise go out by themselves
@@ -887,6 +937,109 @@ pub fn render_rewrites(home: &Path, limit: usize) -> String {
         .filter(|d| d.edited)
         .take(limit)
         .filter_map(|d| Some(format!("- You wrote: \"{}\"\n  They sent: \"{}\"\n", d.drafted.as_deref()?.trim(), d.sent.as_deref()?.trim())))
+        .collect()
+}
+
+/* --------------------------------------------------------- the operator's voice */
+
+/// What the operator has written to partners themselves, in Operations: the voice every reply copies,
+/// since replies go out under their name to people they know. Kept in `<TendrilHome>/support-voice.json`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Voice {
+    /// The past tickets were read once for what the operator wrote on them.
+    pub backfilled: bool,
+    /// The last message already read on each ticket, so a ticket is fetched again only when it changes.
+    pub seen: std::collections::BTreeMap<String, String>,
+    pub samples: Vec<VoiceSample>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceSample {
+    pub ticket_id: String,
+    pub at: String,
+    pub text: String,
+}
+
+/// The newest samples kept; older ones drop off so the voice follows how they write now.
+const VOICE_KEEP: usize = 80;
+
+fn voice_path(home: &Path) -> PathBuf {
+    home.join("support-voice.json")
+}
+
+pub fn load_voice(home: &Path) -> Voice {
+    std::fs::read_to_string(voice_path(home)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+pub fn update_voice<T>(home: &Path, f: impl FnOnce(&mut Voice) -> T) -> Result<T> {
+    std::fs::create_dir_all(home)?;
+    let path = voice_path(home);
+    with_file_lock(&path, || {
+        let mut voice = load_voice(home);
+        let out = f(&mut voice);
+        let json = serde_json::to_string_pretty(&voice).map_err(|e| TendrilError::Other(e.to_string()))?;
+        write_atomic(&path, json.as_bytes())?;
+        Ok(out)
+    })
+}
+
+/// The partner-facing messages on `ticket` the operator wrote themselves (`me` is their name in
+/// Operations; any team member when it is unknown). Replies the manager drafted and the operator sent
+/// as written are its words, not theirs, and are left out; the ones they rewrote are theirs.
+pub fn operator_messages(home: &Path, ticket: &Value, me: Option<&str>) -> Vec<VoiceSample> {
+    let id = ticket["id"].as_str().unwrap_or_default();
+    let case = load_case(home, id);
+    let rewritten: Vec<String> = load_decisions(home)
+        .into_iter()
+        .filter(|d| d.edited && d.ticket_id == id)
+        .filter_map(|d| d.sent.map(|t| t.trim().to_string()))
+        .collect();
+    let drafted = |text: &str| {
+        case.drafts.iter().any(|d| d.content.trim() == text) && !rewritten.iter().any(|r| r == text)
+    };
+    ticket["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["authorType"].as_str().is_some_and(|t| t != "PARTNER"))
+        .filter(|m| !m["isInternal"].as_bool().unwrap_or(false))
+        .filter(|m| me.is_none_or(|me| m["authorName"].as_str() == Some(me)))
+        .filter_map(|m| {
+            let text = m["content"].as_str()?.trim();
+            (text.chars().count() >= 2 && !drafted(text)).then(|| VoiceSample {
+                ticket_id: id.to_string(),
+                at: m["createdAt"].as_str().unwrap_or_default().to_string(),
+                text: text.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Adds `samples` to the voice, once each, keeping the newest.
+pub fn add_voice(voice: &mut Voice, samples: Vec<VoiceSample>) {
+    for s in samples {
+        if !voice.samples.iter().any(|v| v.text == s.text) {
+            voice.samples.push(s);
+        }
+    }
+    voice.samples.sort_by(|a, b| a.at.cmp(&b.at));
+    let over = voice.samples.len().saturating_sub(VOICE_KEEP);
+    voice.samples.drain(..over);
+}
+
+/// The operator's latest messages to partners, for the triage brief.
+pub fn render_voice(home: &Path, limit: usize) -> String {
+    load_voice(home)
+        .samples
+        .iter()
+        .rev()
+        .take(limit)
+        .map(|s| {
+            let text: String = s.text.chars().take(400).collect();
+            format!("- \"{}\"\n", text.replace('\n', " / "))
+        })
         .collect()
 }
 
@@ -1102,6 +1255,43 @@ mod tests {
             }),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn support_desk_lines_are_refused_and_mates_talk_is_not() {
+        assert!(canned_phrases("Cheers mate, sorted that for you, give it a go now").is_empty());
+        assert!(!canned_phrases("Thank you for reaching out! We apologise for any inconvenience.").is_empty());
+        assert!(!canned_phrases("Please don\u{2019}t hesitate to ask").is_empty());
+    }
+
+    #[test]
+    fn the_voice_keeps_only_what_the_operator_wrote_themselves() {
+        let home = tempfile::tempdir().unwrap();
+        let req = ReplyRequest {
+            kind: ReplyKind::Answer,
+            operator_asked: None,
+            content: "Drafted by the manager".into(),
+            close: false,
+            fix_pr: None,
+            test: None,
+        };
+        add_draft(home.path(), "t1", &req).unwrap();
+        let ticket = serde_json::json!({
+            "id": "t1",
+            "messages": [
+                { "authorType": "PARTNER", "authorName": "Jo", "content": "dashboard's dead", "isInternal": false, "createdAt": "2026-11-01T09:00:00Z" },
+                { "authorType": "TEAM", "authorName": "Ryan", "content": "ah mate, on it now", "isInternal": false, "createdAt": "2026-11-01T09:01:00Z" },
+                { "authorType": "TEAM", "authorName": "Ryan", "content": "internal only", "isInternal": true, "createdAt": "2026-11-01T09:02:00Z" },
+                { "authorType": "TEAM", "authorName": "Sam", "content": "someone else", "isInternal": false, "createdAt": "2026-11-01T09:03:00Z" },
+                { "authorType": "TEAM", "authorName": "Ryan", "content": "Drafted by the manager", "isInternal": false, "createdAt": "2026-11-01T09:04:00Z" }
+            ]
+        });
+        let got = operator_messages(home.path(), &ticket, Some("Ryan"));
+        assert_eq!(got.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), vec!["ah mate, on it now"]);
+        let mut voice = Voice::default();
+        add_voice(&mut voice, got.clone());
+        add_voice(&mut voice, got);
+        assert_eq!(voice.samples.len(), 1);
     }
 
     #[test]

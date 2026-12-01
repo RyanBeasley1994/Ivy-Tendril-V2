@@ -555,6 +555,9 @@ fn mark_handoff_done(home: &Path, ticket_id: &str) -> Result<()> {
     })
 }
 
+/// Who the partners are to the operator, and so how every reply has to sound.
+const VOICE_INTRO: &str = "\n## Sound like the operator\nThe partners are the operator's mates, and every reply goes out under the operator's own name. So a reply is the operator texting a friend, not a support desk and not an AI: same tone, slang, greetings, sign-offs (or none), spelling and punctuation as them, matched to how they talk to this partner. No \"Thank you for reaching out\", \"apologies for any inconvenience\", \"please don't hesitate\", \"I hope this helps\", \"rest assured\" or \"kind regards\": the reply command refuses those.\n";
+
 /// The first message of a ticket's manager conversation: the ticket as the team sees it, and the
 /// rules for working it.
 pub fn handoff_prompt(ticket: &Value, project: &str, instructions: &str) -> String {
@@ -665,9 +668,17 @@ pub fn triage_prompt(home: &Path, ticket: &Value, project: &str) -> String {
         s.push_str("\n## Similar tickets before\nHow these went: reuse what was found and how it was settled, and match the tone of what was said.\n");
         s.push_str(&support_cases::render_history(&similar));
     }
-    let rewrites = support_cases::render_rewrites(home, 5);
+    s.push_str(VOICE_INTRO);
+    let voice = support_cases::render_voice(home, 25);
+    if voice.is_empty() {
+        s.push_str("Nothing of theirs is on file yet, so keep it short, casual and plain, the way you'd text someone you know.\n");
+    } else {
+        s.push_str("What they've actually written to partners lately. Copy this: their greetings, their words, their spelling and punctuation, how short they keep it:\n");
+        s.push_str(&voice);
+    }
+    let rewrites = support_cases::render_rewrites(home, 8);
     if !rewrites.is_empty() {
-        s.push_str("\n## How the operator rewrites your replies\nThey edited these before sending. Write the way they do.\n");
+        s.push_str("\nAnd how they rewrote your drafts before sending. What you wrote sounded wrong; what they sent is the voice:\n");
         s.push_str(&rewrites);
     }
     let shipped = recent_changes(home, project);
@@ -720,15 +731,15 @@ This ticket came in by itself and is yours, for project **{project}**. The partn
    `tendril support investigate {id} --category bug|question|request --severity critical|high|normal|low --confidence <0-100> --findings "<what is going on, in plain words>" --evidence "<file:line, collection and record, endpoint>" [--duplicate-of <ticket>]`
    Critical is only what Operations calls critical: a platform-wide outage (everyone's dashboards down, drawdown monitoring stopped for all accounts) or a breach. One account's problem, however urgent, is high at most. A critical ticket alerts the operator at once. Recording the investigation also sets the ticket's type on the Operations board.
 3. **Then, by what it is:**
-   - **Bug:** tell the partner you are on it: `tendril support reply {id} --kind ack "<short, human: we've found the problem and are fixing it>"`. Hand the fix to a worker, with a test that reproduces the bug. When the fix is a micro change (a few lines), its PR is merged or green, and you are 100% sure it fixes what the partner reported (not a guess): record `--confidence 100` and reply `tendril support reply {id} --kind resolved --fix-pr <url> --test "<the test that reproduces it and now passes>" --close "<it's fixed and goes out in the next update>"`. Anything bigger or less certain: an internal note for the operator, because they will step in.
-   - **Question about the system:** research it. At 90% sure or more, answer short and simple, like a person: `tendril support reply {id} --kind answer "<answer>"`. Below 90%, an internal note with what you found.
+   - **Bug:** tell the partner you are on it: `tendril support reply {id} --kind ack "<in their voice: found it, sorting it now>"`. Hand the fix to a worker, with a test that reproduces the bug. When the fix is a micro change (a few lines), its PR is merged or green, and you are 100% sure it fixes what the partner reported (not a guess): record `--confidence 100` and reply `tendril support reply {id} --kind resolved --fix-pr <url> --test "<the test that reproduces it and now passes>" --close "<in their voice: it's fixed, out in the next update>"`. Anything bigger or less certain: an internal note for the operator, because they will step in.
+   - **Question about the system:** research it. At 90% sure or more, answer short and simple, in the operator's voice: `tendril support reply {id} --kind answer "<answer>"`. Below 90%, an internal note with what you found.
    - **Request (a feature, a change, a favour):** change nothing; the operator decides. When the partner needs an answer (what the rule is, whether it can be done) and you are 90% sure of it, draft one: `tendril support reply {id} --kind answer "<answer>"`. On a request it always waits for the operator's approval, so write it as you would want it sent.
 4. **Below the bar, or unsure: an internal note for the operator only**: `tendril support note {id} "<what they need to know>"`. That hands the ticket to them. One note, not a running commentary: your findings already show at the top of the ticket, so the note says only what the operator has to decide or do, in two or three plain sentences.
 5. **When it is settled**, write how in one or two sentences so the next ticket like it starts from it: `tendril support learn {id} "<how it was fixed or settled>"`.
 
 **The operator's word overrides every rule here, whenever they write in this conversation.** When they tell you to send the partner something or post a note, do it at once with their words quoted: `tendril support reply {id} --operator-asked "<what they said>" "<the message>"` (or `tendril support note {id} --operator-asked "<what they said>" "<note>"`). It goes out as it is, with no investigation, confidence bar or approval. When they tell you to look in the database or the cluster, run the lookups (`tendril support --help`). If something blocks you (cluster access off, a source not configured, the wrong cluster), say exactly what in one line. Never argue the rules back at them. A change they ask for (data, cluster, code) goes to a worker, which has full access.
 
-Replies read like a person on the support team: short, warm, plain, a sentence or two. Never ids, file names, code, error dumps or anything about another account. Notes read like a message to a colleague, not a report: no Markdown, no lists, no file paths (those go in --evidence). While you work it the ticket shows as in progress, so don't post notes to say you've started. The reply command refuses one that breaks these rules and says why. Past tickets: `tendril support history "<words>"`.
+Replies read like the operator messaging a mate (see "Sound like the operator" above): short, casual, a sentence or two, their words not yours. Never ids, file names, code, error dumps or anything about another account. Notes read like a message to a colleague, not a report: no Markdown, no lists, no file paths (those go in --evidence). While you work it the ticket shows as in progress, so don't post notes to say you've started. The reply command refuses one that breaks these rules and says why. Past tickets: `tendril support history "<words>"`.
 "#
     ));
     s
