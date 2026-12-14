@@ -423,6 +423,8 @@ impl AppState {
                 tendril_home.clone(),
                 model_cache::enrichment_interval(enrichment_hours),
             );
+            // Asked up front so the first launch already knows which effort levels each model takes.
+            tokio::spawn(tendril_core::agents::codex_models::codex_models());
         }
 
         // `share` rather than `Arc::new`: a finished job needs a handle back to the manager to start

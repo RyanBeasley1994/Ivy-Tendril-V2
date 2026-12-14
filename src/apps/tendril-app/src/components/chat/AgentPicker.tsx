@@ -245,7 +245,9 @@ export const AgentPicker: React.FC<AgentPickerProps> = ({
     const modelName = (id: string) =>
       modelSource.find((candidate) => candidate.id === id)?.displayName ?? id;
     const effortName = (id: string) =>
-      isEffortLevelId(id) ? t(`agentPicker.effortLevels.${id}`) : id;
+      isEffortLevelId(id)
+        ? t(`agentPicker.effortLevels.${id}`)
+        : (effortSource.find((effort) => effort.id === id)?.displayName ?? id);
     const resolvedProfiles = profilesFor?.(agent.id);
     const profiles = resolvedProfiles
       ? PROFILE_TIERS.map((tier) => {

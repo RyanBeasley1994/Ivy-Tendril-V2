@@ -689,6 +689,8 @@ fn effort_label(id: &str) -> &str {
         "high" => "High",
         "xhigh" => "Extra High",
         "max" => "Max",
+        "ultra" => "Ultra",
+        "persistent" => "Persistent",
         other => other,
     }
 }

@@ -704,11 +704,16 @@ fn build_codex_spec(config: &AgentLaunchConfig) -> AgentProcessSpec {
     }
 
     if let Some(eff) = &config.effort {
-        let eff_str = match eff.to_ascii_lowercase().as_str() {
+        let requested = eff.to_ascii_lowercase();
+        let model = config.model.as_deref().unwrap_or_default();
+        let eff_str = match requested.as_str() {
+            // A level the CLI itself lists for this model (`max`, `ultra`, ...) is sent as it is.
+            level if super::codex_models::cli_lists_effort(model, level) => level,
             "low" => "low",
             "medium" => "medium",
             "high" => "high",
-            "xhigh" | "max" => "xhigh",
+            // The levels above `xhigh` that only newer models have: the top every model accepts.
+            "xhigh" | "max" | "ultra" | "persistent" => "xhigh",
             _ => "medium",
         };
         args.push("-c".to_string());
@@ -2152,7 +2157,7 @@ fn write_temp_prompt(content: &str, prefix: &str) -> Option<PathBuf> {
     Some(path)
 }
 
-fn find_on_path(binary: &str) -> Option<PathBuf> {
+pub(crate) fn find_on_path(binary: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
     for p in std::env::split_paths(&path_var) {
         let direct = p.join(binary);
