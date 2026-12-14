@@ -8,6 +8,7 @@
 use crate::chat::manager_brief::{base_manager_session_id, manager_session_id};
 use crate::missions::model::MissionState;
 use crate::missions::store::{list_missions, missions_dir};
+use crate::models::project::SandboxMode;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::path::Path;
@@ -38,6 +39,20 @@ pub fn project_of(tendril_home: &Path, session_id: &str) -> Option<String> {
     let settings = crate::config::load_config(&crate::config::get_config_path(tendril_home)).ok()?;
     let base = base_manager_session_id(session_id);
     settings.projects.iter().map(|p| p.name.clone()).find(|name| manager_session_id(name) == base)
+}
+
+/// Whether the project a manager session belongs to runs its agents without a process sandbox, which
+/// is what a project that never set one does. `false` when the project cannot be read.
+pub fn runs_unsandboxed(tendril_home: &Path, session_id: &str) -> bool {
+    let Ok(settings) = crate::config::load_config(&crate::config::get_config_path(tendril_home)) else {
+        return false;
+    };
+    let base = base_manager_session_id(session_id);
+    settings
+        .projects
+        .iter()
+        .find(|p| manager_session_id(&p.name) == base)
+        .is_some_and(|p| p.security.effective_sandbox_mode() == SandboxMode::Disabled)
 }
 
 /// The snapshot for `project`, as a prompt section.
@@ -159,5 +174,18 @@ mod tests {
         assert!(!text.contains("zz99") && !text.contains(" 7"), "{text}");
         assert!(text.contains("checks finish): 46"), "{text}");
         assert!(text.contains("min: deploy 123"), "{text}");
+    }
+
+    #[test]
+    fn a_manager_is_sandboxed_only_where_its_project_is() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(
+            crate::config::get_config_path(home.path()),
+            "projects:\n- name: Acme\n- name: Locked\n  securityPreset: Strict\n",
+        )
+        .unwrap();
+        assert!(runs_unsandboxed(home.path(), &manager_session_id("Acme")));
+        assert!(!runs_unsandboxed(home.path(), &manager_session_id("Locked")));
+        assert!(!runs_unsandboxed(home.path(), &manager_session_id("Unknown")));
     }
 }

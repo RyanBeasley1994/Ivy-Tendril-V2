@@ -229,6 +229,15 @@ impl ChatExecutionManager {
                 } else {
                     None
                 };
+                // A manager works under its project's sandbox setting, as that project's jobs do. Left
+                // unsaid, Codex sandboxes itself: confined to this turn's directory, and unable to run
+                // any command at all in a container that forbids the namespaces its sandbox needs.
+                let unsandboxed = super::super::manager_brief::is_manager_session(&s_id) && {
+                    let (home, id) = (mgr.tendril_home.clone(), s_id.clone());
+                    tokio::task::spawn_blocking(move || crate::chat::manager_snapshot::runs_unsandboxed(&home, &id))
+                        .await
+                        .unwrap_or(false)
+                };
                 // The agent this turn really starts on: the session's, unless that agent is rate limited
                 // right now and a fallback can cover for it. The session itself is not changed, so the
                 // turn after the limit resets is back on the agent the operator chose.
@@ -319,6 +328,7 @@ impl ChatExecutionManager {
                     } else {
                         Vec::new()
                     },
+                    sandbox_mode: unsandboxed.then(|| "Disabled".to_string()),
                     ..Default::default()
                 };
 
