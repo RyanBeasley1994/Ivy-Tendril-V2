@@ -38,7 +38,9 @@ use axum::http::{HeaderValue, Method};
 use axum::routing::{delete, get, post, put};
 use axum::Router;
 use std::sync::Arc;
+use tower_http::compression::CompressionLayer;
 use tower_http::cors::{AllowOrigin, CorsLayer};
+use tower_http::CompressionLevel;
 
 pub fn create_router(state: Arc<AppState>) -> Router {
     let cors = CorsLayer::new()
@@ -712,7 +714,10 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::auth::api_key_middleware,
-        ));
+        ))
+        // Conversations carry raw agent output, which is large and repetitive, and the app often reads
+        // it over a home upload link. Fastest level: the point is the wire, not the ratio.
+        .layer(CompressionLayer::new().quality(CompressionLevel::Fastest));
 
     // Password login: no bearer credential (that is what it issues), but a configured `api.apiKey`
     // still applies, since it applies to every `/api` path in the original.

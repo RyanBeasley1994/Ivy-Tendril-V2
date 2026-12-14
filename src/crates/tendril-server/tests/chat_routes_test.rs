@@ -530,6 +530,18 @@ async fn test_long_conversations_load_by_tail_summary_and_earlier_pages() {
     assert_eq!(list[0]["messages"].as_array().unwrap().len(), 1);
     assert_eq!(list[0]["totalMessages"], 10);
 
+    // Compressed for a client that takes it: conversations are large and often cross a slow link.
+    let zipped = client
+        .get(format!("{base}/api/chat/sessions/{id}"))
+        .header(AUTHORIZATION, auth.clone())
+        .header("accept-encoding", "gzip")
+        .send()
+        .await
+        .unwrap();
+    // reqwest removes the header once it has decoded the body, and the length with it.
+    assert!(zipped.content_length().is_none());
+    assert_eq!(zipped.json::<serde_json::Value>().await.unwrap()["messages"].as_array().unwrap().len(), 10);
+
     // Earlier pages walk back from the oldest message shown, oldest first, until nothing is left.
     let first_id = tail["messages"][0]["id"].as_str().unwrap();
     let page = get(format!("{base}/api/chat/sessions/{id}/messages?before={first_id}&limit=4")).await;

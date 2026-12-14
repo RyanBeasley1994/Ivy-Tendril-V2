@@ -37,7 +37,7 @@ notify = "8.2"
 uuid = { version = "1.11", features = ["v4", "serde"] }
 futures-util = "0.3"
 axum = { version = "0.7", features = ["ws"] }
-tower-http = { version = "0.7", features = ["cors", "trace"] }
+tower-http = { version = "0.7", features = ["cors", "trace", "compression-gzip"] }
 clap = { version = "4.5", features = ["derive", "env"] }
 # The WebViewer proxy re-emits a rewritten body instead of relaying the original bytes, so
 # responses have to arrive decompressed; `stream` lets non-text bodies pass straight through.

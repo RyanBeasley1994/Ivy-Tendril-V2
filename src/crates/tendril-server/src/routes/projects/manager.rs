@@ -97,7 +97,7 @@ pub async fn get_or_create_project_manager(
             }
             // The caller wants the id; the conversation itself is fetched by its own tail.
             let session = state.chat_manager.get_session(&id).await.unwrap_or(session);
-            (StatusCode::OK, Json(crate::routes::chat::summary_json(session))).into_response()
+            (StatusCode::OK, Json(crate::routes::chat::summary_json(&session))).into_response()
         }
         Err(response) => response,
     }

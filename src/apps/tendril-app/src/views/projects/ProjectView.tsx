@@ -182,7 +182,7 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
           )}
           aria-label="Manager chat"
         >
-          <ManagerChat project={project} onOpenPlan={onOpenPlan} draft={draft} />
+          <ManagerChat key={project.name} project={project} onOpenPlan={onOpenPlan} draft={draft} />
         </section>
 
         <section
@@ -732,6 +732,9 @@ const WorkingDot: React.FC<{ session: string }> = ({ session }) => {
  * the operator opened with `+`. Each is a full manager with its own conversation; what one starts
  * reports back to it. Closing a tab archives it, and the clock menu at the end brings it back.
  */
+/** Each project's managers as last seen, so coming back to a project shows its chat at once. */
+const knownManagers = new Map<string, { mainId: string; tabs: ManagerTab[] }>();
+
 const ManagerChat: React.FC<{
   project: ProjectSummary;
   onOpenPlan: (planId: string) => void;
@@ -755,10 +758,13 @@ const ManagerChat: React.FC<{
 
   const show = React.useCallback(
     async (tab: string, session: string, refresh = false) => {
-      if (refresh) await chatStore.fetchSessions();
-      await chatStore.selectSession(session);
+      const opening = chatStore.selectSession(session);
+      // One opened before is already on screen; the daemon's copy lands behind it.
+      if (!chatStore.hasOpened(session)) await opening;
       setActive(tab);
       rememberTab(project.name, tab);
+      await opening;
+      if (refresh) void chatStore.fetchSessions();
     },
     [project.name],
   );
@@ -768,23 +774,37 @@ const ManagerChat: React.FC<{
     setReady(false);
     setError(null);
     setActive("main");
+    const open = async (main: string, list: ManagerTab[]) => {
+      setMainId(main);
+      setTabs(list);
+      const last = rememberedTab(project.name);
+      const reopen = list.find((t) => t.id === last && !t.closedAt);
+      const target = reopen ? reopen.sessionId : main;
+      const opening = reopen ? show(reopen.id, target) : show("main", target);
+      if (chatStore.hasOpened(target)) setReady(true);
+      await opening;
+    };
     (async () => {
       try {
+        await chatStore.connect();
+        if (!live) return;
+        const known = knownManagers.get(project.name);
+        const shown = known ? open(known.mainId, known.tabs) : null;
         const [session, list] = await Promise.all([
           bridge.getProjectManager(project.name),
           bridge.listManagerTabs(project.name).catch(() => [] as ManagerTab[]),
         ]);
-        // `init` already lists the sessions the first time; asking again on every open re-downloads
-        // every conversation in full just to show one.
-        await chatStore.init();
         if (!live) return;
-        setMainId(session.id);
-        setTabs(list);
-        const last = rememberedTab(project.name);
-        const reopen = list.find((t) => t.id === last && !t.closedAt);
-        if (reopen) await show(reopen.id, reopen.sessionId);
-        else await show("main", session.id);
-        if (live) setReady(true);
+        if (shown && known?.mainId === session.id) {
+          setTabs(list);
+          await shown;
+        } else {
+          await open(session.id, list);
+        }
+        if (!live) return;
+        setReady(true);
+        // The list is the sidebar's; the conversation does not wait for it.
+        void chatStore.init().catch(() => undefined);
       } catch (e) {
         if (live) fail(e);
       }
@@ -805,6 +825,10 @@ const ManagerChat: React.FC<{
       }),
     [project.name, mainId, tabs, show],
   );
+
+  React.useEffect(() => {
+    if (ready && mainId) knownManagers.set(project.name, { mainId, tabs });
+  }, [ready, mainId, tabs, project.name]);
 
   const minimise = () => {
     if (!sessionId) return;

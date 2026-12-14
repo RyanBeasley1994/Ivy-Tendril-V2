@@ -150,6 +150,19 @@ impl ChatExecutionManager {
     /// A chat that is mid-turn is never replaced by its file: the turn saves on a timer, so the copy
     /// in memory is the newer one. Replacing it is what the old version did.
     pub async fn list_sessions(&self) -> Result<Vec<ChatSession>> {
+        self.list_sessions_with(ChatSession::clone).await
+    }
+
+    /// [`Self::list_sessions`] for a list view: each chat with its latest message only, without that
+    /// message's `raw_stream`, and how many messages the chat has. Copies nothing it leaves out, which
+    /// on a busy daemon is hundreds of megabytes of agent output.
+    pub async fn list_session_summaries(&self) -> Result<Vec<(ChatSession, usize)>> {
+        self.list_sessions_with(|s| (s.summary(), s.messages.len())).await
+    }
+
+    /// Reads the chats and takes `view` of each one, newest first. `view` runs under the session lock,
+    /// so a caller that needs little of a chat never copies the rest.
+    async fn list_sessions_with<T>(&self, view: impl Fn(&ChatSession) -> T) -> Result<Vec<T>> {
         let dir = crate::chat::storage::get_chats_dir(&self.tendril_home);
         let on_disk = tokio::task::spawn_blocking(move || chat_files(&dir))
             .await
@@ -163,7 +176,9 @@ impl ChatExecutionManager {
             let stamps = self.disk_stamps.lock().unwrap_or_else(|e| e.into_inner());
             for (id, path, stamp) in on_disk {
                 match map.get(&id) {
-                    Some(s) if generating.contains(&id) || stamps.get(&id) == Some(&stamp) => out.push(s.clone()),
+                    Some(s) if generating.contains(&id) || stamps.get(&id) == Some(&stamp) => {
+                        out.push((s.updated_at, view(s)))
+                    }
                     _ => to_parse.push((id, path, stamp)),
                 }
             }
@@ -188,19 +203,29 @@ impl ChatExecutionManager {
             for (id, stamp, session) in parsed {
                 // A turn that started while the file was being read keeps its own copy.
                 let session = match map.get(&id) {
-                    Some(live) if generating.contains(&id) => live.clone(),
+                    Some(live) if generating.contains(&id) => live,
                     _ => {
-                        map.insert(id.clone(), session.clone());
-                        session
+                        map.insert(id.clone(), session);
+                        &map[&id]
                     }
                 };
+                out.push((session.updated_at, view(session)));
                 stamps.insert(id, stamp);
-                out.push(session);
             }
         }
 
-        out.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
-        Ok(out)
+        out.sort_by_key(|(updated_at, _)| std::cmp::Reverse(*updated_at));
+        Ok(out.into_iter().map(|(_, item)| item).collect())
+    }
+
+    /// One chat with only its last `keep` messages, and how many it has. Opening a conversation asks
+    /// for its newest window, so the older messages are never copied.
+    pub async fn get_session_tail(&self, id: &str, keep: usize) -> Result<(ChatSession, usize)> {
+        if let Some(s) = self.sessions.read().await.get(id) {
+            return Ok((s.tail(keep), s.messages.len()));
+        }
+        let s = self.get_session(id).await?;
+        Ok((s.tail(keep), s.messages.len()))
     }
 
     pub async fn get_session(&self, id: &str) -> Result<ChatSession> {

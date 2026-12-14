@@ -120,6 +120,14 @@ const RECONCILE_GRACE_MS = 15_000;
 /** Messages fetched per step when scrolling back through older ones. */
 const EARLIER_PAGE = 50;
 
+/** How many opened conversations are kept for showing again at once. */
+const OPENED_KEPT = 20;
+
+interface OpenedSession {
+  session: ChatSession;
+  hasEarlier: boolean;
+}
+
 export class ChatStore {
   /**
    * The plan this instance follows, or null for the app-wide store the Chat page owns.
@@ -163,6 +171,10 @@ export class ChatStore {
    * again before a single await has settled.
    */
   private generation = 0;
+  /** The in-flight or finished {@link connect}, so overlapping callers share one subscription. */
+  private connectPromise: Promise<void> | null = null;
+  /** Conversations already opened in this window, so going back to one shows it at once. */
+  private openedSessions: Map<string, OpenedSession> = new Map();
   /**
    * Whether `fetchSessions` has come back, so `state.sessions` is a list rather than a placeholder.
    * Only the Chat badge reads it, and only to tell "no chats" from "not asked yet".
@@ -406,27 +418,44 @@ export class ChatStore {
     this.pinnedSessions = loadStoredPinnedSessions();
     this.attachStorageListener();
     liveChatStores.add(this);
-    await this.loadAgents();
-    if (!this.eventUnsubscribe) {
-      try {
-        const unsubscribe = await onChatEvent((event) => {
-          this.handleChatEvent(event);
-        });
-        if (generation !== this.generation) {
-          // Destroyed while the subscription was being set up, so it belongs to nobody: drop it
-          // here rather than leave a listener the `destroy()` already went past.
-          unsubscribe();
-          return;
-        }
-        this.eventUnsubscribe = unsubscribe;
-      } catch {
-        // May fail in mock/testing environments without Tauri runtime
-      }
-    }
+    await this.connect();
     if (generation !== this.generation) return;
+    // Side by side: the catalog is only the picker's, and the daemon can take seconds over it when it
+    // has to ask each CLI for its models.
+    const agents = this.loadAgents();
     await this.fetchSessions();
+    if (generation !== this.generation) return;
     this.startReconciling();
     void this.reconcileGenerating();
+    await agents;
+  }
+
+  /**
+   * Subscribes to the daemon's chat events, at most once. `init` starts with this; a view that knows
+   * which conversation it wants awaits only this before selecting it, so nothing streamed while the
+   * conversation loads is missed and the session list does not hold it up.
+   */
+  public connect(): Promise<void> {
+    this.connectPromise ??= this.subscribeToEvents();
+    return this.connectPromise;
+  }
+
+  private async subscribeToEvents(): Promise<void> {
+    const generation = this.generation;
+    try {
+      const unsubscribe = await onChatEvent((event) => {
+        this.handleChatEvent(event);
+      });
+      if (generation !== this.generation) {
+        // Destroyed while the subscription was being set up, so it belongs to nobody: drop it
+        // here rather than leave a listener the `destroy()` already went past.
+        unsubscribe();
+        return;
+      }
+      this.eventUnsubscribe = unsubscribe;
+    } catch {
+      // May fail in mock/testing environments without Tauri runtime
+    }
   }
 
   /**
@@ -503,6 +532,8 @@ export class ChatStore {
       this.state.selectedAgentId = restored.id;
     }
     this.applyAgentPreference(this.state.selectedAgentId);
+    // A conversation can be open before the catalog lands; what it runs with wins over the default.
+    if (this.state.activeSession) this.adoptSessionSelection(this.state.activeSession);
     this.notify();
     return agents;
   }
@@ -1005,6 +1036,8 @@ export class ChatStore {
     // again instead of believing it already had. Safe now that `generation` stops the previous
     // `runInit` from also finishing: exactly one listener survives, however the two interleave.
     this.initPromise = null;
+    this.connectPromise = null;
+    this.openedSessions.clear();
     this.listeners.clear();
     liveChatStores.delete(this);
   }
@@ -1442,6 +1475,7 @@ export class ChatStore {
   }
 
   public async fetchSessions(): Promise<ChatSession[]> {
+    const activeAtStart = this.state.activeSessionId;
     this.state.isLoading = true;
     this.state.error = null;
     this.notify();
@@ -1473,7 +1507,9 @@ export class ChatStore {
       } else if (this.state.activeSessionId) {
         // Re-verify current active session still exists
         const exists = sorted.some((s) => s.id === this.state.activeSessionId);
-        if (!exists && sorted.length > 0) {
+        if (!exists && this.state.activeSessionId !== activeAtStart) {
+          // Opened while the list was on its way, so the list may simply be older than it.
+        } else if (!exists && sorted.length > 0) {
           await this.selectSession(sorted[0].id);
         } else if (!exists) {
           this.state.activeSessionId = null;
@@ -1564,8 +1600,10 @@ export class ChatStore {
       await this.pruneEmptySessions(id);
     }
 
+    this.rememberOpened();
     this.state.activeSessionId = id;
     this.state.error = null;
+    this.showOpened(id);
     // Opening a chat acknowledges that it finished, and the composer's state follows the session
     // that is now on screen rather than the one that was. Both are `ChatApp.SelectSession`.
     this.clearSessionCompleted(id);
@@ -1606,6 +1644,34 @@ export class ChatStore {
       this.state.error = err instanceof Error ? err.message : String(err);
       this.notify();
     }
+  }
+
+  /** Whether this conversation was opened before, so {@link selectSession} shows it without waiting. */
+  public hasOpened(id: string): boolean {
+    return this.state.activeSession?.id === id || this.openedSessions.has(id);
+  }
+
+  /** Keeps the conversation being left, as it was on screen. */
+  private rememberOpened(): void {
+    const session = this.state.activeSession;
+    if (!session || session.messages.length === 0) return;
+    this.openedSessions.delete(session.id);
+    this.openedSessions.set(session.id, { session, hasEarlier: this.state.hasEarlierMessages });
+    if (this.openedSessions.size > OPENED_KEPT) {
+      const oldest = this.openedSessions.keys().next().value;
+      if (oldest !== undefined) this.openedSessions.delete(oldest);
+    }
+  }
+
+  /** Puts a remembered conversation on screen; the daemon's copy replaces it when it arrives. */
+  private showOpened(id: string): void {
+    const opened = this.openedSessions.get(id);
+    if (!opened || this.state.activeSession?.id === id) return;
+    this.state.activeSession = opened.session;
+    this.state.hasEarlierMessages = opened.hasEarlier;
+    this.state.loadingEarlier = false;
+    this.state.queuedItems = [];
+    this.adoptSessionSelection(opened.session);
   }
 
   /**
@@ -1780,6 +1846,7 @@ export class ChatStore {
       }
 
       await chatApi.deleteSession(id);
+      this.openedSessions.delete(id);
       this.state.sessions = this.state.sessions.filter((s) => s.id !== id);
       if (this.pinnedSessions[id]) {
         delete this.pinnedSessions[id];

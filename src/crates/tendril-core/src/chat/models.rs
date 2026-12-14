@@ -117,3 +117,43 @@ pub struct ChatSession {
     )]
     pub plan_folder_name: Option<String>,
 }
+
+impl ChatSession {
+    /// This chat with only its last `keep` messages.
+    pub fn tail(&self, keep: usize) -> Self {
+        let start = self.messages.len().saturating_sub(keep);
+        self.with_messages(self.messages[start..].to_vec())
+    }
+
+    /// This chat as a list row: its latest message only, without that message's `raw_stream`. The raw
+    /// stream is a whole turn's agent output, often megabytes, and a list never shows it.
+    pub fn summary(&self) -> Self {
+        let last = self.messages.last().map(|m| ChatMessage {
+            id: m.id.clone(),
+            role: m.role.clone(),
+            content: m.content.clone(),
+            raw_stream: None,
+            timestamp: m.timestamp,
+            agent_id: m.agent_id.clone(),
+            model_id: m.model_id.clone(),
+            effort: m.effort.clone(),
+        });
+        self.with_messages(last.into_iter().collect())
+    }
+
+    /// Every field but the messages, so leaving messages out never copies them first.
+    fn with_messages(&self, messages: Vec<ChatMessage>) -> Self {
+        Self {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            agent_id: self.agent_id.clone(),
+            model_id: self.model_id.clone(),
+            messages,
+            effort: self.effort.clone(),
+            spawned_job_ids: self.spawned_job_ids.clone(),
+            plan_folder_name: self.plan_folder_name.clone(),
+        }
+    }
+}

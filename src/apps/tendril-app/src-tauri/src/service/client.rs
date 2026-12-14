@@ -44,17 +44,38 @@ pub struct TendrilClient {
 
 impl TendrilClient {
     pub fn new(base_url: impl Into<String>, secret: Option<String>) -> Self {
-        let base_url = base_url.into().trim_end_matches('/').to_string();
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(10))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+        Self::with_http(base_url, secret, Self::http_client())
+    }
 
+    /// A client that sends over `http`. Clones of one `reqwest::Client` share its open connections, so
+    /// the app's commands pass the same one rather than connecting afresh for every request.
+    pub fn with_http(
+        base_url: impl Into<String>,
+        secret: Option<String>,
+        http: reqwest::Client,
+    ) -> Self {
         Self {
-            base_url,
+            base_url: base_url.into().trim_end_matches('/').to_string(),
             secret,
-            client,
+            client: http,
         }
+    }
+
+    /// The connection settings every request to a daemon uses.
+    ///
+    /// The keep-alives are what make holding connections open safe: a laptop that slept or changed
+    /// network is left with dead ones, and the ping finds out in seconds instead of each request
+    /// waiting out its whole timeout on one.
+    pub fn http_client() -> reqwest::Client {
+        use std::time::Duration;
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .tcp_keepalive(Duration::from_secs(30))
+            .http2_keep_alive_interval(Duration::from_secs(10))
+            .http2_keep_alive_timeout(Duration::from_secs(5))
+            .http2_keep_alive_while_idle(true)
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
     }
 
     fn headers(&self) -> HeaderMap {

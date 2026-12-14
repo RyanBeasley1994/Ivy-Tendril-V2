@@ -1094,8 +1094,10 @@ export const App: React.FC = () => {
             onOpenChat={(sessionId) => {
               uiStore.navigate({ appId: "chat" });
               void import("./state/chatStore").then(async (m) => {
-                await m.chatStore.fetchSessions();
+                // The conversation first: the list is every chat there is, and only the sidebar's.
+                await m.chatStore.connect();
                 await m.chatStore.selectSession(sessionId);
+                await m.chatStore.fetchSessions();
               });
             }}
           />

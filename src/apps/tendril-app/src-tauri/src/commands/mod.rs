@@ -26,6 +26,14 @@ use crate::error::BridgeError;
 use crate::models::{ServiceHealthDto, ServiceInfoDto};
 use crate::service::{MasterDiscovery, TendrilClient};
 
+/// The one HTTP client every command sends through, so requests reuse open connections. A new client
+/// per command meant a new TCP and TLS handshake per request, several round trips each to a remote
+/// daemon.
+fn shared_http() -> reqwest::Client {
+    static HTTP: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    HTTP.get_or_init(TendrilClient::http_client).clone()
+}
+
 /// Build an authenticated client from the daemon's `.master` file.
 ///
 /// The bearer secret is read here, on the native side, and stays inside the
@@ -40,7 +48,7 @@ pub fn get_client_from_master() -> Result<TendrilClient, BridgeError> {
         )
     })?;
     let base_url = format!("{}://{}:{}", master.scheme, master.host, master.port);
-    Ok(TendrilClient::new(base_url, Some(master.secret)))
+    Ok(TendrilClient::with_http(base_url, Some(master.secret), shared_http()))
 }
 
 /// Which daemon an action is aimed at, from the create-plan machine picker: `"local"` is this
@@ -58,7 +66,7 @@ pub fn get_client_for_target(target: Option<&str>) -> Result<TendrilClient, Brid
         )
     })?;
     let base_url = format!("{}://{}:{}", master.scheme, master.host, master.port);
-    Ok(TendrilClient::new(base_url, Some(master.secret)))
+    Ok(TendrilClient::with_http(base_url, Some(master.secret), shared_http()))
 }
 
 /// One machine the create-plan picker can aim at.

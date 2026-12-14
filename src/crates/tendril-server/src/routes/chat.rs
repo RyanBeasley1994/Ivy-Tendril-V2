@@ -87,37 +87,19 @@ pub struct ListQuery {
     pub summary: bool,
 }
 
-/// The session as JSON with only its last `keep` messages, and `totalMessages` saying how many it has.
-/// Left whole (and without the count) when it already fits.
-pub fn trimmed_json(session: &tendril_core::chat::ChatSession, keep: usize) -> serde_json::Value {
-    let total = session.messages.len();
+/// A chat carrying `session.messages` of its `total` messages, with `totalMessages` when some are
+/// left out.
+fn partial_json(session: &tendril_core::chat::ChatSession, total: usize) -> serde_json::Value {
     let mut value = json!(session);
-    if total > keep {
-        let tail: Vec<_> = session.messages[total - keep..].to_vec();
-        value["messages"] = json!(tail);
+    if total > session.messages.len() {
         value["totalMessages"] = json!(total);
     }
     value
 }
 
-/// A session as a list row: its latest message only, without that message's `rawStream`. The raw
-/// stream is a whole turn's agent output, often megabytes, and a list never shows it; sending it made
-/// the session list tens of megabytes on a busy daemon, fetched every time a project opened.
-pub fn summary_json(mut session: tendril_core::chat::ChatSession) -> serde_json::Value {
-    let total = session.messages.len();
-    let last = session.messages.pop();
-    session.messages = last
-        .map(|mut m| {
-            m.raw_stream = None;
-            m
-        })
-        .into_iter()
-        .collect();
-    let mut value = json!(session);
-    if total > 1 {
-        value["totalMessages"] = json!(total);
-    }
-    value
+/// A session as a list row: see [`tendril_core::chat::ChatSession::summary`].
+pub fn summary_json(session: &tendril_core::chat::ChatSession) -> serde_json::Value {
+    partial_json(&session.summary(), session.messages.len())
 }
 
 /// `GET /api/chat/generating` — the sessions in the middle of a turn right now.
@@ -129,11 +111,19 @@ pub async fn list_sessions_handler(
     State(state): State<Arc<AppState>>,
     Query(query): Query<ListQuery>,
 ) -> impl IntoResponse {
+    if query.summary {
+        return match state.chat_manager.list_session_summaries().await {
+            Ok(rows) => {
+                let rows: Vec<_> = rows.iter().map(|(s, total)| partial_json(s, *total)).collect();
+                (StatusCode::OK, Json(json!(rows)))
+            }
+            Err(e) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": e.to_string() })),
+            ),
+        };
+    }
     match state.chat_manager.list_sessions().await {
-        Ok(sessions) if query.summary => {
-            let rows: Vec<_> = sessions.into_iter().map(summary_json).collect();
-            (StatusCode::OK, Json(json!(rows)))
-        }
         Ok(sessions) => (StatusCode::OK, Json(json!(sessions))),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -176,11 +166,15 @@ pub async fn get_session_handler(
     Path(id): Path<String>,
     Query(query): Query<GetQuery>,
 ) -> impl IntoResponse {
-    match state.chat_manager.get_session(&id).await {
-        Ok(session) => match query.tail {
-            Some(n) => (StatusCode::OK, Json(trimmed_json(&session, n.max(1)))),
-            None => (StatusCode::OK, Json(json!(session))),
-        },
+    let found = match query.tail {
+        Some(n) => state.chat_manager.get_session_tail(&id, n.max(1)).await,
+        None => state.chat_manager.get_session(&id).await.map(|s| {
+            let total = s.messages.len();
+            (s, total)
+        }),
+    };
+    match found {
+        Ok((session, total)) => (StatusCode::OK, Json(partial_json(&session, total))),
         Err(_) => (
             StatusCode::NOT_FOUND,
             Json(json!({ "error": format!("Session '{}' not found", id) })),
