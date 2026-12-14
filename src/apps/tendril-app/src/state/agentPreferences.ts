@@ -8,9 +8,12 @@ export const AGENT_PREFERENCES_STORAGE_KEY = "tendril:chat:agent_preferences";
 export const SELECTED_AGENT_STORAGE_KEY = "tendril:chat:selected_agent";
 
 export interface AgentPreference {
-  /** The profile tier chosen for the agent; its model and effort come from that profile. */
+  /**
+   * The profile tier chosen for the agent, whose model and effort it runs; or `custom`, which runs
+   * {@link modelId} and {@link effort} instead.
+   */
   profile?: string;
-  /** From before chat used profiles. No longer applied: an agent with no profile runs Balanced. */
+  /** Applied only when `profile` is `custom`: one saved before chat used profiles names none. */
   modelId?: string;
   effort?: string;
 }

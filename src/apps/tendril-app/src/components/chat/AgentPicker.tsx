@@ -10,7 +10,7 @@ import {
 } from "../../types/agents";
 import { useTranslation } from "../../i18n";
 import { PROFILE_TIERS } from "../../views/settings/codingAgents";
-import type { ResolvedProfiles } from "../../state/chatProfiles";
+import { CUSTOM_PROFILE, type ResolvedProfiles } from "../../state/chatProfiles";
 
 /**
  * V1 `Helpers/AgentBranding.IconFor`: the brand mark each coding agent carries in the picker, keyed
@@ -63,11 +63,12 @@ export interface AgentPickerProps {
   rememberedFor?: (agentId: string) => { modelId?: string; effort?: string };
   /**
    * What each profile gives an agent. When given, an agent's panel offers its profiles (Deep /
-   * Balanced / Quick, each naming the model it runs) in place of the raw model and effort lists,
-   * and choosing one reports through {@link onProfileChange}.
+   * Balanced / Quick, each naming the model it runs) and, below them in the same list, its models.
+   * A profile reports through {@link onProfileChange} and a model through {@link onModelChange};
+   * the effort list shows only for a model picked by hand, since a profile brings its own.
    */
   profilesFor?: (agentId: string) => ResolvedProfiles;
-  /** The profile an agent is set to run on. */
+  /** The profile an agent is set to run on, or `custom` when it runs a model picked by hand. */
   profileFor?: (agentId: string) => string;
   onProfileChange?: (agentId: string, profile: string) => void;
   /** The menu opened, so the host can re-read anything the panels show (profiles edited in Settings). */
@@ -81,13 +82,24 @@ interface SelectOption {
   label: string;
 }
 
+/** Marks a model's value in the list it shares with the profiles. */
+const MODEL_VALUE_PREFIX = "model:";
+
+const renderOption = (option: SelectOption) => (
+  <option key={option.value} value={option.value}>
+    {option.label}
+  </option>
+);
+
 /** A native select, so its list floats over the page instead of growing the panel. */
 const PanelSelect: React.FC<{
   title: string;
   value: string;
   options: SelectOption[];
+  /** A second, headed set of options; given, `options` is headed by `title`. */
+  more?: { title: string; options: SelectOption[] };
   onChange: (value: string) => void;
-}> = ({ title, value, options, onChange }) => {
+}> = ({ title, value, options, more, onChange }) => {
   const { t } = useTranslation("chat");
   return (
     <ShellTooltip content={title} side="top">
@@ -100,14 +112,17 @@ const PanelSelect: React.FC<{
         >
           {/* A value the list does not contain still has to be showable, or the select silently
             snaps to its first option and reports a model the host never chose. */}
-          {!options.some((option) => option.value === value) && (
+          {![...options, ...(more?.options ?? [])].some((option) => option.value === value) && (
             <option value={value}>{value || t("agentPicker.unlistedValue")}</option>
           )}
-          {options.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
+          {more && more.options.length > 0 ? (
+            <>
+              <optgroup label={title}>{options.map(renderOption)}</optgroup>
+              <optgroup label={more.title}>{more.options.map(renderOption)}</optgroup>
+            </>
+          ) : (
+            options.map(renderOption)
+          )}
         </select>
         <ChevronDown
           size={16}
@@ -145,7 +160,7 @@ const UNPLACED_LAYER: React.CSSProperties = {
 };
 
 interface AgentSettings {
-  /** Set when the host resolves profiles: the panel shows these instead of models and efforts. */
+  /** Set when the host resolves profiles: the panel lists these above the models. */
   profiles?: SelectOption[];
   profile?: string;
   models: SelectOption[];
@@ -222,11 +237,12 @@ export const AgentPicker: React.FC<AgentPickerProps> = ({
       value: model.id,
       label: model.displayName,
     }));
+    const custom = profileFor?.(agent.id) === CUSTOM_PROFILE;
     /* `ChatApp.ResolveModel`: an agent's default is the real id its catalogue flags `IsDefault`, which
        `catalog.rs` pins first and also names in `defaultModel`. There is no synthetic `default` row to
        fall back to any more, so an agent with no models at all offers no model. */
     const model =
-      remembered.modelId ??
+      (custom && isSelected ? selectedModelId : remembered.modelId) ??
       (isSelected ? selectedModelId : (agent.defaultModel ?? modelOptions[0]?.value ?? ""));
 
     /* The ladder belongs to the *model* first, then the agent. V1 declares `SupportedEfforts` on
@@ -468,9 +484,24 @@ export const AgentPicker: React.FC<AgentPickerProps> = ({
                 {optionsSettings.profiles && optionsSettings.profiles.length > 0 && (
                   <PanelSelect
                     title={t("agentPicker.profile")}
-                    value={optionsSettings.profile ?? ""}
+                    value={
+                      optionsSettings.profile === CUSTOM_PROFILE
+                        ? MODEL_VALUE_PREFIX + optionsSettings.model
+                        : (optionsSettings.profile ?? "")
+                    }
                     options={optionsSettings.profiles}
-                    onChange={(profile) => onProfileChange?.(optionsAgent.id, profile)}
+                    more={{
+                      title: t("agentPicker.model"),
+                      options: optionsSettings.models.map((model) => ({
+                        value: MODEL_VALUE_PREFIX + model.value,
+                        label: model.label,
+                      })),
+                    }}
+                    onChange={(value) =>
+                      value.startsWith(MODEL_VALUE_PREFIX)
+                        ? onModelChange(optionsAgent.id, value.slice(MODEL_VALUE_PREFIX.length))
+                        : onProfileChange?.(optionsAgent.id, value)
+                    }
                   />
                 )}
                 {!optionsSettings.profiles && optionsSettings.models.length > 0 && (
@@ -481,7 +512,8 @@ export const AgentPicker: React.FC<AgentPickerProps> = ({
                     onChange={(modelId) => onModelChange(optionsAgent.id, modelId)}
                   />
                 )}
-                {!optionsSettings.profiles && optionsSettings.supportsEffort && (
+                {(!optionsSettings.profiles || optionsSettings.profile === CUSTOM_PROFILE) &&
+                  optionsSettings.supportsEffort && (
                   <PanelSelect
                     title={t("agentPicker.effort")}
                     value={optionsSettings.effort}

@@ -752,7 +752,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
       profilesFor={(agentId) => store.profilesFor(agentId)}
       profileFor={(agentId) => store.profileFor(agentId)}
       onProfileChange={(agentId, profile) => store.setProfileForAgent(agentId, profile)}
-      onOpen={() => void store.loadProfileConfig()}
+      onOpen={() => {
+        void store.loadProfileConfig();
+        void store.refreshAgents();
+      }}
     />
   );
 

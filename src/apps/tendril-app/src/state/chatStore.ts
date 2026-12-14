@@ -2,6 +2,7 @@ import { agentsApi } from "../api/agentsApi";
 import { bridge } from "../api/bridge";
 import {
   DEFAULT_CHAT_PROFILE,
+  CUSTOM_PROFILE,
   isProfileTier,
   resolveChatProfiles,
   type ResolvedProfiles,
@@ -438,8 +439,8 @@ export class ChatStore {
    * swallows rather than rethrows — deliberately, since a chat is usable without the catalog and V1
    * likewise carried on when `ChatApp` could not fill its agent dropdown — so `runInit` completes,
    * `init()`'s memo at {@link ChatStore.init} is never cleared, and nothing calls this a second
-   * time: there is no refresh, reconnect or focus path that reaches it, so the picker stays on
-   * `AgentPicker`'s synthetic single row, offering no models, until the process restarts. The
+   * time until the picker is opened ({@link ChatStore.refreshAgents}), so it stays on
+   * `AgentPicker`'s synthetic single row, offering no models, until then. The
    * failure this is really for is a race rather than an outage — the app's first paint beating the
    * daemon to a `cmd_list_agents` it will happily answer a moment later.
    *
@@ -471,6 +472,23 @@ export class ChatStore {
       this.notify();
       return [];
     }
+  }
+
+  /**
+   * Re-reads the catalog when the picker opens, so models the daemon has learned of since this window
+   * started (a CLI update, a daemon restart) are offered without a relaunch. The current selection is
+   * left alone, and a failure keeps the list already shown.
+   */
+  public async refreshAgents(): Promise<void> {
+    const generation = this.generation;
+    const agents = await agentsApi.listAgents().catch(() => []);
+    if (generation !== this.generation || agents.length === 0) return;
+    if (this.state.agents.length === 0) {
+      this.acceptAgents(agents);
+      return;
+    }
+    this.state.agents = agents;
+    this.notify();
   }
 
   /** Takes a fetched catalog: restores the remembered agent and the model and effort it wears. */
@@ -521,10 +539,13 @@ export class ChatStore {
 
   /**
    * The effort an agent runs with. Port of `ChatApp.ResolveEffort`: anything the agent does not
-   * offer falls back to `default` rather than being sent on.
+   * offer falls back to `default` rather than being sent on. The ladder is the model's own where it
+   * has one: newer Codex models take levels (`ultra`) the agent's general ladder does not list.
    */
-  public resolveEffort(agentId: string, ...preferred: (string | undefined)[]): string {
-    const efforts = this.agentById(agentId)?.efforts ?? [];
+  public resolveEffort(agentId: string, modelId: string, ...preferred: (string | undefined)[]): string {
+    const agent = this.agentById(agentId);
+    const own = agent?.models.find((m) => m.id === modelId)?.efforts ?? [];
+    const efforts = own.length > 0 ? own : (agent?.efforts ?? []);
     if (efforts.length === 0) {
       return preferred.find((candidate) => Boolean(candidate)) ?? DEFAULT_OPTION_ID;
     }
@@ -555,10 +576,11 @@ export class ChatStore {
     return resolveChatProfiles(this.profileConfig, agentId, this.agentById(agentId));
   }
 
-  /** The profile an agent runs on: the one picked for it, else Balanced. */
+  /** The profile an agent runs on: the one picked for it, `custom` for a model picked by hand, else Balanced. */
   public profileFor(agentId: string): string {
-    const chosen = this.agentPreferences[agentId]?.profile;
-    return isProfileTier(chosen) ? chosen : DEFAULT_CHAT_PROFILE;
+    const own = this.agentPreferences[agentId];
+    if (own?.profile === CUSTOM_PROFILE && own.modelId) return CUSTOM_PROFILE;
+    return isProfileTier(own?.profile) ? own.profile : DEFAULT_CHAT_PROFILE;
   }
 
   /**
@@ -574,8 +596,21 @@ export class ChatStore {
     this.state.selectedEffort = resolved.effort || DEFAULT_OPTION_ID;
   }
 
+  /** Points the selection at a model picked by hand. */
+  private applyCustom(agentId: string, modelId?: string, effort?: string): void {
+    this.state.selectedProfile = CUSTOM_PROFILE;
+    this.state.selectedModelId = this.resolveModel(agentId, modelId);
+    this.state.selectedEffort = this.resolveEffort(agentId, this.state.selectedModelId, effort);
+  }
+
   private applyAgentPreference(agentId: string): void {
-    this.applyProfile(agentId, this.profileFor(agentId));
+    const profile = this.profileFor(agentId);
+    if (profile === CUSTOM_PROFILE) {
+      const { modelId, effort } = this.agentPreferences[agentId];
+      this.applyCustom(agentId, modelId, effort);
+      return;
+    }
+    this.applyProfile(agentId, profile);
   }
 
   /**
@@ -604,6 +639,10 @@ export class ChatStore {
       this.applyAgentPreference(agentId);
     }
     const resolvedAgentId = this.state.selectedAgentId;
+    if (own?.profile === CUSTOM_PROFILE) {
+      this.applyCustom(resolvedAgentId, own.modelId, own.effort);
+      return;
+    }
     if (own?.profile) {
       this.applyProfile(resolvedAgentId, own.profile);
       return;
@@ -614,7 +653,11 @@ export class ChatStore {
     }
     const effort = own?.effort ?? session.effort;
     if (effort) {
-      this.state.selectedEffort = this.resolveEffort(resolvedAgentId, effort);
+      this.state.selectedEffort = this.resolveEffort(
+        resolvedAgentId,
+        this.state.selectedModelId,
+        effort,
+      );
     }
   }
 
@@ -831,16 +874,20 @@ export class ChatStore {
     this.notify();
   }
 
-  /** Remembers a model for an agent, selected or not, and applies it if that agent is current. */
+  /**
+   * Remembers a model for an agent in place of its profile, selected or not, and applies it if that
+   * agent is current. The effort carries over where the new model takes it.
+   */
   public setModelForAgent(agentId: string, modelId: string): void {
+    const effort = this.resolveEffort(agentId, modelId, this.agentPreferences[agentId]?.effort);
     this.agentPreferences = {
       ...this.agentPreferences,
-      [agentId]: { ...this.agentPreferences[agentId], modelId },
+      [agentId]: { profile: CUSTOM_PROFILE, modelId, effort },
     };
     saveStoredAgentPreferences(this.agentPreferences);
     this.broadcastStorageChange(AGENT_PREFERENCES_STORAGE_KEY, this.agentPreferences);
     if (agentId === this.state.selectedAgentId) {
-      this.state.selectedModelId = modelId;
+      this.applyCustom(agentId, modelId, effort);
       this.rememberSelectionForActiveSession();
     }
     this.notify();

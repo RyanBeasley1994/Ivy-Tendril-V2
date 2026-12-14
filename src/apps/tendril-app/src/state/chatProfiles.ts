@@ -15,6 +15,9 @@ import type { AgentOption } from "../types/agents";
 /** The tier a chat runs on until one is picked: `apply_profile`'s own fallback. */
 export const DEFAULT_CHAT_PROFILE: ProfileTier = "balanced";
 
+/** Not a tier: the agent runs a model picked by hand, with its own effort. */
+export const CUSTOM_PROFILE = "custom";
+
 export const isProfileTier = (value: unknown): value is ProfileTier =>
   typeof value === "string" && (PROFILE_TIERS as readonly string[]).includes(value);
 
