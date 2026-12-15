@@ -1,6 +1,9 @@
+import { Operations } from "./Operations";
+import { MemoryEditor, PreviewPane, Splitter, usePreview, forgetPreview } from "./Workspace";
+import { describeBridgeError } from "../../types/api";
 import { ManagerMap } from "./ManagerMap";
 import React from "react";
-import { ArrowLeft, Box, Brain, ChevronDown, Pencil, GitBranch, GitPullRequest, History, Minus, Network, Plus, SquareTerminal, X } from "lucide-react";
+import { ArrowLeft, Wrench, Box, Brain, ChevronDown, Pencil, GitBranch, GitPullRequest, History, Minus, Network, Plus, SquareTerminal, X } from "lucide-react";
 import {
   cn,
   DropdownMenu,
@@ -94,8 +97,16 @@ const useAsync = <T,>(load: () => Promise<T>, deps: React.DependencyList, interv
  * never torn down, and the project's panels on the right half, chosen from the project menu.
  */
 export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMission, onOpenJob, onOpenPlan, onOpenGit, onOpenRepo, onOpenChat }) => {
+  const [width, setWidth] = React.useState(() => {
+    try { return Math.max(32,Math.min(72,Number(localStorage.getItem("forge.split"))||50)); } catch { return 50; }
+  });
+  React.useEffect(() => {
+    const timer = setTimeout(() => {try {localStorage.setItem("forge.split",String(width))} catch { /* session only */ }},200);
+    return () => clearTimeout(timer);
+  }, [width]);
   const [tab, setTab] = React.useState<Tab>("overview");
   const [side, setSide] = React.useState<Side>("chat");
+  const prs = useAsync(() => bridge.getMyPullRequests(project.name).catch(() => null), [project.name], 60_000);
   const [runId, setRunId] = React.useState<string | null>(null);
   const [draft, setDraft] = React.useState<{ text: string; token: number } | undefined>();
   const missions = useMissions(10_000);
@@ -147,27 +158,39 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
     { value: "artifacts", label: "Artifacts" },
     { value: "models", label: "Models" },
     { value: "runtime", label: "Runtime" },
+    { value: "operations", label: "Operations" },
     { value: "memory", label: "Memory" },
   ];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="project-view">
       <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border/70 px-3 py-2.5 lg:flex-nowrap lg:px-5 lg:py-3">
-        <GhostButton size="sm" onClick={onBack} aria-label="Back to projects">
-          <ArrowLeft className="size-3.5" aria-hidden="true" />
-          <span className="hidden sm:inline">Projects</span>
-        </GhostButton>
+        <button type="button" onClick={onBack} aria-label="Back to projects" title="Back to projects"
+          className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground">
+          <ArrowLeft className="size-4" aria-hidden="true" />
+        </button>
         <h1 className="m-0 min-w-0 truncate text-[18px] font-semibold tracking-[-0.02em] text-foreground">{project.name}</h1>
         <Pill tone={status.busy || runningTasks > 0 ? "ok" : "mute"} dot live={status.busy || runningTasks > 0}>
           {status.busy || runningTasks > 0 ? "Working" : "Idle"}
         </Pill>
-        {onOpenGit && (
-          <ProjectGitButton project={project.name} onOpenGit={onOpenGit} onOpenRepo={onOpenRepo} />
-        )}
-        <MyPrsButton project={project.name} />
-        <ActivityButton project={project.name} />
+        <DropdownMenu>
+          <DropdownMenuTrigger aria-label="Project tools"
+            className="ml-auto flex h-8 shrink-0 items-center gap-2 rounded-lg px-2.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground">
+            <Wrench className="size-3.5" />
+            <span className="hidden sm:inline">Project tools</span>
+            {prs?.pullRequests.some((pr) => pr.why === "review") && (
+              <span className="size-1.5 rounded-full bg-primary" title="Pull request review requested" />
+            )}
+            <ChevronDown className="size-3.5" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-56">
+            {onOpenGit && <ProjectGitItem project={project.name} onOpenGit={onOpenGit} onOpenRepo={onOpenRepo} />}
+            <MyPrsItem prs={prs} />
+            <ActivityItem project={project.name} />
+          </DropdownMenuContent>
+        </DropdownMenu>
         {/* Below `lg` there is room for one half at a time. */}
-        <button type="button" className="ml-auto rounded-md border border-border px-2.5 py-1.5 text-xs hover:bg-muted lg:hidden"
+        <button type="button" className="rounded-md border border-border px-2.5 py-1.5 text-xs hover:bg-muted lg:hidden"
           onClick={() => setSide(side === "chat" ? "panels" : "chat")}>
           {side === "chat" ? "Project details" : "Back to chat"}
         </button>
@@ -176,9 +199,10 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
       <div className="flex min-h-0 flex-1">
         <section
           className={cn(
-            "min-w-0 flex-col border-border/70 lg:flex lg:w-1/2 lg:border-r",
+            "min-w-0 flex-col border-border/70 lg:flex lg:flex-none lg:w-[var(--chat-width)]",
             side === "chat" ? "flex flex-1" : "hidden",
           )}
+          style={{ "--chat-width": width+"%" } as React.CSSProperties}
           aria-label="Manager chat"
         >
           <ManagerChat key={project.name} project={project} onOpenPlan={onOpenPlan} draft={draft}
@@ -186,8 +210,9 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
               onMission={openRun} onJob={onOpenJob} onWorker={onOpenChat} />} />
         </section>
 
+        <Splitter width={width} resize={n=>setWidth(Math.min(72,Math.max(32,n)))}/>
         <section
-          className={cn("min-w-0 flex-col lg:flex lg:w-1/2", side === "panels" ? "flex flex-1" : "hidden")}
+          className={cn("min-w-0 flex-col lg:flex lg:flex-1", side === "panels" ? "flex flex-1" : "hidden")}
           aria-label="Project panels"
         >
           <SummaryStrip status={status} runningTasks={runningTasks} />
@@ -248,7 +273,8 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
             )}
             {tab === "models" && <ModelsPanel project={project} missions={missions} />}
             {tab === "runtime" && <RuntimePanel project={project} />}
-            {tab === "memory" && <MemoryPanel project={project} />}
+            {tab === "operations" && <Operations key={project.name} project={project.name} status={status} tasks={managerTasks} missions={missions} onJob={onOpenJob} onWorker={onOpenChat} onMission={openRun}/>}
+            {tab === "memory" && <MemoryPanel key={project.name} project={project} />}
           </div>
         </section>
       </div>
@@ -260,7 +286,7 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
  * Git for this project: straight into the repository's workspace when it has one, a pick of them when
  * it has several, and the filtered repository list while they are still loading.
  */
-const ProjectGitButton: React.FC<{
+const ProjectGitItem: React.FC<{
   project: string;
   onOpenGit: () => void;
   onOpenRepo?: (repoId: string) => void;
@@ -270,41 +296,28 @@ const ProjectGitButton: React.FC<{
     [project],
     120_000,
   );
-  const title = "Branches, commits and uncommitted work in this project's repositories";
-  if (!onOpenRepo || !repos || repos.length === 0) {
+  if (!onOpenRepo || !repos || repos.length < 2) {
+    const repo = repos?.[0];
     return (
-      <GhostButton size="sm" className="ml-auto shrink-0" onClick={onOpenGit} title={title}>
-        Git
-      </GhostButton>
-    );
-  }
-  if (repos.length === 1) {
-    return (
-      <GhostButton size="sm" className="ml-auto shrink-0" onClick={() => onOpenRepo(repos[0].id)} title={`${repos[0].name}: ${title}`}>
-        <GitBranch className="size-3.5" aria-hidden="true" />
-        Git
-      </GhostButton>
+      <DropdownMenuItem onSelect={() => repo && onOpenRepo ? onOpenRepo(repo.id) : onOpenGit()}>
+        <GitBranch className="size-4" /> Git workspace
+      </DropdownMenuItem>
     );
   }
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        title={title}
-        className="ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-input bg-muted px-[11px] text-[12.5px] text-foreground transition-colors hover:bg-secondary"
-      >
-        <GitBranch className="size-3.5" aria-hidden="true" />
-        Git
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger><GitBranch className="size-4" /> Git repositories</DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="max-h-[60vh] overflow-y-auto">
         {repos.map((r) => (
           <DropdownMenuItem key={r.id} onSelect={() => onOpenRepo(r.id)}>
             {r.name}
             {r.summary?.branch && <span className="ml-2 font-mono text-[11px] text-muted-foreground">{r.summary.branch}</span>}
           </DropdownMenuItem>
         ))}
+        <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={onOpenGit}>All repositories…</DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
   );
 };
 
@@ -701,10 +714,12 @@ const RuntimePanel: React.FC<{ project: ProjectSummary }> = ({ project }) => {
 };
 
 const MemoryPanel: React.FC<{ project: ProjectSummary }> = ({ project }) => {
-  const memory = useAsync<ProjectMemoryEntry[]>(() => bridge.listProjectMemory(project.name), [project.name], 60_000);
+  const [revision,refresh] = React.useReducer(n=>n+1,0);
+  const memory = useAsync<ProjectMemoryEntry[]>(() => bridge.listProjectMemory(project.name), [project.name,revision], 60_000);
   return (
     <PanelBody>
       <Card title="Memory" meta={<Brain className="size-3.5 text-muted-foreground" aria-hidden="true" />} bodyClassName="divide-y divide-border/60">
+        <MemoryEditor project={project.name} files={memory?.map(m=>m.fileName)??[]} refresh={refresh}/>
         {memory && memory.length === 0 && <Empty>No memory files yet.</Empty>}
         {memory?.map((m) => (
           <div key={m.fileName} className="flex items-baseline gap-3 px-4 py-2.5">
@@ -762,6 +777,7 @@ const ManagerChat: React.FC<{
   const [tabs, setTabs] = React.useState<ManagerTab[]>([]);
   /** "main" or a tab's id. */
   const [active, setActive] = React.useState<string>("main");
+  const renameRequested = React.useRef<string | null>(null);
   const [renaming, setRenaming] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
 
@@ -770,7 +786,7 @@ const ManagerChat: React.FC<{
   const activeTab = openTabs.find((t) => t.id === active);
   const sessionId = active === "main" ? mainId : (activeTab?.sessionId ?? mainId);
 
-  const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+  const fail = (e: unknown) => setError(describeBridgeError(e));
 
   const revision = React.useRef(0);
   const show = React.useCallback(
@@ -928,6 +944,7 @@ const ManagerChat: React.FC<{
       try {
         if (chatStore.isSessionGenerating(id)) await chatStore.cancelGeneration();
         await chatStore.deleteSession(id);
+        forgetPreview(project.name,activeTab?.id??"main");
         if (activeTab) {
           // Reopening a tab whose conversation is gone briefs a fresh one under the same id.
           await bridge.updateManagerTab(project.name, activeTab.id, "reopen");
@@ -945,8 +962,9 @@ const ManagerChat: React.FC<{
     [project.name, sessionId, activeTab, show],
   );
 
+  usePreview(project.name,active,sessionId,ready);
   if (error) return <div className="p-6 text-[13px] text-destructive">Could not open the manager: {error}</div>;
-  if (!ready || !mainId) return <div className="p-6 text-[13px] text-muted-foreground">Opening the manager…</div>;
+  if (!ready || !mainId) return <PreviewPane name={project.name}/>;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -974,7 +992,13 @@ const ManagerChat: React.FC<{
                 <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="max-h-[50vh] max-w-[80vw] overflow-auto">
+            <DropdownMenuContent align="start" className="max-h-[50vh] max-w-[80vw] overflow-auto"
+              onCloseAutoFocus={(event) => {
+                if (!renameRequested.current) return;
+                event.preventDefault();
+                setRenaming(renameRequested.current);
+                renameRequested.current = null;
+              }}>
               {[{id: "main", title: "Main conversation", sessionId: mainId}, ...openTabs].map(t => (
                 <DropdownMenuItem key={t.id} data-testid={`manager-tab-${t.id}`}
                   onSelect={() => void show(t.id, t.sessionId)} className={cn(t.id === active && "bg-muted")}>
@@ -986,7 +1010,7 @@ const ManagerChat: React.FC<{
                 <Plus className="mr-2 size-3.5"/>New conversation
               </DropdownMenuItem>
               {activeTab && <>
-                <DropdownMenuItem onSelect={() => setRenaming(activeTab.id)}>
+                <DropdownMenuItem onSelect={() => { renameRequested.current = activeTab.id; }}>
                   <Pencil className="mr-2 size-3.5"/>Rename conversation
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => void closeTab(activeTab)}>
@@ -1042,18 +1066,15 @@ const ManagerChat: React.FC<{
  * What the manager did while nobody was asking: the patrol, its wake-ups, worker reports. Those turns
  * stay out of the chat, so this is where to look when you want to know; it never asks for attention.
  */
-const ActivityButton: React.FC<{ project: string }> = ({ project }) => {
+const ActivityItem: React.FC<{ project: string }> = ({ project }) => {
   const [open, setOpen] = React.useState(false);
   const log = useAsync(() => (open ? bridge.getManagerActivity(project).catch(() => null) : Promise.resolve(null)), [project, open], 30_000);
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger asChild>
-        <GhostButton size="sm" title="What the manager did in the background" data-testid="project-manager-activity">
-          <History className="size-3.5" aria-hidden="true" />
-          <span className="hidden sm:inline">Activity</span>
-        </GhostButton>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="max-h-[60vh] w-[380px] overflow-y-auto p-1.5">
+    <DropdownMenuSub open={open} onOpenChange={setOpen}>
+      <DropdownMenuSubTrigger data-testid="project-manager-activity">
+        <History className="size-4" /> Background history
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="max-h-[60vh] w-[min(380px,80vw)] overflow-y-auto p-1.5">
         {!log ? (
           <div className="px-2 py-3 text-[12px] text-muted-foreground">Loading…</div>
         ) : log.entries.length === 0 ? (
@@ -1070,20 +1091,18 @@ const ActivityButton: React.FC<{ project: string }> = ({ project }) => {
             </div>
           ))
         )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
   );
 };
 
 /** The operator's open pull requests in this project (theirs, or waiting on their review), opened on GitHub. */
-const MyPrsButton: React.FC<{ project: string }> = ({ project }) => {
-  const prs = useAsync(() => bridge.getMyPullRequests(project).catch(() => null), [project], 60_000);
+const MyPrsItem: React.FC<{ prs: Awaited<ReturnType<typeof bridge.getMyPullRequests>> | null }> = ({ prs }) => {
   if (!prs?.url) return null;
   const waiting = prs.pullRequests.filter((p) => p.why === "review").length;
   return (
-    <GhostButton
-      size="sm"
-      onClick={() => void openUrl(prs.url!)}
+    <DropdownMenuItem
+      onSelect={() => void openUrl(prs.url!)}
       title={
         prs.count === 0
           ? "No open pull requests of yours or waiting on your review"
@@ -1092,10 +1111,10 @@ const MyPrsButton: React.FC<{ project: string }> = ({ project }) => {
       data-testid="project-my-prs"
     >
       <GitPullRequest className="size-3.5" aria-hidden="true" />
-      <span className="hidden sm:inline">PRs</span>
-      <span className={cn("rounded-full px-1.5 font-mono text-[10.5px]", waiting > 0 ? "bg-primary/20 text-primary" : "bg-secondary text-muted-foreground")}>
+      <span>My pull requests</span>
+      <span className={cn("ml-auto rounded-full px-1.5 font-mono text-[10.5px]", waiting > 0 ? "bg-primary/20 text-primary" : "bg-secondary text-muted-foreground")}>
         {prs.count}
       </span>
-    </GhostButton>
+    </DropdownMenuItem>
   );
 };

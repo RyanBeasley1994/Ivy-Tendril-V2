@@ -3,6 +3,7 @@ pub mod auth;
 pub mod engine_watch;
 pub mod event_buffer;
 pub mod local_file_guard;
+pub mod chief;
 pub mod manager_activity;
 pub mod manager_scheduler;
 pub mod manager_tabs;
@@ -222,6 +223,7 @@ pub async fn run_server(
     });
 
     spawn_mission_driver(state.clone());
+    chief::spawn(state.clone());
     manager_scheduler::spawn_manager_scheduler(state.clone());
     telegram::spawn(state.clone());
     support_triage::spawn(state.clone());

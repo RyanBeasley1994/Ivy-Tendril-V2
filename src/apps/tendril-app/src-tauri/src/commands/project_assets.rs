@@ -265,3 +265,13 @@ pub async fn cmd_import_repo_assets(
 pub async fn cmd_project_manager_activity(project_name: String) -> Result<serde_json::Value, BridgeError> {
     get_client_from_master()?.project_manager_activity(&project_name).await
 }
+
+#[tauri::command]
+pub async fn cmd_chief(action: Option<serde_json::Value>) -> Result<serde_json::Value, BridgeError> {
+    get_client_from_master()?.chief(action).await
+}
+
+#[tauri::command]
+pub async fn cmd_deployments(project: String) -> Result<serde_json::Value, BridgeError> {
+    get_client_from_master()?.deployments(&project).await
+}

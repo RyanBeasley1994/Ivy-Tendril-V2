@@ -143,7 +143,15 @@ impl TendrilClient {
         .await
     }
 
-    /// Whether each project's manager is mid-turn, and when its conversation last moved.
+    pub async fn deployments(&self, project: &str) -> Result<serde_json::Value, BridgeError> {
+        self.project_assets_request(reqwest::Method::GET, &format!("/api/projects/{}/deployments", path_segment(project)), None, "HEALTH_FAILED", "read deployments", None).await
+    }
+
+    pub async fn chief(&self, action: Option<serde_json::Value>) -> Result<serde_json::Value, BridgeError> {
+        let method = if action.is_some() { reqwest::Method::POST } else { reqwest::Method::GET };
+        self.project_assets_request(method, "/api/projects/chief", action, "CHIEF_FAILED", "coordinate projects", None).await
+    }
+
     pub async fn managers_status(&self) -> Result<serde_json::Value, BridgeError> {
         self.project_assets_request(
             reqwest::Method::GET,

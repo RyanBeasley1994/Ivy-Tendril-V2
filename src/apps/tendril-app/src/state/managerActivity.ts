@@ -10,6 +10,8 @@ export type ManagerActivity = Record<
   {
     working: boolean;
     updatedAt: string | null;
+    /** Latest visible assistant message. Older servers only return the session timestamp. */
+    lastReplyAt?: string | null;
     /** Things waiting on the operator: missions to approve or resume, plus an unanswered question. */
     needsYou?: number;
     /** The manager's latest message asks something. */
@@ -31,6 +33,7 @@ const same = (a: ManagerActivity, b: ManagerActivity): boolean => {
     (k) =>
       a[k]?.working === b[k].working &&
       a[k]?.updatedAt === b[k].updatedAt &&
+      a[k]?.lastReplyAt === b[k].lastReplyAt &&
       a[k]?.needsYou === b[k].needsYou &&
       a[k]?.asked === b[k].asked,
   );

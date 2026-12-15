@@ -394,6 +394,7 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/api/git/repos/:id/pr-prefill", get(git::pr_prefill))
         .route("/api/git/repos/:id/pr", post(git::create_pr))
         .route("/api/projects/owners", get(projects::project_owners))
+        .route("/api/projects/chief", get(crate::chief::read).post(crate::chief::change))
         .route("/api/projects/managers", get(projects::managers_status))
         .route("/api/projects/:name/my-prs", get(projects::my_pull_requests))
         .route("/api/projects/:name/activity", get(projects::manager_activity))
@@ -426,6 +427,7 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             "/api/projects/:name/manager/tasks/:id/clean",
             post(projects::clean_manager_task),
         )
+        .route("/api/projects/:name/deployments", get(projects::deployment_health))
         .route("/api/projects/:name/docker", get(projects::project_docker))
         .route(
             "/api/projects/:name/engine",

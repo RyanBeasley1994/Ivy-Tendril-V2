@@ -119,6 +119,18 @@ import type {
 import { encodeBase64, isTauri } from "../utils/tauri";
 import { i18n } from "../i18n";
 
+export type ChiefBoard = {
+  schedule?: {time:string;utcOffsetMinutes:number} | null;
+  briefing?: {date:string;lines:string[]} | null;
+  limits: Record<string, number>;
+  orders: { id: string; project: string; state: string; instruction: string; note: string; at: string }[];
+};
+type ChiefAction =
+  | { action: "schedule"; time:string; offset:number }
+  | { action: "dispatch"; projects: string[]; instruction: string }
+  | { action: "limit"; project: string; amount: number }
+  | { action: "cancel"; id: string };
+
 export type { ReviewActionSession } from "./events";
 
 export interface ReviewActionRunOptions {
@@ -1217,6 +1229,16 @@ export const tauriClient = {
   },
 
   /** Whether each project's manager is mid-turn, and when its conversation last moved. */
+  async deployments(this: void, project: string) {
+    return invokeOrFetch<{repo: string; environment?: string; state?: string; at?: string}[]>(
+      "cmd_deployments", { project }, `/api/projects/${encodeURIComponent(project)}/deployments`);
+  },
+
+  async chief(this: void, action?: ChiefAction): Promise<ChiefBoard> {
+    return invokeOrFetch<ChiefBoard>("cmd_chief", { action: action ?? null }, "/api/projects/chief",
+      action ? { method: "POST", body: JSON.stringify(action) } : undefined);
+  },
+
   async getManagersStatus(this: void): Promise<ManagerActivity> {
     return invokeOrFetch<ManagerActivity>(
       "cmd_managers_status",

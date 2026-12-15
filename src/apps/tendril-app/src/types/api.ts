@@ -709,11 +709,17 @@ export function isBridgeError(value: unknown): value is BridgeError {
 
 /** Human-readable text for any bridge rejection, structured or not. */
 export function describeBridgeError(err: unknown): string {
-  if (isBridgeError(err)) {
-    return err.details ? `${err.message} (${err.details})` : err.message;
-  }
-  if (err instanceof Error) return err.message;
-  return String(err);
+  // Only surface known error fields. Bridge failures can wrap a second provider error.
+  const message = (value: unknown, depth = 0): string => {
+    if (typeof value === "string") return value.trim() === "[object Object]" ? "" : value.trim();
+    if (!value || typeof value !== "object" || depth >= 4) return "";
+    const data = value as Record<string, unknown>;
+    const summary = message(data.message, depth + 1) || message(data.error, depth + 1);
+    const detail = message(data.details, depth + 1) || message(data.detail, depth + 1);
+    if (summary && detail && !summary.includes(detail)) return summary + " (" + detail + ")";
+    return summary || detail || message(data.reason, depth + 1) || message(data.code, depth + 1);
+  };
+  return message(err) || "The request failed without an error message.";
 }
 
 /** `code` of a bridge rejection, or `undefined` for an unstructured one. */

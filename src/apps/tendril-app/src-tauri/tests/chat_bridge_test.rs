@@ -237,7 +237,7 @@ async fn test_chat_client_crud_and_queue_methods() {
 
     // 1. List sessions
     let sessions = client
-        .list_chat_sessions()
+        .list_chat_sessions(false)
         .await
         .expect("list_chat_sessions");
     assert_eq!(sessions.len(), 1);
@@ -281,7 +281,7 @@ async fn test_chat_client_crud_and_queue_methods() {
 
     // 3. Get session
     let fetched = client
-        .get_chat_session("session-new")
+        .get_chat_session("session-new", None)
         .await
         .expect("get_chat_session");
     assert_eq!(fetched.id, "session-new");
@@ -458,4 +458,27 @@ fn test_ws_bridge_chat_event_routing() {
     let (event_name, payload) = route_ws_message(&job_spawned);
     assert_eq!(event_name, "chat-event");
     assert_eq!(payload["jobId"], "00400");
+}
+
+#[tokio::test]
+async fn summary_retries_a_gateway_failure_once() {
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    let count=Arc::new(AtomicUsize::new(0));
+    let calls=count.clone();
+    let app=Router::new().route("/api/chat/sessions",get(move |uri: axum::http::Uri| {
+        let calls=calls.clone();
+        async move {
+            assert_eq!(uri.query(),Some("summary=true"));
+            if calls.fetch_add(1,Ordering::SeqCst)==0 {
+                (StatusCode::BAD_GATEWAY,Json(json!([])))
+            } else { (StatusCode::OK,Json(json!([]))) }
+        }
+    }));
+    let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr=listener.local_addr().unwrap();
+    let handle=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
+    let client=TendrilClient::with_http(format!("http://{addr}"),None,TendrilClient::http_client());
+    assert!(client.list_chat_sessions(true).await.unwrap().is_empty());
+    assert_eq!(count.load(Ordering::SeqCst),2);
+    handle.abort();
 }

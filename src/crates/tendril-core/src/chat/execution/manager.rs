@@ -76,6 +76,7 @@ pub struct ChatExecutionManager {
     pub(super) spec_builder: SpecBuilder,
     pub(super) event_tx: broadcast::Sender<ChatEvent>,
     pub(super) persist_interval: Duration,
+    listing: Arc<Mutex<()>>,
     /// Each chat file's modified time and size when it was last parsed, so listing the chats parses
     /// only the files that changed since. See [`Self::list_sessions`].
     disk_stamps: Arc<std::sync::Mutex<HashMap<String, DiskStamp>>>,
@@ -120,6 +121,7 @@ impl ChatExecutionManager {
             spec_builder: Arc::new(build_agent_spec),
             event_tx,
             persist_interval: Duration::from_secs(1),
+            listing: Arc::new(Mutex::new(())),
             disk_stamps: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
     }
@@ -163,6 +165,8 @@ impl ChatExecutionManager {
     /// Reads the chats and takes `view` of each one, newest first. `view` runs under the session lock,
     /// so a caller that needs little of a chat never copies the rest.
     async fn list_sessions_with<T>(&self, view: impl Fn(&ChatSession) -> T) -> Result<Vec<T>> {
+        // Concurrent sidebar refreshes must not all parse the same cold files.
+        let _listing = self.listing.lock().await;
         let dir = crate::chat::storage::get_chats_dir(&self.tendril_home);
         let on_disk = tokio::task::spawn_blocking(move || chat_files(&dir))
             .await

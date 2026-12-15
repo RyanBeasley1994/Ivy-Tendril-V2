@@ -1,3 +1,5 @@
+import { useManagerActivity } from "../../state/managerActivity";
+import { WorkerSteps } from "../projects/Operations";
 import React from "react";
 import { Bot, Maximize2, Minus, X } from "lucide-react";
 import { cn } from "@ivy-interactive/components/ui";
@@ -23,11 +25,15 @@ export const SupportDock: React.FC<{
   onOpenManager: (project: string, tab: string) => void;
 }> = ({ projects, onOpenOnSupportPage, onOpenManager }) => {
   const { docked, openId } = useSupportDock();
+  const [monitor,showMonitor]=React.useState(false);
+  const managers=docked.filter(isManager);
+
   const { unread, refresh } = useDockedTickets(docked);
   if (docked.length === 0) return null;
   const open = docked.find((t) => t.id === openId) ?? null;
   return (
     <div className="pointer-events-none fixed bottom-4 right-4 z-40 flex flex-col items-end gap-3" data-testid="support-dock">
+      {monitor && !open && managers.length>0 && <Monitor managers={managers} close={()=>showMonitor(false)}/>}
       {open && (
         <div className="pointer-events-auto h-[min(620px,calc(100dvh-7rem))] w-[min(440px,calc(100vw-2rem))]">
           {isManager(open) ? (
@@ -58,7 +64,8 @@ export const SupportDock: React.FC<{
           )}
         </div>
       )}
-      <div className="pointer-events-auto flex flex-row-reverse gap-2">
+      <div className="pointer-events-auto flex max-w-[95vw] flex-row-reverse flex-wrap items-center gap-2">
+        {managers.length>0&&<button className="rounded-full border border-input bg-popover px-3 py-2 text-xs shadow-lg hover:bg-accent" aria-expanded={monitor&&!open} onClick={()=>{supportDock.collapse();showMonitor(!monitor||!!open)}}>Monitor · {managers.length}</button>}
         {docked.map((t) => (
           <Bubble key={t.id} item={t} open={openId === t.id} unread={unread[t.id] ?? false} />
         ))}
@@ -228,3 +235,17 @@ const useDockedTickets = (docked: DockItem[]): { unread: Record<string, boolean>
   }, [key, tick]);
   return { unread, refresh: React.useCallback(() => setTick((n) => n + 1), []) };
 };
+
+function Monitor({managers,close}:{managers:DockedManager[];close:()=>void}){
+  const activity=useManagerActivity();
+  return <aside aria-label="Live manager monitor" className="pointer-events-auto max-h-[65vh] w-[min(460px,94vw)] resize overflow-auto rounded-xl border border-input bg-popover p-3 text-xs shadow-xl">
+    <div className="mb-2 flex items-center justify-between"><strong>Live managers</strong><button aria-label="Collapse monitor" onClick={close}><Minus className="size-4"/></button></div>
+    {managers.map(m=><article key={m.id} className="border-t border-border py-2">
+      <button className="flex w-full items-center gap-2 text-left hover:text-primary" onClick={()=>supportDock.open(m.id)}>
+        <Bot className="size-4"/><span className="min-w-0 flex-1 truncate">{m.project} · {m.title}</span>
+        {m.tab==="main"&&activity[m.project]&&<span className="text-muted-foreground">{activity[m.project].working?"Active":activity[m.project].needsYou?"Needs you":"Idle"}</span>}
+      </button>
+      <WorkerSteps id={m.id} finished={false}/>
+    </article>)}
+  </aside>
+}

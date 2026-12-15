@@ -41,10 +41,10 @@ export const THEME_PRESET_STYLE_ID = "tendril-theme-preset";
 /** The default preset's dark palette, which is the palette the app ships in. */
 export const COMMAND_CENTER_DARK: ThemePresetColors = {
   // The Trader Waves palette: near-black navy surfaces stepping up by lightness, one electric blue.
-  primary: "#1b92ff",
+  primary: "#4caaff",
   "primary-foreground": "#03101f",
-  secondary: "#111830",
-  "secondary-foreground": "#e6eaf6",
+  secondary: "#1b2945",
+  "secondary-foreground": "#eff3ff",
   destructive: "#ff8a8a",
   "destructive-foreground": "#1f0606",
   success: "#4ade9d",
@@ -54,18 +54,18 @@ export const COMMAND_CENTER_DARK: ThemePresetColors = {
   info: "#6cb8ff",
   "info-foreground": "#03101f",
   background: "#030610",
-  foreground: "#e6eaf6",
-  border: "#1d2331",
-  input: "#293249",
-  ring: "#1b92ff",
-  muted: "#080d1a",
-  "muted-foreground": "#8f9bb6",
-  accent: "#111830",
-  "accent-foreground": "#e6eaf6",
-  card: "#0b1020",
-  "card-foreground": "#e6eaf6",
-  popover: "#0e1428",
-  "popover-foreground": "#e6eaf6",
+  foreground: "#eff3ff",
+  border: "#36435c",
+  input: "#64799b",
+  ring: "#4caaff",
+  muted: "#111a2d",
+  "muted-foreground": "#afbdd7",
+  accent: "#233557",
+  "accent-foreground": "#eff3ff",
+  card: "#0d1425",
+  "card-foreground": "#eff3ff",
+  popover: "#141e34",
+  "popover-foreground": "#eff3ff",
 };
 
 export const THEME_PRESETS: ThemePreset[] = [
@@ -74,7 +74,7 @@ export const THEME_PRESETS: ThemePreset[] = [
     name: "Default",
     description: "The command-center theme: navy-black surfaces with an electric-blue accent",
     isDark: true,
-    previewColors: ["#1b92ff", "#111830", "#0b1020", "#030610"],
+    previewColors: ["#4caaff", "#1b2945", "#0d1425", "#030610"],
     /**
      * The app renders dark-only (see `appearance.ts`), so the dark half is the whole palette: blue-black
      * surfaces stepping up by lightness (background < card < popover < secondary), one saturated accent,

@@ -72,6 +72,8 @@ const PANELS: { tab: ProjectTab; label: string }[] = [
   { tab: "tasks", label: "Tasks" },
   { tab: "models", label: "Models: agent and model per role" },
   { tab: "runtime", label: "Runtime: ports and Docker" },
+  { tab: "operations", label: "Health, costs, timeline and checkpoints" },
+  { tab: "artifacts", label: "Compare screenshots and recordings" },
   { tab: "memory", label: "Memory" },
 ];
 
@@ -133,7 +135,25 @@ export const ProjectPalette: React.FC<Props> = ({ projects, jobs, currentProject
       .sort((a, b) => b.score - a.score || a.p.name.localeCompare(b.p.name));
     for (const { p } of scored) result.push(mkProject(p, "Projects", <FolderGit2 className="size-4" aria-hidden="true" />));
 
+    if (fuzzyScore(q, "Chief of Staff morning briefing smart inbox assign projects") !== null) {
+      result.push({ id: "chief", section: "Commands", label: "Open Chief of Staff",
+        icon: <LayoutGrid className="size-4" />, run: () => {
+          sessionStorage.setItem("forge.openChief", "1");
+          window.dispatchEvent(new Event("forge.openChief"));
+          onNavigate("projects");
+          onClose();
+        } });
+    }
     if (currentProject) {
+      for (const [label, draft] of [
+        ["Delegate a task", "Delegate this task in an isolated worktree and report verification evidence: "],
+        ["Review pull requests", "Review outstanding pull requests and failing checks. Report findings before making changes."],
+        ["Investigate a production issue", "Investigate production health using read-only checks and report the cause and recovery options."],
+        ["Remember a decision", "Save this as a durable decision in project memory: "],
+      ]) {
+        if (fuzzyScore(q, label) !== null) result.push({ id: label, label, section: "Draft for " + currentProject,
+          icon: <ArrowRight className="size-4" />, run: () => { setProjectIntent({ draft }); onClose(); } });
+      }
       for (const panel of PANELS) {
         if (fuzzyScore(q, `${panel.label} ${currentProject} panel`) === null) continue;
         result.push({
@@ -238,7 +258,7 @@ export const ProjectPalette: React.FC<Props> = ({ projects, jobs, currentProject
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to a project…"
+            placeholder="Find a project or command…"
             aria-label="Search projects"
             className="h-12 min-w-0 flex-1 border-0 bg-transparent text-[15px] text-foreground outline-none placeholder:text-muted-foreground"
           />

@@ -107,3 +107,25 @@ it("ignores an older manager response after switching away and back", async () =
   expect(store.getState().activeSession?.id).toBe("manager-b");
   store.destroy();
 });
+
+it("keeps the open conversation usable and retries a lost summary refresh", async () => {
+  vi.useFakeTimers();
+  const store = new ChatStore();
+  try {
+    vi.mocked(chatApi.getSession).mockReset().mockResolvedValue(chat("manager-shop"));
+    await store.selectSession("manager-shop");
+    vi.mocked(chatApi.listSessions).mockReset()
+      .mockRejectedValueOnce({ code: "HTTP_ERROR", message: "Timeout" })
+      .mockResolvedValue([chat("manager-shop")]);
+    await Promise.all([store.fetchSessions(),store.fetchSessions()]);
+    expect(store.getState().error).toBeNull();
+    expect(store.getState().activeSession?.id).toBe("manager-shop");
+    expect(chatApi.listSessions).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3001);
+    expect(chatApi.listSessions).toHaveBeenCalledTimes(2);
+    expect(store.getState().sessions).toHaveLength(1);
+  } finally {
+    store.destroy();
+    vi.useRealTimers();
+  }
+});

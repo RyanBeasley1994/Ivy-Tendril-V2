@@ -1,3 +1,4 @@
+import { Chief } from "./Chief";
 import React from "react";
 import { FolderGit2, History, Plus, Search, Trash2 } from "lucide-react";
 import {
@@ -278,6 +279,8 @@ export const ProjectsHomeView: React.FC<Props> = ({ projects, jobs, onOpenProjec
           )
         }
       />
+
+      <Chief projects={projects} jobs={jobs} activity={activity} missions={missions} open={onOpenProject} />
 
       {jumpBack.length > 0 && !query && (
         <section className="flex flex-col gap-2.5" aria-label="Jump back in">

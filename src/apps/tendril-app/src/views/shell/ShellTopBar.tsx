@@ -1,7 +1,7 @@
 import React from "react";
 import { PortForwardsChip } from "./PortForwardsChip";
 import { isTauri } from "../../utils/tauri";
-import { ArrowLeft, ArrowRight, Bell, ChevronRight, Search, SquareTerminal } from "lucide-react";
+import { ArrowLeft, ArrowRight, Bell, ChevronDown, ChevronRight, Activity, Search, SquareTerminal } from "lucide-react";
 import { navigation, useNavigation } from "../../state/navigation";
 import {
   DropdownMenu,
@@ -144,41 +144,39 @@ export const ShellTopBar: React.FC<ShellTopBarProps> = ({
           />
         )}
         {isTauri() && serviceInfo?.ownership === "Remote" && <PortForwardsChip />}
-        {runningJobs > 0 && onJobs && (
-          <button
-            type="button"
-            onClick={onJobs}
-            className="flex h-[26px] items-center gap-2 rounded-[7px] border border-border bg-muted px-2.5 text-xs text-foreground transition-colors hover:bg-secondary"
-          >
-            <span
-              className="size-1.5 rounded-full bg-success shadow-[0_0_0_3px_color-mix(in_srgb,var(--success)_22%,transparent)]"
-              aria-hidden="true"
-            />
-            {t("topBar.agentsWorking", { count: runningJobs })}
-          </button>
-        )}
         {onSearch && (
           <button
             type="button"
+            aria-label={t("topBar.search")}
             onClick={onSearch}
-            className="flex h-8 w-72 items-center gap-2 rounded-[9px] border border-border bg-card px-2.5 text-[12.5px] text-muted-foreground transition-colors hover:border-input hover:text-foreground"
+            className="flex h-8 w-8 justify-center md:w-52 md:justify-start xl:w-72 items-center gap-2 rounded-[9px] border border-border bg-card px-2.5 text-[12.5px] text-muted-foreground transition-colors hover:border-input hover:text-foreground"
           >
             <Search className="size-3.5" aria-hidden="true" />
-            <span className="truncate">{t("topBar.search")}</span>
-            <kbd className="ml-auto rounded-[5px] border border-input px-1.5 font-mono text-[10.5px]">
+            <span className="hidden truncate md:inline">{t("topBar.search")}</span>
+            <kbd className="ml-auto hidden md:inline rounded-[5px] border border-input px-1.5 font-mono text-[10.5px]">
               {isMac() ? "⌘K" : "Ctrl K"}
             </kbd>
           </button>
         )}
-        {onAgentSession && (
-          <button
-            type="button"
-            onClick={onAgentSession}
-            className="flex h-8 items-center gap-1.5 rounded-lg border border-input bg-secondary px-3 text-[12.5px] text-foreground transition-colors hover:bg-secondary/60"
-          >
-            <SquareTerminal className="size-3.5 text-primary" aria-hidden="true" />
-            {t("topBar.agentSession")}
-          </button>
+        {(onAgentSession || onJobs) && (
+          <DropdownMenu>
+            <DropdownMenuTrigger aria-label="Agent actions"
+              className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium hover:bg-accent data-[state=open]:bg-accent">
+              <SquareTerminal className="size-4 text-primary" />
+              <span className="hidden lg:inline">Agents</span>
+              {runningJobs > 0 && <span title={t("topBar.agentsWorking", { count: runningJobs })}
+                className="rounded-full bg-success/10 px-1.5 font-mono text-success">{runningJobs}</span>}
+              <ChevronDown className="size-3 text-muted-foreground" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-48">
+              {onAgentSession && <DropdownMenuItem onSelect={() => onAgentSession()}>
+                <SquareTerminal className="size-4" />{t("topBar.agentSession")}
+              </DropdownMenuItem>}
+              {onJobs && <DropdownMenuItem onSelect={() => onJobs()}>
+                <Activity className="size-4" /> {runningJobs ? t("topBar.agentsWorking", { count: runningJobs }) : "All jobs"}
+              </DropdownMenuItem>}
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
         {onInbox && (
           <button
@@ -186,7 +184,7 @@ export const ShellTopBar: React.FC<ShellTopBarProps> = ({
             onClick={onInbox}
             aria-label={t("topBar.inbox")}
             title={t("topBar.inbox")}
-            className="flex size-8 items-center justify-center rounded-[9px] border border-border bg-card text-muted-foreground transition-colors hover:text-foreground"
+            className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
             <Bell className="size-[15px]" aria-hidden="true" />
           </button>

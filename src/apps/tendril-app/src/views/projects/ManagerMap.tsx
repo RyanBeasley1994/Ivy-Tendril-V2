@@ -139,14 +139,16 @@ export function ManagerMap({ project, status, tasks, onMission, onJob, onWorker 
         </button>
         <button
           type="button"
-          className="flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 hover:bg-muted"
+          aria-label="Screenshots"
+          title="Browser test screenshots"
+          className="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-muted-foreground hover:bg-accent hover:text-foreground"
           onClick={() => {
             setGallery(true);
             dialog.current?.showModal();
           }}
         >
           <Camera className="size-3.5" />
-          Screenshots
+          <span className="hidden xl:inline">Screenshots</span>
         </button>
       </div>
       {expanded && rows.length > 0 && (

@@ -1,3 +1,4 @@
+import { managerSessionId } from "./managerSessionId";
 import { bridge } from "../api/bridge";
 import { chatApi } from "../api/chatApi";
 import { jobsStore } from "./jobsStore";
@@ -28,16 +29,14 @@ const lastParagraph = (text: string): string => text.trim().split(/\n\s*\n/).pop
 
 const clip = (text: string, max = 140): string => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 
-const managerSessionId = (project: string): string =>
-  `manager-${[...project].map((c) => (/[A-Za-z0-9]/.test(c) ? c.toLowerCase() : "-")).join("")}`;
-
 /** Whether the person is already looking at this project, in which case nothing needs announcing. */
 const isWatching = (project: string): boolean =>
   typeof document !== "undefined" && document.hasFocus() && navigation.getState().pageAppId === `project-${project}`;
 
 export const startManagerNotifier = (): (() => void) => {
   let stopped = false;
-  let baseline = false;
+  let polling = false;
+  const observedStarts = new Set<string>();
   const wasWorking = new Map<string, boolean>();
   const lastKey = new Map<string, string>();
 
@@ -46,6 +45,7 @@ export const startManagerNotifier = (): (() => void) => {
       bridge.listMissions().catch(() => []),
       chatApi.getSession(managerSessionId(project), 12).catch(() => null),
     ]);
+    if (stopped || !session) return;
     const status = projectStatus(project, missions, jobsStore.getState().jobs);
     const reply = [...(session?.messages ?? [])].reverse().find((m) => m.role === "assistant" && m.content.trim());
     // A background turn the manager marked "[quiet]" is for the activity log, not a notification.
@@ -62,12 +62,20 @@ export const startManagerNotifier = (): (() => void) => {
     let kind: "needs" | "done" | null = null;
     if (asked || blocked) kind = "needs";
     else if (!stillWorking) kind = "done";
-    if (!kind || isWatching(project)) return;
+    if (!kind) return;
 
     // The same outcome twice in a row (a re-poll, a quick follow-up turn) is one notification.
-    const key = `${kind}:${reply?.id ?? ""}`;
+    const key = JSON.stringify([kind, reply?.id, waiting?.id, waiting?.state]);
     if (lastKey.get(project) === key) return;
     lastKey.set(project, key);
+    const storageKey = "tendril.managerAlert." + project;
+    try {
+      if (localStorage.getItem(storageKey) === key) return;
+      localStorage.setItem(storageKey, key);
+    } catch {
+      // Keep the in-memory deduplication when persistence is unavailable.
+    }
+    if (isWatching(project)) return;
 
     const body =
       kind === "needs"
@@ -85,6 +93,8 @@ export const startManagerNotifier = (): (() => void) => {
   };
 
   const tick = async () => {
+    if (polling) return;
+    polling = true;
     try {
       const status = await bridge.getManagersStatus();
       if (stopped) return;
@@ -93,11 +103,13 @@ export const startManagerNotifier = (): (() => void) => {
         wasWorking.set(project, working);
         // The first snapshot only records where things stand: a manager already mid-turn when the app
         // opens must not announce a turn it did not see start.
-        if (baseline && before === true && working === false) void onTurnEnded(project);
+        if (before === false && working) observedStarts.add(project);
+        if (!working && observedStarts.delete(project)) void onTurnEnded(project);
       }
-      baseline = true;
     } catch {
       /* daemon unreachable: try again next tick */
+    } finally {
+      polling = false;
     }
   };
 

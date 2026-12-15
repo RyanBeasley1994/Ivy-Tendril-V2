@@ -276,6 +276,8 @@ pub fn run() {
             // Project memory files and repo-asset import (Settings > project).
             cmd_get_project_manager,
             cmd_project_owners,
+            cmd_deployments,
+            cmd_chief,
             cmd_managers_status,
             cmd_get_project_engine,
             cmd_get_global_engine,

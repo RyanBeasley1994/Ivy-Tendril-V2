@@ -353,19 +353,26 @@ pub async fn managers_status(State(state): State<Arc<AppState>>) -> impl IntoRes
         let id = manager_session_id(&project.name);
         let working = state.chat_manager.is_generating(&id).await;
         let activity = state.chat_manager.inspect_session(&id, |s| {
-            (s.updated_at.to_rfc3339(), crate::attention::ends_on_question(s, working))
+            // Briefing refreshes and quiet patrols change the session without posting news.
+            let reply = s.messages.iter().rev().find(|m| {
+                m.role == "assistant" && !m.content.trim().is_empty()
+                    && !tendril_core::chat::manager_brief::is_quiet(&m.content)
+            });
+            (s.updated_at.to_rfc3339(), crate::attention::ends_on_question(s, working),
+                reply.map(|m| m.timestamp.to_rfc3339()))
         }).await.ok();
         let counts = waiting.get(&project.name.to_ascii_lowercase()).copied().unwrap_or_default();
         let attention = crate::attention::Attention {
             waiting_missions: counts[usize::from(activity.is_some())],
-            asked: activity.as_ref().is_some_and(|(_, asked)| *asked),
+            asked: activity.as_ref().is_some_and(|(_, asked, _)| *asked),
         };
-        let updated = activity.map(|(updated, _)| updated);
+        let (updated, reply_at) = activity.map(|(updated, _, reply)| (Some(updated), reply)).unwrap_or_default();
         out.insert(
             project.name.clone(),
             json!({
                 "working": working,
                 "updatedAt": updated,
+                "lastReplyAt": reply_at,
                 // What waits on the operator: missions to approve or resume, and a question asked.
                 "needsYou": attention.count(),
                 "waitingMissions": attention.waiting_missions,
@@ -625,4 +632,28 @@ pub async fn my_pull_requests(State(state): State<Arc<AppState>>, Path(name): Pa
     });
     MY_PRS.lock().await.insert(project.name.clone(), (std::time::Instant::now(), value.clone()));
     Json(value).into_response()
+}
+
+/// Only query GitHub on the health panel, independently of manager opening.
+pub async fn deployment_health(State(state): State<Arc<AppState>>, Path(name): Path<String>) -> Response {
+    let project = match find_project(&state, &name) { Ok(p) => p, Err(e) => return e };
+    let mut rows = vec![];
+    for repo in project.repos {
+        let Ok(remote) = tokio::process::Command::new("git").args(["-C",&repo,"remote","get-url","origin"]).output().await else {continue};
+        let Some(slug) = github_slug(&String::from_utf8_lossy(&remote.stdout)) else {continue};
+        if !slug.split('/').all(|part| !part.is_empty() && part!=".." && part!="." && part.chars().all(|c| c.is_ascii_alphanumeric() || "-._".contains(c))) {continue}
+        let query = async {
+            let fetch = |endpoint:String| async move {
+                let result = tokio::process::Command::new("gh").args(["api",&endpoint]).kill_on_drop(true).output().await.ok()?;
+                if !result.status.success() {return None}
+                serde_json::from_slice::<Value>(&result.stdout).ok()
+            };
+            let deploy=fetch(format!("repos/{slug}/deployments?per_page=1")).await?;
+            let id=deploy[0]["id"].as_u64()?;
+            let status=fetch(format!("repos/{slug}/deployments/{id}/statuses?per_page=1")).await?;
+            Some(json!({"repo":slug,"environment":deploy[0]["environment"],"state":status[0]["state"],"at":status[0]["created_at"]}))
+        };
+        rows.push(tokio::time::timeout(std::time::Duration::from_secs(5),query).await.ok().flatten().unwrap_or_else(||json!({"repo":slug,"state":"unknown"})));
+    }
+    Json(json!(rows)).into_response()
 }

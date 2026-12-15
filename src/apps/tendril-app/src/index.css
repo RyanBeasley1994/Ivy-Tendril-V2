@@ -84,3 +84,8 @@ a,
     display: none !important;
   }
 }
+
+/* Keep small secondary labels legible on raised panels and selected rows. */
+.dark :is(.text-muted-foreground\/60, .text-muted-foreground\/70) {
+  color: color-mix(in srgb, var(--muted-foreground) 85%, transparent);
+}

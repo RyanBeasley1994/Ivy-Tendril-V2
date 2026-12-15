@@ -104,6 +104,10 @@ fn write(tendril_home: &Path, file: &TaskFile) {
     }
 }
 
+pub(crate) fn active_projects(home: &Path) -> std::collections::HashSet<String> {
+    read(home).tasks.into_iter().filter(Task::running).map(|t|t.project.to_ascii_lowercase()).collect()
+}
+
 pub fn list(tendril_home: &Path, project: &str) -> Vec<Task> {
     read(tendril_home).tasks.into_iter().filter(|t| t.project.eq_ignore_ascii_case(project)).collect()
 }
@@ -205,6 +209,9 @@ pub async fn start(
     from: Option<&str>,
     manager_session: Option<String>,
 ) -> Result<Task, String> {
+    if let Some(reason) = tendril_core::missions::portfolio::budget_stop(&state.tendril_home,&state.mission_driver.paths().missions_dir,project) {
+        return Err(reason);
+    }
     let instruction = instruction.trim();
     if instruction.is_empty() {
         return Err("A task needs an instruction".into());
@@ -305,7 +312,7 @@ async fn run_turn(state: &AppState, task: &Task, prompt: &str) -> Result<(), Str
     let captures = tendril_core::config::get_project_root_dir(&state.tendril_home, &task.project)
         .join("TaskEvidence").join(&task.id).join("Artifacts");
     let prompt = format!(
-        "{prompt}\n\nWhen you test in a browser, capture the rendered page at each important checkpoint, including any failure and the result after a fix. Use test data and mask secrets and personal information before capture. Save PNGs under `{}` (create it as needed, outside the repository). Use unique descriptive names including the step and outcome. Inspect the images and report what they show or why capture was unavailable. Never commit screenshots.",
+        "{prompt}\n\nWhen you test in a browser, capture the rendered page at each important checkpoint, including any failure and the result after a fix. Use test data and mask secrets and personal information before capture. Save PNGs under `{}` (create it as needed, outside the repository). For a visual change capture matching before and after PNGs at the same viewport. For multi-step flows also save a short WebM recording when supported, using only masked test data. Use unique descriptive names including the step and outcome. Inspect the images and report what they show or why capture was unavailable. Never commit screenshots.",
         captures.display()
     );
     state
@@ -321,6 +328,9 @@ async fn run_turn(state: &AppState, task: &Task, prompt: &str) -> Result<(), Str
 
 /// Sends a task back to its worker with more to do. The worker keeps its conversation and its checkout.
 pub async fn send_back(state: &AppState, project: &str, id: &str, instruction: &str) -> Result<Task, String> {
+    if let Some(reason) = tendril_core::missions::portfolio::budget_stop(&state.tendril_home,&state.mission_driver.paths().missions_dir,project) {
+        return Err(reason);
+    }
     let _claim = CHECKOUT_LOCK.lock().await;
     let task = list(&state.tendril_home, project)
         .into_iter()
@@ -455,7 +465,7 @@ pub fn overdue(
 async fn mark_stopped(state: &AppState, id: &str, why: &str) {
     let _guard = FILE_LOCK.lock().await;
     let mut file = read(&state.tendril_home);
-    if let Some(t) = file.tasks.iter_mut().find(|t| t.id == id && t.stopped.is_none()) {
+    if let Some(t) = file.tasks.iter_mut().find(|t| t.id == id && (t.stopped.is_none() || why == "the manager stopped it")) {
         t.stopped = Some(why.to_string());
     }
     write(&state.tendril_home, &file);
@@ -463,6 +473,7 @@ async fn mark_stopped(state: &AppState, id: &str, why: &str) {
 
 /// Stops a running task's worker. The manager is woken with what it left, as for any task that stops.
 pub async fn stop(state: &AppState, project: &str, id: &str) -> Result<Task, String> {
+    let _claim = CHECKOUT_LOCK.lock().await;
     let task = list(&state.tendril_home, project)
         .into_iter()
         .find(|t| t.id == id)
@@ -494,6 +505,31 @@ pub async fn report_finished(state: &AppState) {
         // Read again: the reason it was stopped is written after the list above was taken.
         if let Some(fresh) = read(&state.tendril_home).tasks.into_iter().find(|t| t.id == task.id) {
             task.stopped = fresh.stopped;
+        }
+        // Only the watchdog can trigger one recovery in a task-owned checkout. Never
+        // restart an operator stop, an arbitrary command or a worker in a shared directory.
+        if task.own_worktree && task.stopped.as_deref().is_some_and(|r| r.starts_with("its worker wrote nothing"))
+            && Path::new(&task.dir).is_dir()
+            && tendril_core::missions::portfolio::budget_stop(&state.tendril_home, &state.mission_driver.paths().missions_dir, &task.project).is_none()
+        {
+            let claim = tendril_core::config::get_project_root_dir(&state.tendril_home,&task.project)
+                .join("TaskEvidence").join(&task.id);
+            let _guard = CHECKOUT_LOCK.lock().await;
+            let still_silent = list(&state.tendril_home, &task.project).iter().any(|t|t.id==task.id && t.running() && t.stopped==task.stopped);
+            if still_silent && std::fs::create_dir_all(&claim).is_ok() &&
+                std::fs::File::create_new(claim.join("recovery.claim")).is_ok() {
+                let prompt = "A silent worker was interrupted. Inspect this task's changes, running processes and status first. Continue only unfinished local work. Never repeat an external action, deploy, push, publish or reset. Stop and report if uncertain.";
+                if run_turn(state,&task,prompt).await.is_ok() {
+                    let _lock = FILE_LOCK.lock().await;
+                    let mut file = read(&state.tendril_home);
+                    if let Some(t) = file.tasks.iter_mut().find(|t| t.id == task.id) {
+                        t.stopped = None;
+                        t.created_at = chrono::Utc::now().to_rfc3339();
+                    }
+                    write(&state.tendril_home,&file);
+                    continue;
+                }
+            }
         }
         let report = state
             .chat_manager

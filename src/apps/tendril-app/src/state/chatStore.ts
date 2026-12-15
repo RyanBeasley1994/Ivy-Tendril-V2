@@ -1,3 +1,4 @@
+import { describeBridgeError } from "../types/api";
 import { agentsApi } from "../api/agentsApi";
 import { bridge } from "../api/bridge";
 import {
@@ -180,6 +181,10 @@ export class ChatStore {
    * Only the Chat badge reads it, and only to tell "no chats" from "not asked yet".
    */
   private sessionsLoaded = false;
+  private listRequest?: Promise<ChatSession[]>;
+  private listRetry?: ReturnType<typeof setTimeout>;
+  private listFailures = 0;
+  private listFailureMessage?: string;
   private storageListenerAttached = false;
   private draftOwners: Record<string, string> = loadStoredDraftOwners();
   /**
@@ -1023,6 +1028,11 @@ export class ChatStore {
 
   public destroy(): void {
     this.generation += 1;
+    clearTimeout(this.listRetry);
+    this.listRetry = undefined;
+    this.listRequest = undefined;
+    this.listFailures = 0;
+    this.listFailureMessage = undefined;
     if (this.reconcileTimer) {
       clearInterval(this.reconcileTimer);
       this.reconcileTimer = null;
@@ -1078,6 +1088,11 @@ export class ChatStore {
     this.sessionSelections = {};
     saveStoredSessionSelections({});
     saveStoredSelectedAgent(null);
+    clearTimeout(this.listRetry);
+    this.listRetry = undefined;
+    this.listRequest = undefined;
+    this.listFailures = 0;
+    this.listFailureMessage = undefined;
     this.sessionsLoaded = false;
     this.generatingSessionIds = new Set();
     this.completedSessionIds = new Set();
@@ -1476,14 +1491,27 @@ export class ChatStore {
     if (changed) this.persistDrafts(drafts);
   }
 
-  public async fetchSessions(): Promise<ChatSession[]> {
+  public fetchSessions(): Promise<ChatSession[]> {
+    if (this.listRequest) return this.listRequest;
+    clearTimeout(this.listRetry);
+    const generation = this.generation;
+    this.listRequest = this.readSessions(generation).finally(() => {
+      if (generation === this.generation) this.listRequest = undefined;
+    });
+    return this.listRequest;
+  }
+
+  private async readSessions(generation: number): Promise<ChatSession[]> {
     const activeAtStart = this.state.activeSessionId;
-    this.state.isLoading = true;
-    this.state.error = null;
+    this.state.isLoading = !this.sessionsLoaded;
     this.notify();
 
     try {
       const sessions = await chatApi.listSessions(true);
+      if (generation !== this.generation) return [];
+      this.listFailures = 0;
+      if (this.state.error === this.listFailureMessage) this.state.error = null;
+      this.listFailureMessage = undefined;
       // A plan-scoped store sees only the plan's own conversation, which is `PlanChatView`'s
       // `sessionDtos`: `[ToSessionDto(session)]` when `FindForPlan` found one and an empty list when
       // it did not. Narrowing here rather than at every reader is what keeps the rest of the store
@@ -1523,10 +1551,22 @@ export class ChatStore {
       this.notify();
       return sorted;
     } catch (err) {
+      if (generation !== this.generation) return [];
       this.state.isLoading = false;
-      this.state.error = err instanceof Error ? err.message : String(err);
+      const code = (err as {code?: string} | null)?.code;
+      const transient = ["HTTP_ERROR", "DISCONNECTED"].includes(code ?? "");
+      if (transient) {
+        const delay = Math.min(60_000, 3000 * 2 ** Math.min(this.listFailures++, 5));
+        this.listRetry = setTimeout(() => {
+          if (generation === this.generation) void this.fetchSessions();
+        }, delay);
+      }
+      if (!transient || (!this.sessionsLoaded && !this.state.activeSessionId)) {
+        this.listFailureMessage = describeBridgeError(err) + (transient ? " Retrying automatically…" : "");
+        this.state.error = this.listFailureMessage;
+      }
       this.notify();
-      return [];
+      return this.state.sessions;
     }
   }
 
@@ -1677,7 +1717,7 @@ export class ChatStore {
       this.notify();
     } catch (err) {
       if (selection !== this.selection || this.state.activeSessionId !== id) return;
-      this.state.error = err instanceof Error ? err.message : String(err);
+      this.state.error = describeBridgeError(err);
       this.notify();
     }
   }
@@ -1820,7 +1860,7 @@ export class ChatStore {
       this.notify();
       return newSession;
     } catch (err) {
-      this.state.error = err instanceof Error ? err.message : String(err);
+      this.state.error = describeBridgeError(err);
       this.notify();
       throw err;
     }
@@ -1859,7 +1899,7 @@ export class ChatStore {
       this.notify();
       return updated;
     } catch (err) {
-      this.state.error = err instanceof Error ? err.message : String(err);
+      this.state.error = describeBridgeError(err);
       this.notify();
       throw err;
     }
@@ -1928,10 +1968,16 @@ export class ChatStore {
 
       this.notify();
     } catch (err) {
-      this.state.error = err instanceof Error ? err.message : String(err);
+      this.state.error = describeBridgeError(err);
       this.notify();
       throw err;
     }
+  }
+
+  public dismissError(): void {
+    if (!this.state.error) return;
+    this.state.error = null;
+    this.notify();
   }
 
   public async sendMessage(
@@ -1946,6 +1992,7 @@ export class ChatStore {
       sessionId = newSession.id;
     }
 
+    this.dismissError();
     const wasGenerating = this.generatingSessionIds.has(sessionId);
     let optimisticId: string | null = null;
 
@@ -1999,7 +2046,7 @@ export class ChatStore {
         );
         this.optimisticMessageIds.delete(optimisticId);
       }
-      this.state.error = err instanceof Error ? err.message : String(err);
+      if (this.state.activeSessionId === sessionId) this.state.error = describeBridgeError(err);
       this.notify();
       throw err;
     }
@@ -2051,7 +2098,7 @@ export class ChatStore {
       // is now the right thing for the user to do.
       this.cancellingSessionIds.delete(sessionId);
       this.syncGenerating();
-      this.state.error = err instanceof Error ? err.message : String(err);
+      this.state.error = describeBridgeError(err);
       this.notify();
     }
   }
@@ -2084,7 +2131,7 @@ export class ChatStore {
     } catch (err) {
       // A prompt the user asked to send now must not disappear. Its place in the queue is lost,
       // which is the price of having taken it out before the send could be attempted.
-      this.state.error = err instanceof Error ? err.message : String(err);
+      this.state.error = describeBridgeError(err);
       this.notify();
       try {
         const restored = await chatApi.enqueueItem(sessionId, item.prompt, item.attachments);
@@ -2315,7 +2362,7 @@ export class ChatStore {
         }
       }
     } catch (err) {
-      this.state.error = err instanceof Error ? err.message : String(err);
+      this.state.error = describeBridgeError(err);
       throw err;
     } finally {
       for (const questionId of questionIds) {
@@ -2353,7 +2400,7 @@ export class ChatStore {
       await chatApi.updateQueuedItem(this.state.activeSessionId, itemId, trimmed);
     } catch (err) {
       this.state.queuedItems = previous;
-      this.state.error = err instanceof Error ? err.message : String(err);
+      this.state.error = describeBridgeError(err);
       this.notify();
     }
   }
@@ -2367,7 +2414,7 @@ export class ChatStore {
     try {
       await chatApi.deleteQueuedItem(this.state.activeSessionId, itemId);
     } catch (err) {
-      this.state.error = err instanceof Error ? err.message : String(err);
+      this.state.error = describeBridgeError(err);
       this.notify();
     }
   }

@@ -236,6 +236,12 @@ impl MissionDriver {
 
     async fn step(&self, folder: &Path) -> Result<bool> {
         let mission = read_mission(folder)?;
+        if mission.current_job.is_none() && matches!(mission.state, MissionState::Running | MissionState::Planning | MissionState::Validating) {
+            if let Some(reason) = super::portfolio::budget_stop(&self.paths.tendril_home, &self.paths.missions_dir, &mission.project) {
+                update_mission(folder, |m| { m.pause(reason); Ok(()) })?;
+                return Ok(true);
+            }
+        }
         if let Some(wait) = mission.rate_limit.clone() {
             if matches!(
                 mission.state,

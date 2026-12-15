@@ -1,3 +1,4 @@
+import { Comparison } from "./Compare";
 import React from "react";
 import { ChevronLeft, ChevronRight, Film, ImageOff, X } from "lucide-react";
 import { cn } from "@ivy-interactive/components/ui";
@@ -56,6 +57,9 @@ export const Viewer: React.FC<{
   onClose: () => void;
 }> = ({ items, index, onIndex, onClose }) => {
   const item = items[index];
+  const [reference,compare] = React.useState("");
+  const choices = items.filter(i=>i.kind==="image"&&i.path!==item.path);
+  const comparing = choices.some(i=>i.path===reference);
   const [video, setVideo] = React.useState<{ url: string | null; error: string | null }>({ url: null, error: null });
   const image = useAttachmentPreview(item.path, item.kind === "image");
 
@@ -79,6 +83,7 @@ export const Viewer: React.FC<{
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLSelectElement && e.key !== "Escape") return;
       if (e.key === "Escape") {
         // The parent screenshot gallery can itself be a native modal.
         e.preventDefault();
@@ -105,6 +110,10 @@ export const Viewer: React.FC<{
       <div className="flex shrink-0 items-center gap-3 px-5 py-3 text-[12.5px] text-white/80">
         <span className="font-mono text-[11px]">{index + 1} / {items.length}</span>
         <span className="truncate">{item.group}</span>
+        {item.kind==="image"&&choices.length>0&&<select aria-label="Compare to screenshot" className="max-w-[38vw] truncate rounded-md border border-white/30 bg-black px-2 py-1.5 text-xs text-white" value={comparing?reference:""} onChange={e=>compare(e.target.value)}>
+          <option value="">Compare with…</option>
+          {choices.map(c=><option key={c.path} value={c.path}>{c.group} · {c.caption||c.file}</option>)}
+        </select>}
         {item.at && <span className="hidden font-mono text-[11px] sm:inline">{when(item.at)}</span>}
         <span className="ml-auto hidden items-center gap-1.5 sm:flex"><Kbd>←</Kbd><Kbd>→</Kbd> browse <Kbd>esc</Kbd> close</span>
         <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1.5 hover:bg-secondary hover:text-foreground">
@@ -130,6 +139,8 @@ export const Viewer: React.FC<{
           </div>
         ) : !url ? (
           <div className="text-[13px] text-white/80">{item.kind === "video" ? "Loading the recording…" : "Loading…"}</div>
+        ) : item.kind === "image" && comparing ? (
+          <Comparison key={item.path+reference} before={reference} after={url}/>
         ) : item.kind === "image" ? (
           <img src={url} alt={item.caption || item.file} className="max-h-full max-w-full rounded-lg object-contain" />
         ) : (

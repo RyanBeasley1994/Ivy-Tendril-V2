@@ -1,0 +1,11 @@
+import React from "react";
+import {createRoot} from "react-dom/client";
+import "./src/index.css";
+import {Chief} from "./src/views/projects/Chief";
+import {Operations} from "./src/views/projects/Operations";
+import {bridge} from "./src/api/bridge";
+import {projectStatus} from "./src/utils/projectStatus";
+const projects=["Northwind","Orchid","Harbour","Fieldwork"].map(name=>({name}));
+const jobs=[{id:"1",project:"Northwind",type:"Validation",completedAt:new Date().toISOString(),planTitle:"Verify checkout flow",status:"Failed",tokens:5000,cost:1.87},{id:"2",project:"Orchid",type:"Planning",completedAt:new Date().toISOString(),planTitle:"Refresh project list",status:"Completed"}];
+Object.assign(bridge,{chief:async()=>({orders:[],limits:{Northwind:30}}),deployments:async()=>[{repo:"northwind/app",environment:"Production",state:"success"}],getManagerActivity:async()=>({entries:[]}),getProjectDocker:async()=>({available:true,containers:[{state:"running",status:"Healthy"}]}),gitRepos:async()=>[],gitPrs:async()=>({})});
+createRoot(document.querySelector("main")!).render(<><Chief projects={projects} activity={{Orchid:{asked:true}}} jobs={jobs} missions={[]} open={()=>{}}/><div style={{maxWidth:600}}><Operations project="Northwind" tasks={[]} missions={[]} status={projectStatus("Northwind",[],jobs,false)} onJob={()=>{}} onMission={()=>{}}/></div></>);

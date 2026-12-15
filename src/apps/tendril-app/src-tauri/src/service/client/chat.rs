@@ -15,16 +15,40 @@ impl TendrilClient {
             self.base_url,
             if summary { "?summary=true" } else { "" }
         );
-        let resp = self.client.get(&url).headers(self.headers()).send().await?;
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let text = resp.text().await.unwrap_or_default();
-            return Err(BridgeError::new(
-                "LIST_CHAT_SESSIONS_FAILED",
-                format!("Failed to list chat sessions ({status}): {text}"),
-            ));
+        // A laptop waking up can retain a dead pooled connection. Only retry this
+        // idempotent read, once, on a fresh connection. Never replay chat submissions.
+        let mut client = self.client.clone();
+        for attempt in 0..2 {
+            if attempt == 1 {
+                tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                client = Self::http_client();
+            }
+            let response = client.get(&url).headers(self.headers())
+                .timeout(std::time::Duration::from_secs(if attempt == 0 { 10 } else { 30 }))
+                .send().await;
+            let result = match response {
+                Ok(resp) if resp.status().is_success() => resp.json::<Vec<ChatSessionDto>>().await,
+                Ok(resp) => {
+                    let status = resp.status();
+                    if attempt == 0 && matches!(status.as_u16(), 502 | 503 | 504) { continue; }
+                    if matches!(status.as_u16(), 401 | 403) {
+                        return Err(BridgeError::unauthenticated("Access to conversations was denied. Check the server connection and sign-in."));
+                    }
+                    return Err(BridgeError::new("LIST_CHAT_SESSIONS_FAILED",
+                        format!("Could not load conversations ({status}).")));
+                }
+                Err(err) => Err(err),
+            };
+            match result {
+                Ok(sessions) => return Ok(sessions),
+                Err(e) if attempt == 0 && (e.is_timeout() || e.is_connect() || e.is_request() || e.is_body()) => continue,
+                Err(e) if e.is_timeout() => return Err(BridgeError::new("HTTP_ERROR", "The server timed out while loading conversations.")),
+                Err(e) if e.is_decode() => return Err(BridgeError::new("LIST_CHAT_SESSIONS_FAILED","The server returned an unreadable conversation list.")),
+                Err(_) => return Err(BridgeError::disconnected("Lost the connection while loading conversations.")),
+            }
         }
-        Ok(resp.json().await?)
+        unreachable!("The second attempt always returns")
+
     }
 
     pub async fn create_chat_session(

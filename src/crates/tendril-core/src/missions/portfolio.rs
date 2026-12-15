@@ -88,3 +88,34 @@ fn shared_checkout_warning_is_scoped_to_active_peers() {
     assert!(loads["Docs"].shared_with.is_empty());
     assert_eq!(loads["API"].workers, 1);
 }
+
+/// A cumulative project ceiling, checked between jobs. Running jobs finish normally.
+pub fn budget_stop(home: &Path, missions: &Path, project: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Limits { limits: BTreeMap<String, f64> }
+    let bytes = match std::fs::read(home.join("chief.json")) {
+        Ok(data) => data,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(_) => return Some("Cannot read project spending limits".into()),
+    };
+    let Ok(board) = serde_json::from_slice::<Limits>(&bytes) else { return Some("Invalid project spending limits".into()) };
+    let cap = board.limits.get(project)?;
+    let spent:f64 = super::store::list_missions(missions).into_iter()
+        .filter(|f| f.mission.project.eq_ignore_ascii_case(project)).map(|f| f.mission.cost).sum();
+    (spent >= *cap).then(||format!("Project mission budget reached: ${spent:.2} of ${cap:.2}"))
+}
+
+#[test]
+fn budget_is_per_project_and_counts_completed_missions() {
+    let root=tempfile::tempdir().unwrap();
+    let home=root.path();
+    let dir=super::store::missions_dir(home);
+    let mut mission=super::model::MissionYaml::new("Test","Goal","Shop");
+    mission.cost=2.5;
+    mission.state=MissionState::Completed;
+    super::store::create_mission(&dir,&mission).unwrap();
+    assert_eq!(budget_stop(home,&dir,"Shop"),None);
+    std::fs::write(home.join("chief.json"),r#"{"limits":{"Shop":2.5,"Other":1}}"#).unwrap();
+    assert!(budget_stop(home,&dir,"Shop").is_some());
+    assert_eq!(budget_stop(home,&dir,"Other"),None);
+}

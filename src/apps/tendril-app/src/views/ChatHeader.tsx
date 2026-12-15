@@ -1,6 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
-  IconButton,
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -13,7 +17,7 @@ import {
   ChevronRight,
   CheckCircle2,
   Cpu,
-  Ellipsis,
+  Ellipsis, MessageCircle, MessageSquarePlus, Terminal,
   Pencil,
   Sparkles,
   Trash2,
@@ -22,7 +26,7 @@ import {
 } from "lucide-react";
 import type { Job } from "../types/api";
 import type { ChatMode } from "../state/appearance";
-import { NewChatModeButtons } from "../components/chat/NewChatModeButtons";
+import { useChatMode } from "../state/chatLauncher";
 import { isCompletedJob, isFailedJob, isRunningJob } from "../utils/jobStatus";
 import { useTranslation } from "../i18n";
 import { useEnumLabels } from "../i18n/enumLabels";
@@ -263,8 +267,7 @@ export interface ChatHeaderProps {
   onDelete?: () => void;
   /**
    * Starts a chat. Called with no argument by the plain button, which resolves the mode through
-   * `chatLauncher` and therefore obeys the `chatMode` setting; called with a mode by the sibling
-   * button beside it, which is the direct pick that overrides the default.
+   * `chatLauncher`. The options menu can request the alternate mode.
    */
   onNewChat?: (override?: ChatMode) => void;
   /** Rendered after the title when supplied; the app keeps its agent picker in the composer. */
@@ -291,26 +294,9 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   const { t } = useTranslation("chat");
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [editingTitleText, setEditingTitleText] = useState("");
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  // The menu is a plain popup rather than a Radix one: it holds two items and must not trap focus
-  // away from the inline rename it opens.
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenuOpen(false);
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [menuOpen]);
+  const renameRequested = React.useRef(false);
+  const mode = useChatMode();
+  const alternate = mode === "terminal" ? "chat" : "terminal";
 
   const startTitleEdit = useCallback(() => {
     setEditingTitleText(title);
@@ -354,54 +340,43 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           <JobsMenu jobs={jobs} spawned onOpenPlan={onOpenPlan} onReviewJobs={onReviewJobs} />
         )}
         <div className="flex items-center">
-          {/* Two buttons, not one: the left keeps the configured default and the right is the
-              direct pick, "same size" as requested. Both are `size="lg"`, which is what every other
-              button in this header is. */}
-          {onNewChat && <NewChatModeButtons onNewChat={onNewChat} size="lg" />}
-          {editable && (
-            <div className="relative" ref={menuRef}>
-              <IconButton
-                label={t("chatHeader.optionsLabel")}
-                size="lg"
-                aria-haspopup="menu"
-                aria-expanded={menuOpen}
-                onClick={() => setMenuOpen((value) => !value)}
-              >
-                <Ellipsis className="size-4" aria-hidden="true" />
-              </IconButton>
-              {menuOpen && (
-                <div
-                  role="menu"
-                  aria-label={t("chatHeader.optionsMenuLabel")}
-                  className="absolute right-0 top-[calc(100%+4px)] z-100 flex min-w-[168px] flex-col rounded-box border border-border bg-popover p-1 text-popover-foreground shadow-lg"
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      startTitleEdit();
-                    }}
-                    className="flex items-center gap-2 whitespace-nowrap rounded-selector px-2.5 py-2 text-left hover:bg-secondary/60 hover:text-foreground"
-                  >
-                    <Pencil className="size-3.5" aria-hidden="true" />
-                    {t("chatHeader.editName")}
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onDelete?.();
-                    }}
-                    className="flex items-center gap-2 whitespace-nowrap rounded-selector px-2.5 py-2 text-left text-destructive hover:bg-secondary/60"
-                  >
-                    <Trash2 className="size-3.5" aria-hidden="true" />
-                    {t("chatHeader.deleteChat")}
-                  </button>
-                </div>
-              )}
-            </div>
+          {onNewChat && (
+            <button type="button" aria-label={t("newChatButtons.label")} title={t("newChatButtons.tooltip", { context: mode })}
+              className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              data-testid="new-chat-default" data-mode={mode} onClick={() => onNewChat()}>
+              <MessageSquarePlus className="size-4" />
+            </button>
+          )}
+          {(editable || onNewChat) && (
+            <DropdownMenu>
+              <DropdownMenuTrigger aria-label={t("chatHeader.optionsLabel")}
+                className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent">
+                <Ellipsis className="size-4" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" aria-label={t("chatHeader.optionsMenuLabel")}
+                onCloseAutoFocus={(event) => {
+                  if (!renameRequested.current) return;
+                  event.preventDefault();
+                  renameRequested.current = false;
+                  startTitleEdit();
+                }}>
+                {onNewChat && (
+                  <DropdownMenuItem data-testid="new-chat-override" data-mode={alternate} onSelect={() => onNewChat(alternate)}>
+                    {alternate === "terminal" ? <Terminal className="size-4" /> : <MessageCircle className="size-4" />}
+                    {t("newChatButtons.override", { context: alternate })}
+                  </DropdownMenuItem>
+                )}
+                {editable && <>
+                  <DropdownMenuItem onSelect={() => { renameRequested.current = true; }}>
+                    <Pencil className="size-4" />{t("chatHeader.editName")}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem className="text-destructive" onSelect={() => onDelete?.()}>
+                    <Trash2 className="size-4" />{t("chatHeader.deleteChat")}
+                  </DropdownMenuItem>
+                </>}
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
         </div>
       </div>

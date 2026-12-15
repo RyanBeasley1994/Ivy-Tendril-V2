@@ -1,3 +1,4 @@
+import { describeBridgeError } from "../types/api";
 import { LiveActivity } from "../components/chat/LiveActivity";
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
 import { ChatInput, ChatMessageList } from "@ivy-interactive/components/renderers";
@@ -6,7 +7,7 @@ import {
   clipboardFiles,
   type VoiceStatus,
 } from "@ivy-interactive/components/tendril";
-import { IconButton, Spinner, TooltipScope } from "@ivy-interactive/components/ui";
+import { cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton, Spinner, TooltipScope } from "@ivy-interactive/components/ui";
 import { usePublishSidebarList } from "../state/sidebarListStore";
 import { chatStore, type ChatState, type ChatStore } from "../state/chatStore";
 import type { ChatMessage as ChatMessageDto } from "../types/chat";
@@ -40,6 +41,7 @@ import {
   ListPlus,
   Mic,
   Paperclip,
+  Plus,
   SendHorizontal,
   Square,
   Upload,
@@ -522,7 +524,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       await store.deleteSession(id);
       setDeletingSessionId(null);
     } catch (err) {
-      setDeleteSessionError(err instanceof Error ? err.message : String(err));
+      setDeleteSessionError(describeBridgeError(err));
     } finally {
       setIsDeletingSession(false);
     }
@@ -903,12 +905,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
           )}
           {/* Error Banner */}
           {error && (
-            <div
-              data-testid="chat-error"
-              className="flex items-center justify-between border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-xs text-destructive"
-            >
-              <span>{error}</span>
-            </div>
+            <ErrorBanner data-testid="chat-error" onDismiss={() => store.dismissError()} className="break-words">
+              {error}
+            </ErrorBanner>
           )}
 
           {/*
@@ -1198,17 +1197,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     data-testid="file-upload-input"
                     onChange={handleFileInputChange}
                   />
-                  <IconButton
-                    data-testid="composer-attach-button"
-                    label={t("composer.attach")}
-                    size={composerStyle.buttonSize}
-                    onClick={handleAttachClick}
-                    className={`${composerStyle.attachOffset} ${composerStyle.buttonRadius} ${
-                      multiline ? "order-0" : ""
-                    }`}
-                  >
-                    <Paperclip className={composerStyle.icon} />
-                  </IconButton>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger aria-label="Add to message" title="Add to message"
+                      className={cn("grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent", composerStyle.attachOffset)}>
+                      <Plus className="size-4" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent side="top" align="start" className="min-w-48">
+                      <DropdownMenuItem data-testid="composer-attach-button" onSelect={() => handleAttachClick()}>
+                        <Paperclip className="size-4" /> {t("composer.attach")}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem disabled={voiceStatus !== "idle"} onSelect={() => void toggleVoiceRecording()}>
+                        <Mic className="size-4" /> {t("composer.voice")}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
 
                   <ChatInput
                     ref={textareaRef}
@@ -1228,30 +1230,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     {/* `compact={embedded}` in `ChatWidget.tsx`: icon-only beside a plan. */}
                     {renderAgentPicker(embedded)}
 
-                    {/* Idle is the shared resting dim; the other two states pin it fully opaque,
-                      recording in the destructive colour. `.tui-icon-btn` sets `opacity` and
-                      `color` in `@layer components`, so these utilities win without `!important`. */}
-                    <IconButton
-                      data-testid="composer-voice-button"
-                      label={t("composer.voice")}
-                      size={composerStyle.buttonSize}
-                      onClick={() => void toggleVoiceRecording()}
-                      className={`${composerStyle.buttonRadius} ${
-                        voiceStatus === "recording"
-                          ? "animate-pulse text-destructive opacity-100"
-                          : voiceStatus === "idle"
-                            ? ""
-                            : "opacity-100"
-                      }`}
-                    >
-                      {voiceStatus === "connecting" || voiceStatus === "processing" ? (
-                        <Spinner size={composerStyle.iconSpinnerSize} />
-                      ) : voiceStatus === "recording" ? (
-                        <Square className={composerStyle.icon} />
-                      ) : (
-                        <Mic className={composerStyle.icon} />
-                      )}
-                    </IconButton>
+                    {voiceStatus !== "idle" && (
+                      <IconButton
+                        data-testid="composer-voice-button"
+                        label={t("composer.voice")}
+                        size={composerStyle.buttonSize}
+                        onClick={() => void toggleVoiceRecording()}
+                        className={cn(composerStyle.buttonRadius, "opacity-100", voiceStatus === "recording" && "animate-pulse text-destructive")}
+                      >
+                        {voiceStatus === "recording" ? <Square className={composerStyle.icon} /> : <Spinner size={composerStyle.iconSpinnerSize} />}
+                      </IconButton>
+                    )}
 
                     {isGenerating ? (
                       <>
