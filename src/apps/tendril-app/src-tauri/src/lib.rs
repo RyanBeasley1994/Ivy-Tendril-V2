@@ -1,10 +1,10 @@
-mod voice;
 pub mod commands;
 pub mod daemon;
 pub mod error;
 pub mod models;
 pub mod service;
 pub mod verification_reports;
+mod voice;
 
 pub use commands::agents::*;
 pub use commands::attachments::*;
@@ -15,9 +15,9 @@ pub use commands::forward::*;
 pub use commands::git::*;
 pub use commands::github::*;
 pub use commands::inbox::*;
-pub use commands::missions::*;
 pub use commands::jobs::*;
 pub use commands::local_file::*;
+pub use commands::missions::*;
 pub use commands::plan_files::*;
 pub use commands::plans::*;
 pub use commands::project_assets::*;
@@ -34,6 +34,24 @@ use service::{MasterDiscovery, WsBridge};
 
 pub fn run() {
     use tauri::Manager;
+
+    // Exercise the packaged binary's Swift linkage without opening the mic.
+    #[cfg(target_os = "macos")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--check-voice")) {
+        tauri::async_runtime::block_on(async {
+            voice::cmd_voice_reply(String::new())
+                .await
+                .expect("voice warmup");
+            let answer = voice::cmd_voice_reply("Hello!".into())
+                .await
+                .expect("voice reply");
+            println!(
+                "Voice bridge ready. Local reply available = {}",
+                !answer.is_empty()
+            );
+        });
+        return;
+    }
 
     let ui_store = commands::state::init_ui_state_store();
 

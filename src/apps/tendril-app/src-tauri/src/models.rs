@@ -730,6 +730,8 @@ pub struct ChatMessageDto {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatQueuedItemDto {
+    #[serde(default, skip_serializing_if = "Option::is_none", alias = "Role")]
+    pub role: Option<String>,
     #[serde(alias = "Id")]
     pub id: String,
     #[serde(alias = "Prompt")]

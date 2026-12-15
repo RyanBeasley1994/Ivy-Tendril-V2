@@ -13,7 +13,9 @@ import { useTranslation } from "../../i18n";
 export const ChatQueuedMessages: React.FC<{
   queuedItems: ChatQueuedItem[];
   store: ChatStore;
-}> = ({ queuedItems, store }) => {
+}> = ({ queuedItems: items, store }) => {
+  const queuedItems = items.filter((item) => item.role !== "system");
+  const events = items.filter((item) => item.role === "system");
   const { t } = useTranslation("chat");
   // V1 opens the queue panel: a prompt that will be sent for you is worth reading without a click.
   const [isQueueExpanded, setIsQueueExpanded] = useState(true);
@@ -56,6 +58,18 @@ export const ChatQueuedMessages: React.FC<{
 
   return (
     <>
+      {events.length > 0 && (
+        <details className="px-2 text-xs text-muted-foreground">
+          <summary className="cursor-pointer hover:text-foreground">
+            {t("queue.events", { count: events.length })}
+          </summary>
+          <ul className="mt-1 max-h-24 space-y-1 overflow-auto break-words">
+            {events.map((item) => (
+              <li key={item.id}>{item.prompt.replace(/^Wake-up you scheduled for yourself: /, "")}</li>
+            ))}
+          </ul>
+        </details>
+      )}
       {queuedItems.length > 0 && (
         <div className="rounded-box border border-border bg-muted/60 p-2.5">
           <div className="flex items-center justify-between gap-2">

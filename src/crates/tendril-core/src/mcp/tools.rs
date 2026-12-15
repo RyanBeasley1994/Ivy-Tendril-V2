@@ -26,7 +26,7 @@ pub struct McpToolDefinition {
     pub input_schema: Value,
 }
 
-fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> McpToolDefinition {
+pub(super) fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> McpToolDefinition {
     McpToolDefinition {
         name: name.to_string(),
         description: description.to_string(),

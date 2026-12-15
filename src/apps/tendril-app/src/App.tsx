@@ -1,3 +1,4 @@
+import { installWakeWord } from "./state/wakeWord";
 import { isMissionPlan, useMilestonePlanIds, useMissionPlanIds } from "./state/missionPlans";
 import { PRODUCT_NAME } from "./branding";
 import React, { useState, useEffect, useMemo } from "react";
@@ -803,6 +804,7 @@ export const App: React.FC = () => {
   );
 
   const activeNav = uiState.activeNav;
+  useEffect(() => installWakeWord(() => uiStore.setActiveNav("global-chat")), []);
 
   // V1 `TendrilAppShell.HandleOpenPage`: the sidebar section belongs to the page app, so it is
   // dropped when the page moves to an app with no list of its own, and retained between apps that

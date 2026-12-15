@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>NSMicrophoneUsageDescription</key>
-<string>Forge listens to your spoken requests while global manager voice mode is on.</string>
+<string>Forge listens during voice mode and for “Hey Forge” while wake detection is enabled.</string>
 <key>NSSpeechRecognitionUsageDescription</key>
-<string>Forge converts speech to text on this Mac and sends the transcript to your manager.</string>
+<string>Forge converts speech to text on this Mac and sends your spoken requests to the global manager. Wake detection stays on this Mac.</string>
 </dict></plist>

@@ -5,7 +5,7 @@ import { Bot, Maximize2, Minus, X } from "lucide-react";
 import { cn } from "@ivy-interactive/components/ui";
 import type { ProjectSummary } from "../../types/api";
 import { supportApi } from "../../api/support";
-import { ChatStore } from "../../state/chatStore";
+import { useManagerChat } from "./useManagerChat";
 import { isManager, supportDock, useSupportDock, type DockedManager, type DockItem } from "../../state/supportDock";
 import { IconButton } from "../../components/page/kit";
 import { ChatView } from "../ChatView";
@@ -76,29 +76,7 @@ export const SupportDock: React.FC<{
 
 /** A manager's conversation in the floating window, on a store of its own so it never swaps out the chat on the page behind it. */
 const FloatingManager: React.FC<{ item: DockedManager; onExpand: () => void }> = ({ item, onExpand }) => {
-  const [ready, setReady] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
-  const storeRef = React.useRef<ChatStore | null>(null);
-  if (storeRef.current === null) {
-    storeRef.current = new ChatStore({ planId: `dock-${item.id}`, folderName: `dock-${item.id}`, sessionTitle: item.title });
-  }
-  const store = storeRef.current;
-  React.useEffect(() => () => store.destroy(), [store]);
-  React.useEffect(() => {
-    let live = true;
-    void (async () => {
-      try {
-        await store.init();
-        await store.selectSession(item.id);
-        if (live) setReady(true);
-      } catch (e) {
-        if (live) setError(e instanceof Error ? e.message : String(e));
-      }
-    })();
-    return () => {
-      live = false;
-    };
-  }, [item.id, store]);
+  const { store, error, retry } = useManagerChat(`dock-${item.id}`, item.id);
 
   return (
     <aside
@@ -122,13 +100,14 @@ const FloatingManager: React.FC<{ item: DockedManager; onExpand: () => void }> =
         </IconButton>
       </header>
       {error ? (
-        <div className="p-4 text-[12.5px] text-destructive">Could not open the manager: {error}</div>
-      ) : !ready ? (
+        <div className="p-4 text-[12.5px] text-destructive">Could not open the manager: {error} <button onClick={retry}>Retry</button></div>
+      ) : !store ? (
         <div className="p-4 text-[12.5px] text-muted-foreground">Opening the manager…</div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
           <ChatView
             embedded
+            hostOwnsStore
             store={store}
             greeting={`Manager · ${item.project}`}
             headline="What should we build?"

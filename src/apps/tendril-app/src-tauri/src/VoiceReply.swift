@@ -10,7 +10,7 @@ import FoundationModels
 @available(macOS 26.0, *)
 private func voiceSession() -> LanguageModelSession {
     LanguageModelSession(instructions: """
-    You are Forge's lightweight voice companion. Answer casual conversation and simple general questions in one short spoken sentence, at most 25 words. No Markdown.
+    You are Forge's lightweight voice companion. Speak naturally in one short sentence, at most 25 words. Answer casual conversation and general questions directly, including explanations of technical concepts like pull requests. No Markdown or routing commentary.
     If the latest request needs project context, current facts, a lookup, a decision about work, or ANY action, respond with only ASK_GLOBAL. Never promise or claim to have done work. When unsure respond only ASK_GLOBAL.
     """)
 }
@@ -19,12 +19,17 @@ private func voiceSession() -> LanguageModelSession {
 @_cdecl("forgeVoiceReply")
 public func voiceReply(_ context: UInt, _ input: UnsafePointer<CChar>,
     _ finish: @escaping @convention(c) (UInt, UnsafePointer<CChar>) -> Void) {
+    // Older systems can lack the Swift concurrency runtime itself.
+    guard #available(macOS 26.0, *) else {
+        finish(context, "")
+        return
+    }
     let prompt = String(cString: input)
     Task {
         var answer = ""
         defer { answer.withCString { finish(context, $0) } }
         #if canImport(FoundationModels)
-        if #available(macOS 26.0, *), SystemLanguageModel.default.isAvailable {
+        if SystemLanguageModel.default.isAvailable {
             let session = voiceSession()
             if prompt.isEmpty {
                 session.prewarm()

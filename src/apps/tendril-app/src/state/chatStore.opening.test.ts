@@ -46,9 +46,27 @@ const never = <T,>() => new Promise<T>(() => {});
 describe("opening a conversation", () => {
   beforeEach(() => {
     saved.clear();
+    vi.clearAllMocks();
     vi.mocked(agentsApi.listAgents).mockReset().mockResolvedValue([]);
     vi.mocked(chatApi.listSessions).mockReset().mockResolvedValue([]);
     vi.mocked(chatApi.getSession).mockReset().mockImplementation(async (id) => chat(id));
+  });
+
+  it("opens a ticket manager directly without waiting for discovery, catalog, or queue", async () => {
+    const sessionId = "manager-a--ticket-42";
+    vi.mocked(agentsApi.listAgents).mockReturnValue(never());
+    vi.mocked(chatApi.listSessions).mockReturnValue(never());
+    vi.mocked(chatApi.getQueue).mockReturnValueOnce(never());
+    const store = new ChatStore({planId:"ticket-42", sessionTitle:"Issue", sessionId});
+    try {
+      await store.init();
+      await store.init();
+      expect(store.getState().activeSession?.id).toBe(sessionId);
+      expect(chatApi.listSessions).not.toHaveBeenCalled();
+      expect(chatApi.getSession).toHaveBeenCalledExactlyOnceWith(sessionId, 60);
+    } finally {
+      store.destroy();
+    }
   });
 
   it("does not wait for the agent catalog", async () => {
@@ -149,6 +167,17 @@ describe("queued messages during consecutive turns", () => {
     vi.clearAllMocks();
     vi.mocked(chatApi.getSession).mockReset().mockImplementation(async (key) => chat(key));
     vi.mocked(chatApi.getQueue).mockReset().mockResolvedValue([]);
+  });
+
+  it("refreshes a scheduled wake-up on turn start without dropping user prompts", async () => {
+    const store = new ChatStore();
+    const wake = { ...first, role: "system", prompt: "Wake-up you scheduled for yourself: check CI" };
+    vi.mocked(chatApi.getQueue).mockResolvedValueOnce([wake, second]).mockResolvedValueOnce([second]);
+    await store.selectSession(id);
+    expect(store.getState().queuedItems).toEqual([wake, second]);
+    store.handleChatEvent({ type: "chat.generating_state", sessionId: id, isGenerating: true });
+    await vi.waitFor(() => expect(store.getState().queuedItems).toEqual([second]));
+    store.destroy();
   });
 
   it("drops only the claimed prompt while the agent keeps working", async () => {

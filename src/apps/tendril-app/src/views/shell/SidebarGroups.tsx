@@ -1,3 +1,4 @@
+import { useWakeWord } from "../../state/wakeWord";
 import React from "react";
 import { ivyColorVar } from "@ivy-interactive/components";
 import {
@@ -250,6 +251,7 @@ export const SidebarGroups: React.FC<Props> = ({
   });
   const dropTarget = dnd.over;
 
+  const wake = useWakeWord();
   if (groups === null) return null;
 
   const colors = new Map(projects.map((p) => [p.name, p.color]));
@@ -503,6 +505,7 @@ export const SidebarGroups: React.FC<Props> = ({
             currentPage === "global-chat" ? "border-primary/50 bg-primary/15 text-foreground" : "border-border bg-card text-foreground hover:bg-secondary")}>
           <Orbit className="size-4 shrink-0 text-primary" aria-hidden="true" />
           Global chat
+          {wake.listening && <span className="text-xs text-primary">Hey Forge</span>}
           <ChevronRight className="ml-auto size-3.5 text-muted-foreground" aria-hidden="true" />
         </button>
       )}

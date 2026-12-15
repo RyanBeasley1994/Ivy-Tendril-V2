@@ -168,6 +168,23 @@ pub struct HandoffRequest {
     pub project: String,
     #[serde(default)]
     pub instructions: String,
+    pub global_scope: Option<support::GlobalScope>,
+    pub existing_session: Option<String>,
+}
+
+fn check_global_handoff(ticket: &serde_json::Value, id: &str, project: &str, req: &HandoffRequest) -> Result<(), &'static str> {
+    if !matches!(ticket["status"].as_str(), Some("OPEN" | "PENDING" | "IN_PROGRESS" | "AWAITING_REPLY"))
+        || ticket["id"].as_str() != Some(id) || req.instructions.len() > 8000 {
+        return Err("Check ticket, status and instruction length");
+    }
+    let existing = &ticket["handoff"];
+    let expected = ticket_session_id(project, id);
+    match req.existing_session.as_deref() {
+        None if existing.is_null() => Ok(()),
+        Some(session) if session == expected && existing["project"] == project
+            && existing["sessionId"] == session && existing["doneAt"].is_null() => Ok(()),
+        _ => Err("Check the ticket's existing handoff before proceeding"),
+    }
 }
 
 /// Hands a ticket to a project: a fresh manager conversation about it, briefed like the project's
@@ -179,12 +196,23 @@ pub async fn handoff(State(state): State<Arc<AppState>>, Path(id): Path<String>,
     let Some(project) = find_project(&state, &req.project) else {
         return error(StatusCode::NOT_FOUND, format!("Project '{}' not found", req.project));
     };
+    // Serialize Global requests from concurrent clients through check and record.
+    static GLOBAL_HANDOFF: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = if req.global_scope.is_some() { Some(GLOBAL_HANDOFF.lock().await) } else { None };
     let ticket = match support::get_ticket(home, &id).await {
         Ok(t) => t,
         Err(e) => return failed(e),
     };
-    let first = support::handoff_prompt(&ticket, &project, &req.instructions);
-    let steer = Some(req.instructions.trim().to_string()).filter(|i| !i.is_empty());
+    let (first, steer) = if let Some(scope) = req.global_scope {
+        if let Err(message) = check_global_handoff(&ticket, &id, &project, &req) {
+            return error(StatusCode::CONFLICT, message);
+        }
+        let (first, follow_up) = support::global_handoff(&ticket, &project, scope, &req.instructions);
+        (first, Some(follow_up))
+    } else {
+        (support::handoff_prompt(&ticket, &project, &req.instructions),
+         Some(req.instructions.trim().to_string()).filter(|i| !i.is_empty()))
+    };
     match start_ticket_conversation(&state, &project, &id, &ticket, first, steer).await {
         Ok(handoff) => Json(handoff).into_response(),
         Err(response) => response,
@@ -342,4 +370,39 @@ pub async fn end_dry_run(State(state): State<Arc<AppState>>, Path(id): Path<Stri
 
 pub async fn discard_draft(State(state): State<Arc<AppState>>, Path((id, draft)): Path<(String, String)>) -> Response {
     answer(support::discard_draft(&state.tendril_home, &id, &draft).map(|d| json!(d)))
+}
+
+#[cfg(test)]
+mod global_handoff_tests {
+    use super::*;
+
+    #[test]
+    fn global_handoff_requires_an_open_ticket_and_reuses_only_the_correct_session() {
+        let mut req: HandoffRequest = serde_json::from_value(json!({
+            "project":"Web", "globalScope":"fix_and_reply"
+        })).unwrap();
+        let mut t = json!({"id":"42","status":"OPEN"});
+        assert!(check_global_handoff(&t, "42", "Web", &req).is_ok());
+        let session = ticket_session_id("Web", "42");
+        t["handoff"] = json!({"project":"Web","sessionId":session});
+        assert!(check_global_handoff(&t, "42", "Web", &req).is_err());
+        req.existing_session = Some(session);
+        assert!(check_global_handoff(&t, "42", "Web", &req).is_ok());
+        assert!(check_global_handoff(&t, "42", "Shop", &req).is_err());
+        t["status"] = json!("CLOSED");
+        assert!(check_global_handoff(&t, "42", "Web", &req).is_err());
+    }
+
+    #[test]
+    fn global_handoff_keeps_fix_and_reply_permissions_separate() {
+        use support::GlobalScope::*;
+        let t = json!({"id":"42","messages":[{"content":"partner text"}]});
+        for (scope, fix, reply) in [(Investigate,false,false),(Reply,false,true),(Fix,true,false),(FixAndReply,true,true)] {
+            let (first, follow) = support::global_handoff(&t,"Web",scope,"check sign in");
+            assert!(first.contains("partner text") && first.ends_with(&follow));
+            assert_eq!(follow.contains("delegate a scoped fix"),fix);
+            assert_eq!(follow.contains("tendril support reply"),reply);
+            assert!(!first.contains("--operator-asked"));
+        }
+    }
 }

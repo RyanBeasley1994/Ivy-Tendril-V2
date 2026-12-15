@@ -878,7 +878,7 @@ impl McpDispatcher {
         read_master(&self.tendril_home).ok_or_else(|| DAEMON_OFFLINE_MESSAGE.to_string())
     }
 
-    async fn get(&self, path: &str) -> std::result::Result<Value, String> {
+    pub(super) async fn get(&self, path: &str) -> std::result::Result<Value, String> {
         let master = self.master()?;
         let url = format!("{}{}", master.base_url(), path);
         let response = self
@@ -891,7 +891,7 @@ impl McpDispatcher {
         read_daemon_response(response, &master).await
     }
 
-    async fn post(&self, path: &str, body: &Value) -> std::result::Result<Value, String> {
+    pub(super) async fn post(&self, path: &str, body: &Value) -> std::result::Result<Value, String> {
         let master = self.master()?;
         let url = format!("{}{}", master.base_url(), path);
         let response = self

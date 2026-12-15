@@ -140,3 +140,58 @@ fn stdout_carries_only_jsonrpc() {
         "RUST_LOG=trace should have produced log output, and it must go to stderr"
     );
 }
+
+#[tokio::test]
+async fn global_tools_use_the_existing_ticket_and_manager_routes() {
+    use axum::{routing::{get, post}, Json, Router};
+    use serde_json::json;
+    use tendril_core::mcp::{McpAuth, McpSession};
+
+    let fixture = HomeFixture::new();
+    let router = Router::new()
+        .route("/api/projects/chief", post(|Json(body): Json<Value>| async move {
+            assert_eq!(body["action"], "consult");
+            assert_eq!(body["project"], "Web");
+            Json(json!({"orders":[{"state":"queued"}]}))
+        }))
+        .route("/api/support/tickets", get(|| async {
+            Json(json!({"tickets":[{"id":"42","handoff":{"project":"Web"}},{"id":"43","subject":"Other"}]}))
+        }))
+        .route("/api/support/tickets/42", get(|| async {
+            let messages: Vec<_> = (0..21).map(|i| json!({"id":i.to_string(),"isInternal":i==1,
+                "content":"message","attachments":[{"url":"private-link"}]})).collect();
+            Json(json!({"id":"42","messages":messages}))
+        }))
+        .route("/api/support/tickets/42/handoff", post(|Json(body): Json<Value>| async move {
+            assert_eq!(body["globalScope"], "fix_and_reply");
+            assert_eq!(body["project"], "Web");
+            Json(json!({"sessionId":"ticket-manager"}))
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    std::fs::write(fixture.path.join(".master"),json!({"pid":1,"port":port,"secret":"fixture"}).to_string()).unwrap();
+    let mut session = McpSession::global_manager(&fixture.path, McpAuth::from_token(None));
+    let mut results = vec![];
+    for (name, arguments) in [
+        ("manager_consult",json!({"project":"Web"})),
+        ("support_search",json!({"query":"web"})),
+        ("support_ticket",json!({"id":"42"})),
+        ("support_ticket",json!({"id":"42","before":"1"})),
+        ("support_handoff",json!({"id":"42","project":"Web","scope":"fix_and_reply"})),
+    ] {
+        let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}});
+        let response = session.handle_message(&request.to_string()).await.unwrap();
+        assert!(!response.contains("private-link"));
+        let value: Value = serde_json::from_str(&response).unwrap();
+        assert_eq!(value["result"]["isError"],false,"{response}");
+        results.push(value["result"]["structuredContent"].clone());
+    }
+    assert_eq!(results[0]["orders"][0]["state"],"queued");
+    assert_eq!(results[1]["tickets"].as_array().unwrap().len(),1);
+    assert_eq!(results[2]["messages"][0]["isInternal"],true);
+    assert_eq!(results[2]["nextBefore"],"1");
+    assert_eq!(results[3]["messages"].as_array().unwrap().len(),1);
+    assert_eq!(results[4]["sessionId"],"ticket-manager");
+    server.abort();
+}

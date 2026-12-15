@@ -13,7 +13,7 @@ use tendril_core::mcp::protocol::McpSession;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tracing_subscriber::EnvFilter;
 
-pub async fn handle_mcp(tendril_home: &Path) -> anyhow::Result<()> {
+pub async fn handle_mcp(tendril_home: &Path, global_manager: bool) -> anyhow::Result<()> {
     // Before anything else, so no log line can escape to stdout and corrupt the stream.
     let _ = tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
@@ -29,7 +29,11 @@ pub async fn handle_mcp(tendril_home: &Path) -> anyhow::Result<()> {
         std::process::exit(1);
     }
 
-    let mut session = McpSession::new(tendril_home, auth);
+    let mut session = if global_manager {
+        McpSession::global_manager(tendril_home, auth)
+    } else {
+        McpSession::new(tendril_home, auth)
+    };
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut stdout = std::io::stdout();
 

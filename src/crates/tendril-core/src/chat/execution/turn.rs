@@ -283,6 +283,9 @@ impl ChatExecutionManager {
                     manager_state.as_deref(),
                 );
                 let mut session_arguments: Vec<String> = Vec::new();
+                if s_id == crate::chat::manager_brief::GLOBAL_MANAGER {
+                    session_arguments.extend(crate::mcp::global::launch_args(&mgr.tendril_home, &used.agent));
+                }
                 if let Some(b) = &briefing {
                     session_arguments.extend(["--append-system-prompt".to_string(), b.clone()]);
                 }

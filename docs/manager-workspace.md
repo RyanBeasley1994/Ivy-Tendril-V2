@@ -48,15 +48,25 @@ Select Global chat below Support and Insights in the sidebar, or press Command+K
 
 Ask which projects have blockers, where a decision was recorded, or which manager owns a change. The global manager gets a project roster and can search across project memory. It can inspect a selected project's memory index, individual notes, two recent visible replies per open manager conversation, recent activity and assignment reports. Retrieved information enters the global conversation's model context. Avoid storing credentials in memory.
 
+In Global chat, ask “What’s waiting in Support?” or “Read ticket 42 and draft a reply.” Global can search the latest 100 tickets by subject, ID, partner, status or assigned project. It can read a conversation in pages of 20 messages, including private team notes. Individual messages longer than 2,000 characters are marked as truncated. Retrieved text enters the manager’s model context. Review drafts and send replies from Support.
+
+To delegate, say “Hand ticket 42 to the Web manager to investigate, fix it and reply.” Global should ask if the ticket or project is unclear. The default handoff is investigation only. Specify a fix, a partner reply, or both to request those actions. The manager gets a dedicated conversation on that ticket. An explicit follow-up reuses the same manager. Opening a handoff moves pending or open tickets to In Progress when Operations accepts the status update. A handoff receipt confirms assignment only. Check the ticket for findings and pending approvals.
+
+Global chat on Codex and Claude uses the server's `tendril mcp --global-manager` connection for manager lookups, Support reads and handoffs. Reads leave unread receipts unchanged. This connection has no direct partner messaging, closure, or deployment tool. The repo manager is instructed to follow normal triage and reply approvals. Update both the daemon and its CLI together. Regular MCP clients keep their existing tool list.
+
 For a task, describe the outcome and constraints. The manager is instructed to ask when the target is unclear. It can route an assignment into the existing Chief of Staff queue. Expand Recent assignments to see the latest six orders across projects and open the relevant project. A report records what the manager said. Verify the outcome before treating the task as complete.
 
 ## 7. Speaking and steering
 
 In the Mac app, open Global chat and choose Voice mode. Allow microphone and speech recognition access. British English dictation runs on this Mac. The local Apple Intelligence model can answer short conversational questions with no tools. Local exchanges are temporary. If the model is unavailable, you can still say “Ask Global” followed by your question.
 
-Project requests go to the full Global chat, which can use its existing project tools. The transcript is sent after a short pause. You can keep talking while the manager works. Say “Steer” followed by an update to interrupt a running reply. Skip reply resumes listening. Escape or End voice stops voice mode and discards local context. Ending voice mode leaves submitted work running and its reply available in Global chat.
+For hands-free access, turn on **Hey Forge** in Global chat. This setting persists on this Mac and keeps the microphone active while Forge runs. The sidebar shows when Forge is listening for the phrase. Wake detection runs on device. Forge discards words before the phrase. Anyone within microphone range can trigger it.
 
-The voice indicator shows the actual Apple voice. Forge requests British Voice 4 when available through the speech API and otherwise uses the available British English voice.
+Say “Hey Forge, check my pull requests” or say “Hey Forge” and wait for “Yes?” before speaking. Greetings and general conversation stay local, including your first sentence. Say “Ask Global” to explicitly route a request to the manager. Escape or End voice returns to standby. Say “Stop listening” during a conversation or switch off Hey Forge to disable standby.
+
+Project requests go to the full Global chat, which can use its existing project tools. Forge waits for 1.5 seconds of quiet and a stable transcript, or 2.6 seconds after words that suggest you are still speaking. You can keep talking while the manager works. Say “Steer” followed by an update to interrupt a running reply. On devices with echo cancellation, speak over a reply to cut in, or say “Stop” to silence it. This stops playback while any manager work continues. Skip reply also resumes listening. Escape or End voice stops voice mode and discards local context. Ending voice mode leaves submitted work running and its reply available in Global chat.
+
+Forge requests Siri British Voice 4 (`en-GB-D`) through the private macOS SiriTTSService framework. Apple may change this interface in a macOS update. If the service is unavailable or rejects playback, Forge switches to the system British English voice for the rest of the app session. The voice indicator updates when listening resumes.
 
 In chat, Enter interrupts a running reply and sends the new message in the same conversation. This does not roll back completed actions or cancel separately running workers. Use Command+Enter on Mac or Ctrl+Enter elsewhere to queue explicitly. Shift+Enter inserts a line break.
 

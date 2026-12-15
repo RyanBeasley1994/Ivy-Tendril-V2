@@ -13,7 +13,7 @@ import {
 } from "../../api/support";
 import { refreshSupportCount } from "../../state/supportCount";
 import { supportDock, type DockedTicket } from "../../state/supportDock";
-import { ChatStore } from "../../state/chatStore";
+import { useManagerChat } from "./useManagerChat";
 import type { ChatMessage } from "../../types/chat";
 import { ChatView } from "../ChatView";
 import { TriageCaseBlock, TriagePills, TriageSettingsDialog } from "./Triage";
@@ -366,6 +366,7 @@ const Board: React.FC<{
       {openId && (
         <TicketPanel
           key={openId}
+          summary={tickets?.find((t) => t.id === openId)}
           id={openId}
           projects={projects}
           onClose={() => setOpenId(null)}
@@ -461,6 +462,7 @@ const STATUS_LABEL: Record<TicketStatus, string> = {
  * right-hand panel; `floating` is the window a docked bubble opens (`SupportDock`).
  */
 export const TicketPanel: React.FC<{
+  summary?: TicketSummary;
   id: string;
   projects: ProjectSummary[];
   onClose: () => void;
@@ -473,7 +475,7 @@ export const TicketPanel: React.FC<{
   /** Which side to open on: the ticket, or its manager chat. */
   initialView?: "ticket" | "manager";
   onViewChange?: (view: "ticket" | "manager") => void;
-}> = ({ id, projects, onClose, onChanged, variant = "side", onMinimize, onExpand, initialView, onViewChange }) => {
+}> = ({ id, summary, projects, onClose, onChanged, variant = "side", onMinimize, onExpand, initialView, onViewChange }) => {
   const [ticket, setTicket] = React.useState<TicketDetail | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [mode, setMode] = React.useState<"reply" | "close">("reply");
@@ -485,13 +487,22 @@ export const TicketPanel: React.FC<{
   const [loads, setLoads] = React.useState(0);
   const [drySession, setDrySession] = React.useState<string | null>(null);
   const bottom = React.useRef<HTMLDivElement>(null);
+  const current = ticket ?? summary;
+  const sessionId = drySession ?? current?.handoff?.sessionId;
+  const manager = useManagerChat(`ticket-${id}`, sessionId);
+  const loadVersion = React.useRef(0);
+  const appliedVersion = React.useRef(0);
 
   const load = React.useCallback(async () => {
+    const version = ++loadVersion.current;
     try {
-      setTicket(await supportApi.get(id));
+      const detail = await supportApi.get(id);
+      if (version < appliedVersion.current) return;
+      appliedVersion.current = version;
+      setTicket(detail);
       setLoads((n) => n + 1);
     } catch (e) {
-      setError(errorText(e));
+      if (version >= appliedVersion.current) setError(errorText(e));
     }
   }, [id]);
 
@@ -589,18 +600,42 @@ export const TicketPanel: React.FC<{
           onChange={setView}
           options={[
             { value: "ticket", label: "Ticket" },
-            { value: "manager", label: ticket?.handoff ? `Manager · ${ticket.handoff.project}` : "Manager" },
+            { value: "manager", label: current?.handoff ? `Manager · ${current.handoff.project}` : "Manager" },
           ]}
         />
       </div>
 
-      {view === "manager" && ticket && (
-        <ManagerPane
-          ticket={ticket}
-          drySession={drySession}
-          projects={projects}
-          onHandoff={(project, instructions) => act(() => supportApi.handoff(id, project, instructions))}
-        />
+      {view === "manager" && error && <div role="alert" className="px-4 py-2 text-sm text-destructive">{error}</div>}
+      {view === "manager" && (
+        sessionId ? (
+          <div className="flex min-h-0 flex-1 flex-col">
+            {manager.error ? (
+              <div role="alert" className="p-4 text-sm text-destructive">
+                {manager.error} <button className="underline" onClick={manager.retry}>Retry</button>
+              </div>
+            ) : manager.store ? (
+              <ChatView
+                key={sessionId}
+                embedded
+                hostOwnsStore
+                store={manager.store}
+                greeting={`Manager · ${current?.handoff?.project ?? ""}`}
+                headline={current?.subject}
+                hideMessage={isTicketChatNote}
+                samplePrompts={TICKET_PROMPTS}
+              />
+            ) : <p role="status" className="p-4 text-sm text-muted-foreground">Opening the conversation…</p>}
+          </div>
+        ) : ticket ? (
+          <div className="flex min-h-0 flex-1 flex-col justify-end gap-2 px-4 py-3">
+            <HandoffForm projects={projects} onHandoff={(project, instructions) => act(async () => {
+              const handoff = await supportApi.handoff(id, project, instructions);
+              // Show the new chat before the ticket refresh. Ignore older in-flight reads.
+              appliedVersion.current = ++loadVersion.current;
+              setTicket((previous) => previous && { ...previous, handoff });
+            })} />
+          </div>
+        ) : <p role="status" className="p-4 text-sm text-muted-foreground">Opening ticket…</p>
       )}
       {view === "ticket" && (
       <>
@@ -707,71 +742,6 @@ const TICKET_PROMPTS = [
   { label: "Reproduce it first", prompt: "Before fixing anything, have a worker reproduce exactly what the partner described and show me the evidence." },
   { label: "Close it out", prompt: "If the fix is merged, tell the partner it's going out shortly and close the ticket." },
 ];
-
-/**
- * The ticket's own manager conversation, or the form that starts it. Once started it is an ordinary
- * manager chat the operator guides; the partner never sees it.
- */
-const ManagerPane: React.FC<{
-  ticket: TicketDetail;
-  /** A dry run's conversation, shown in place of the hand-off's while the run is on. */
-  drySession?: string | null;
-  projects: ProjectSummary[];
-  onHandoff: (project: string, instructions: string) => Promise<void>;
-}> = ({ ticket, drySession, projects, onHandoff }) => {
-  const sessionId = drySession ?? ticket.handoff?.sessionId;
-  if (!sessionId) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col justify-end gap-2 px-4 py-3">
-        <HandoffForm projects={projects} onHandoff={onHandoff} />
-      </div>
-    );
-  }
-  return <TicketChat sessionId={sessionId} ticket={ticket} />;
-};
-
-const TicketChat: React.FC<{ sessionId: string; ticket: TicketDetail }> = ({ sessionId, ticket }) => {
-  const [ready, setReady] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
-  // Its own store, so a ticket chat open in a bubble never swaps out the project manager's chat
-  // showing on the page behind it (that one uses the app-wide store).
-  const storeRef = React.useRef<ChatStore | null>(null);
-  if (storeRef.current === null) {
-    storeRef.current = new ChatStore({ planId: `ticket-${ticket.id}`, folderName: `ticket-${ticket.id}`, sessionTitle: ticket.subject });
-  }
-  const store = storeRef.current;
-  React.useEffect(() => () => store.destroy(), [store]);
-  React.useEffect(() => {
-    let live = true;
-    setReady(false);
-    (async () => {
-      try {
-        await store.init();
-        await store.selectSession(sessionId);
-        if (live) setReady(true);
-      } catch (e) {
-        if (live) setError(errorText(e));
-      }
-    })();
-    return () => {
-      live = false;
-    };
-  }, [sessionId, store]);
-  if (error) return <div className="p-4 text-[12.5px] text-destructive">Could not open the conversation: {error}</div>;
-  if (!ready) return <div className="p-4 text-[12.5px] text-muted-foreground">Opening the conversation…</div>;
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <ChatView
-        embedded
-        store={store}
-        greeting={`Manager · ${ticket.handoff?.project ?? ""}`}
-        headline={ticket.subject}
-        hideMessage={isTicketChatNote}
-        samplePrompts={TICKET_PROMPTS}
-      />
-    </div>
-  );
-};
 
 const textareaClass =
   "min-h-[72px] w-full resize-y rounded-lg border border-input bg-muted px-2.5 py-2 text-[12.5px] text-foreground outline-none focus:border-primary/60";

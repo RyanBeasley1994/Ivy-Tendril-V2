@@ -209,3 +209,31 @@ async fn blank_line_is_ignored() {
     assert!(session.handle_message("").await.is_none());
     assert!(session.handle_message("   \t ").await.is_none());
 }
+
+#[tokio::test]
+async fn global_tools_are_isolated_and_reject_unrelated_mutations() {
+    let fixture = HomeFixture::new("global-manager");
+    let mut global = McpSession::global_manager(&fixture.path, McpAuth::from_token(None));
+    let list = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"});
+    let tools = send(&mut global, list.clone()).await;
+    let names = tools["result"]["tools"].as_array().unwrap().iter()
+        .map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>();
+    assert_eq!(names, ["manager_consult", "support_search", "support_ticket", "support_handoff"]);
+    let mut regular = session(&fixture);
+    let ordinary = send(&mut regular, list).await;
+    assert!(ordinary["result"]["tools"].as_array().unwrap().iter()
+        .all(|t| !names.contains(&t["name"].as_str().unwrap())));
+    for (name, args) in [
+        ("support_reply", json!({"id":"42"})),
+        ("support_handoff", json!({"id":"42","project":"Web","scope":"deploy"})),
+        ("support_handoff", json!({"id":"42","project":"Web","scope":"fix","operatorAsked":true})),
+        ("support_ticket", json!({"id":"../other"})),
+        ("support_ticket", json!({"id":"42","mark_read":true})),
+        ("manager_consult", json!({"action":"dispatch"})),
+        ("tendril_start_job", json!({})),
+    ] {
+        let request = json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
+            "params":{"name":name,"arguments":args}});
+        assert_eq!(send(&mut global, request).await["error"]["code"], -32602);
+    }
+}

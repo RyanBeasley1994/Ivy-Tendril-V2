@@ -174,7 +174,11 @@ enum Commands {
     },
 
     #[command(about = "Run Model Context Protocol (MCP) server over stdio")]
-    Mcp,
+    Mcp {
+        /// Expose only manager consultation and scoped Support tools.
+        #[arg(long)]
+        global_manager: bool,
+    },
 
     #[command(subcommand, about = "Inspect and maintain the Tendril database")]
     Db(commands::db::DbCommands),
@@ -290,7 +294,7 @@ async fn main() -> anyhow::Result<()> {
     let tendril_home = cli.home.unwrap_or_else(get_default_tendril_home);
 
     // Before any command runs, so nothing it logs is lost.
-    if !matches!(cli.command, Commands::Mcp) {
+    if !matches!(cli.command, Commands::Mcp { .. }) {
         init_logging();
     }
 
@@ -361,7 +365,7 @@ async fn dispatch(
         Commands::Run { port, host } => {
             commands::run::handle_run(tendril_home, port.unwrap_or(5010), host).await?
         }
-        Commands::Mcp => commands::mcp::handle_mcp(tendril_home).await?,
+        Commands::Mcp { global_manager } => commands::mcp::handle_mcp(tendril_home, global_manager).await?,
         Commands::Db(cmd) => commands::db::handle_db_command(cmd, tendril_home)?,
         Commands::Reset(args) => commands::reset::handle_reset(args, tendril_home)?,
         Commands::Update(args) => commands::update::handle_update(args).await?,

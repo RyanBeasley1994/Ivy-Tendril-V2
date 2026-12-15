@@ -184,6 +184,7 @@ async fn spawn_mock_chat_service(
                         {
                             "id": "q1",
                             "prompt": "Queued task 1",
+                            "role": "system",
                             "createdAt": "2026-09-07T12:03:00Z"
                         }
                     ])),
@@ -361,6 +362,7 @@ async fn test_chat_client_crud_and_queue_methods() {
         .expect("get_chat_queue");
     assert_eq!(queue.len(), 1);
     assert_eq!(queue[0].id, "q1");
+    assert_eq!(queue[0].role.as_deref(), Some("system"));
 
     // 11. Enqueue item
     let enqueued = client

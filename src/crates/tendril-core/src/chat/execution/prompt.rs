@@ -147,7 +147,7 @@ pub fn build_chat_agent_prompt_with_state(
     // form named a flag the CLI did not have for as long as it took someone to notice the chat's jobs
     // menu was always empty, because neither half was a command anything could check.
     if session_id == crate::chat::manager_brief::GLOBAL_MANAGER {
-        out.push_str("Use manager consult for evidence and manager route for authorized assignments.\n");
+        out.push_str("Prefer Forge manager_consult for evidence, support_search and support_ticket for read-only Support access, support_handoff for explicit ticket assignments, and manager route for other authorized assignments.\n");
     } else {
         out.push_str(&format!(
             "When starting jobs, always pass `--chat-session {session_id}` so the job is tracked in \

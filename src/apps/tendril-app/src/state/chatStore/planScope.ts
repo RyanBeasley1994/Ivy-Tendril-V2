@@ -22,6 +22,8 @@ export interface ChatStorePlanScope {
 
   /** The plan's id as its folder records it — `00021`. */
   planId: string;
+  /** A known manager conversation needs no discovery by plan folder. */
+  sessionId?: string;
   /** `00021-BuildDesktopOperator`, which is the whole of `PlanChatSessions.BelongsTo`. */
   folderName?: string;
   /** `#21 Build Desktop Operator`: the title `PlanChatSessions.CreateForPlan` gives a new session. */

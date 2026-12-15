@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod discovery;
 pub mod dispatch;
+pub(crate) mod global;
 pub mod protocol;
 pub mod redact;
 pub mod tools;

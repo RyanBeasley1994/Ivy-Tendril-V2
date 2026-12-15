@@ -161,6 +161,8 @@
   },
   "queue": {
     "title": "Queued Messages",
+    "events_one": "{{count}} pending background update",
+    "events_other": "{{count}} pending background updates",
     "hint": "Sends after agent finishes working",
     "collapse": "Collapse queued messages",
     "expand": "Expand queued messages",

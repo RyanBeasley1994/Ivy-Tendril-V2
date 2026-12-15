@@ -425,6 +425,19 @@ export class ChatStore {
     liveChatStores.add(this);
     await this.connect();
     if (generation !== this.generation) return;
+    const target = this.planScope?.sessionId;
+    if (target) {
+      // Start the specific message window first. Neither the provider catalog
+      // nor unrelated chat summaries belong on the path to the first render.
+      const opening = this.selectSession(target);
+      this.startReconciling();
+      void this.reconcileGenerating();
+      await opening;
+      if (generation === this.generation && this.state.activeSession?.id === target) {
+        void this.loadAgents();
+      }
+      return;
+    }
     // Side by side: the catalog is only the picker's, and the daemon can take seconds over it when it
     // has to ask each CLI for its models.
     const agents = this.loadAgents();
@@ -1352,6 +1365,10 @@ export class ChatStore {
       case "chat.generating_state": {
         const wasGenerating = this.generatingSessionIds.has(event.sessionId);
         this.setSessionGenerating(event.sessionId, event.isGenerating);
+        if (event.isGenerating && event.sessionId === this.state.activeSessionId &&
+            this.state.queuedItems.some((item) => item.role === "system")) {
+          void this.refreshQueue(event.sessionId);
+        }
         // A finished turn is re-read from the daemon rather than assumed, the way `ChatApp`'s
         // `OnSessionGeneratingChanged` bumps its version and re-reads the session: the final
         // content, the reconciled tool results and any answers applied mid-flight only exist

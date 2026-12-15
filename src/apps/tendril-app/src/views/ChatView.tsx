@@ -78,6 +78,8 @@ interface ChatViewProps {
    * `PlanChatView` does by holding its own `activeSessionId` over the one shared history service.
    */
   store?: ChatStore;
+  /** The host keeps its own store alive while this view is hidden. */
+  hostOwnsStore?: boolean;
   /**
    * `Chat.ContentView(embedded: true)`: this chat is hosted inside another page rather than being
    * the page. The table above {@link ChatView} says exactly what that turns off.
@@ -145,6 +147,7 @@ const TRANSCRIPTION_URL = "wss://tendril-api.ivy.app/transcribe/ws";
 export const ChatView: React.FC<ChatViewProps> = ({
   onOpenPlan,
   store = chatStore,
+  hostOwnsStore = false,
   embedded = false,
   greeting: greetingOverride,
   headline: headlineOverride,
@@ -241,6 +244,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     store.init().catch(() => {});
     return () => {
       unsub();
+      if (hostOwnsStore) return;
       if (embedded) {
         // The panel owns this store, so it takes the `chat-event` subscription down with it rather
         // than leaving one behind per visit to a plan page. And it prunes nothing: V1 prunes in
@@ -251,7 +255,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         void store.pruneEmptySessions();
       }
     };
-  }, [store, embedded]);
+  }, [store, embedded, hostOwnsStore]);
 
   // The spawned jobs pill reads its statuses from the live job list.
   useEffect(() => {
