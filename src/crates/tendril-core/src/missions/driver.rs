@@ -97,6 +97,22 @@ fn is_live(status: JobStatus) -> bool {
     )
 }
 
+fn reconcile_priority(state: MissionState, waiting: bool) -> u8 {
+    match state {
+        MissionState::Planning | MissionState::Running | MissionState::Validating => u8::from(waiting),
+        MissionState::Completed | MissionState::Cancelled => 3,
+        _ => 2,
+    }
+}
+
+#[test]
+fn ready_missions_precede_waiting_jobs_and_stack_maintenance() {
+    use MissionState::*;
+    assert!(reconcile_priority(Validating, false) < reconcile_priority(Running, true));
+    assert!(reconcile_priority(Running, true) < reconcile_priority(Paused, false));
+    assert!(reconcile_priority(Review, false) < reconcile_priority(Completed, false));
+}
+
 impl MissionDriver {
     pub fn new(paths: MissionPaths, jobs: Arc<dyn MissionJobs>, settings: SettingsProvider) -> Self {
         Self {
@@ -114,7 +130,10 @@ impl MissionDriver {
 
     /// Reconciles every mission that is not finished. Errors are logged per mission, never fatal.
     pub async fn reconcile_all(&self) {
-        for mission in list_missions(&self.paths.missions_dir) {
+        let mut missions = list_missions(&self.paths.missions_dir);
+        // Dispatch ready work before polling merged PRs on completed stacks.
+        missions.sort_by_key(|file| reconcile_priority(file.mission.state, file.mission.current_job.is_some()));
+        for mission in missions {
             let folder = PathBuf::from(&mission.folder_path);
             if mission.mission.state.is_terminal() {
                 // A finished mission's parts still merge one by one, and the ones above still move.
@@ -134,12 +153,17 @@ impl MissionDriver {
 
     /// Reconciles the mission a job belongs to, if it belongs to one.
     pub async fn on_job_settled(&self, job_id: &str) {
+        self.on_jobs_settled(&std::collections::HashSet::from([job_id.to_owned()])).await;
+    }
+
+    /// Scan mission files once for all job completions already queued by the daemon.
+    pub async fn on_jobs_settled(&self, ids: &std::collections::HashSet<String>) {
         for mission in list_missions(&self.paths.missions_dir) {
             let waiting = mission
                 .mission
                 .current_job
                 .as_ref()
-                .is_some_and(|j| j.job_id == job_id);
+                .is_some_and(|j| ids.contains(&j.job_id));
             if waiting {
                 let folder = PathBuf::from(&mission.folder_path);
                 if let Err(e) = self.reconcile(&folder).await {
@@ -351,6 +375,27 @@ impl MissionDriver {
         )
     }
 
+    // Re-enter only an interrupted decision, never a worker, a submitted decision or a
+    // partially written plan. The durable job history bounds retries across daemon restarts.
+    fn retry_interrupted(folder: &Path, m: &MissionYaml, job: &JobItem, step: MissionStep) -> Result<bool> {
+        if job.status != JobStatus::Failed || m.decision.is_some() || Self::over_budget(m).is_some()
+            || (step == MissionStep::Plan && !m.milestones.is_empty())
+            || m.jobs.iter().rev().nth(1).is_some_and(|previous| previous.step == step)
+        {
+            return Ok(false);
+        }
+        let failure = Self::job_failure(job).to_ascii_lowercase();
+        if !["connection reset by peer", "stream disconnected before completion", "502 bad gateway",
+            "503 service unavailable", "504 gateway timeout"].iter().any(|s| failure.contains(s)) {
+            return Ok(false);
+        }
+        update_mission(folder, |mission| {
+            mission.log(None, format!("{} interrupted by a network error on job {}. Retrying once.", step.as_str(), job.id));
+            Ok(())
+        })?;
+        Ok(true)
+    }
+
     /// The limit message, when a job that did not complete was stopped by a rate or usage limit.
     fn rate_limited(job: &JobItem) -> Option<String> {
         if matches!(job.status, JobStatus::Completed | JobStatus::Stopped) {
@@ -494,7 +539,9 @@ impl MissionDriver {
             return Ok(false);
         }
         let mission = Self::settle(folder, &job)?;
-        if self.park_if_rate_limited(folder, &job, MissionStep::Plan, None)? {
+        if self.park_if_rate_limited(folder, &job, MissionStep::Plan, None)?
+            || Self::retry_interrupted(folder, &mission, &job, MissionStep::Plan)?
+        {
             return Ok(true);
         }
         if job.status == JobStatus::Completed && !mission.milestones.is_empty() {
@@ -688,6 +735,9 @@ impl MissionDriver {
             if matches!(current.step, MissionStep::Execute | MissionStep::Retry | MissionStep::Judge)
                 && self.park_if_rate_limited(folder, &job, current.step, Some(&milestone))?
             {
+                return Ok(true);
+            }
+            if current.step == MissionStep::Judge && Self::retry_interrupted(folder, &mission, &job, current.step)? {
                 return Ok(true);
             }
             return match current.step {
@@ -1362,7 +1412,9 @@ impl MissionDriver {
             return Ok(false);
         }
         let mission = Self::settle(folder, &job)?;
-        if self.park_if_rate_limited(folder, &job, MissionStep::Final, None)? {
+        if self.park_if_rate_limited(folder, &job, MissionStep::Final, None)?
+            || Self::retry_interrupted(folder, &mission, &job, MissionStep::Final)?
+        {
             return Ok(true);
         }
         let decision = mission

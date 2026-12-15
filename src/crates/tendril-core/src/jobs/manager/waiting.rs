@@ -32,8 +32,9 @@ impl JobManager {
     pub async fn requeue_restored(&self, job: JobItem) {
         let id = job.id.clone();
         let priority = job.priority;
+        let project = job.project.clone();
         self.jobs.write().await.insert(id.clone(), job);
-        self.enqueue(&id, priority).await;
+        self.enqueue(&id, priority, &project).await;
     }
 
     /// Puts a job that was still `Blocked` when the daemon stopped back into the in-memory map, with
@@ -182,7 +183,7 @@ pub(super) async fn release_blocked_job(ctx: &DispatchContext, mut job: JobItem)
     persist(&ctx.tendril_home, &ctx.jobs, &job, Some(&ctx.events)).await;
 
     ensure_handle(&ctx.handles, &job.id).await;
-    ctx.queue.lock().await.push(job.id.clone(), job.priority);
+    ctx.queue.lock().await.push_for_project(job.id.clone(), job.priority, &job.project);
     // A release is an enqueue, so it has to arm the dispatcher too: the first job a manager sees can
     // be one that blocks, in which case nothing has gone through `enqueue` and there is no
     // `dispatch_loop` alive to hear the notification.

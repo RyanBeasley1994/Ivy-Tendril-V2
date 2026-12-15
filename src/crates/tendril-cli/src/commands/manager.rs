@@ -11,6 +11,12 @@ use tendril_core::http::daemon_client;
 
 #[derive(Subcommand)]
 pub enum ManagerCommands {
+    #[command(about = "Show active missions, worker load, waits and shared repositories across projects")]
+    Portfolio {
+        #[arg(long)]
+        json: bool,
+    },
+
     #[command(about = "Wake the project's manager later, with a note, to check on something")]
     Wake {
         #[arg(long, help = "The project whose manager to wake")]
@@ -193,6 +199,27 @@ pub fn engine_roles(
 
 pub async fn handle_manager_command(cmd: ManagerCommands, tendril_home: &Path) -> anyhow::Result<()> {
     match cmd {
+        ManagerCommands::Portfolio { json } => {
+            use tendril_core::config::{get_config_path, load_config};
+            use tendril_core::missions::{portfolio, store};
+            let config = load_config(&get_config_path(tendril_home))?;
+            let missions = store::list_missions(&store::missions_dir(tendril_home));
+            let path = tendril_home.join("manager-tasks.json");
+            let tasks = if path.exists() { serde_json::from_slice(&std::fs::read(path)?)? } else { serde_json::Value::Null };
+            let loads = portfolio::summarize(&config, &missions, &tasks);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&loads)?);
+            } else {
+                if loads.is_empty() { println!("No projects found."); }
+                for (project, load) in loads {
+                    println!("{project} · {} active missions · {} workers · {} waiting · ${:.2} on open missions",
+                        load.active, load.workers, load.waiting.len(), load.cost);
+                    for item in load.waiting { println!("  ├─ {item}"); }
+                    for peer in load.shared_with { println!("  └─ Shared repository active in {peer}"); }
+                }
+            }
+            Ok(())
+        }
         ManagerCommands::Engine { project, planner, worker, judge, validator, reset } => {
             let master = read_master(tendril_home)
                 .ok_or_else(|| anyhow::anyhow!("The Tendril daemon is not running."))?;

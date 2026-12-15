@@ -364,22 +364,40 @@ fn spawn_mission_driver(state: Arc<AppState>) {
     let mut rx = state.job_manager.subscribe_events();
     let driver = state.mission_driver.clone();
     tokio::spawn(async move {
+        use tendril_core::jobs::manager::{JOB_EVENT_COMPLETED, JOB_EVENT_FAILED};
+        use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+
+        let mut settled = std::collections::HashSet::new();
         loop {
-            match rx.recv().await {
-                Ok(event)
-                    if matches!(
-                        event.event_type.as_str(),
-                        tendril_core::jobs::manager::JOB_EVENT_COMPLETED
-                            | tendril_core::jobs::manager::JOB_EVENT_FAILED
-                    ) =>
-                {
-                    driver.on_job_settled(&event.job_id).await;
+            settled.clear();
+            let mut next = rx.recv().await;
+            // Drain only the current backlog so continuous traffic cannot starve dispatch.
+            for remaining in (0..=rx.len()).rev() {
+                match next {
+                    Ok(event) => {
+                        if matches!(event.event_type.as_str(), JOB_EVENT_COMPLETED | JOB_EVENT_FAILED) {
+                            settled.insert(event.job_id);
+                        }
+                    }
+                    Err(RecvError::Lagged(dropped)) => {
+                        tracing::warn!("mission driver missed {dropped} job events; reconciling now");
+                        driver.reconcile_all().await;
+                        settled.clear();
+                        break;
+                    }
+                    Err(RecvError::Closed) => return,
                 }
-                Ok(_) => {}
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
-                    tracing::warn!("mission driver lagged by {dropped} job events; the timer catches up");
+                if remaining == 0 {
+                    break;
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                next = match rx.try_recv() {
+                    Ok(event) => Ok(event),
+                    Err(TryRecvError::Lagged(n)) => Err(RecvError::Lagged(n)),
+                    Err(_) => break,
+                };
+            }
+            if !settled.is_empty() {
+                driver.on_jobs_settled(&settled).await;
             }
         }
     });

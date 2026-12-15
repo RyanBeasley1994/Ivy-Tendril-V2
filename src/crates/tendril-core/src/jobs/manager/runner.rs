@@ -613,5 +613,8 @@ fn project_memory_section(tendril_home: &std::path::Path, job: &JobItem) -> Stri
     let paths = crate::project_memory::paths_in(&query);
     let mut s = crate::project_memory::render_for_prompt(tendril_home, project, &query, &paths);
     s.push_str(&crate::project_links::render_for_prompt(tendril_home, project));
+    if matches!(job.job_type.as_str(), "ExecutePlan" | "RetryPlan") && plan_folder.is_dir() {
+        s.push_str("\nWhen testing in a browser, capture a screenshot of each important checkpoint, any failure, and the result after fixing it. Use test data and mask secrets and personal information before capture. Inspect each screenshot and attach it with `tendril evidence add <file> --plan=<plan-id> --step=<step> --caption=<observed-result>`. Report any gaps in evidence. Keep screenshots out of Git.\n");
+    }
     s
 }

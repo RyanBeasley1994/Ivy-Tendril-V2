@@ -1,13 +1,14 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-/// A job waiting for a slot. Ordered by descending priority, then by insertion sequence, so equal
-/// priorities keep FIFO order.
+/// A job waiting for a slot. Ordered by descending priority, then by insertion sequence, so each
+/// project keeps FIFO order within a priority.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedJob {
     pub job_id: String,
     pub priority: i32,
     seq: u64,
+    project: String,
 }
 
 impl Ord for QueuedJob {
@@ -27,10 +28,11 @@ impl PartialOrd for QueuedJob {
 }
 
 /// Priority queue over [`QueuedJob`], plus the monotonic sequence that breaks ties.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct JobQueue {
     heap: BinaryHeap<QueuedJob>,
     next_seq: u64,
+    last_project: String,
 }
 
 impl JobQueue {
@@ -39,12 +41,17 @@ impl JobQueue {
     }
 
     pub fn push(&mut self, job_id: String, priority: i32) {
+        self.push_for_project(job_id, priority, "");
+    }
+
+    pub fn push_for_project(&mut self, job_id: String, priority: i32, project: &str) {
         let seq = self.next_seq;
         self.next_seq += 1;
         self.heap.push(QueuedJob {
             job_id,
             priority,
             seq,
+            project: project.trim().to_ascii_lowercase(),
         });
     }
 
@@ -64,7 +71,28 @@ impl JobQueue {
 
     /// Removes and returns the highest-priority entry.
     pub fn pop(&mut self) -> Option<QueuedJob> {
-        self.heap.pop()
+        let mut next = self.heap.pop()?;
+        // Give another project a turn within the first eight equal-priority jobs.
+        // After a bypass the oldest project differs from last_project, so it goes next.
+        if !next.project.is_empty() && next.project == self.last_project {
+            let mut held = Vec::new();
+            for _ in 0..7 {
+                if !self.heap.peek().is_some_and(|j| j.priority == next.priority && !j.project.is_empty()) {
+                    break;
+                }
+                let candidate = self.heap.pop().unwrap();
+                if candidate.project != next.project {
+                    held.push(std::mem::replace(&mut next, candidate));
+                    break;
+                }
+                held.push(candidate);
+            }
+            for job in held {
+                self.heap.push(job);
+            }
+        }
+        self.last_project.clone_from(&next.project);
+        Some(next)
     }
 
     /// Drops a specific id (cancel or force-start of a still-queued job).
@@ -89,10 +117,8 @@ impl JobQueue {
 
     /// Entries in the order they would be popped. For tests and the queue listing route.
     pub fn snapshot(&self) -> Vec<QueuedJob> {
-        let mut entries: Vec<QueuedJob> = self.heap.iter().cloned().collect();
-        // Descending, because `Ord` is written for a max-heap.
-        entries.sort_by(|a, b| b.cmp(a));
-        entries
+        let mut copy = self.clone();
+        std::iter::from_fn(|| copy.pop()).collect()
     }
 
     /// Ids in the order they would be popped.
@@ -104,6 +130,21 @@ impl JobQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interleaves_projects_without_bypassing_priority_or_reordering_a_project() {
+        let mut q = JobQueue::new();
+        for (id, project) in [("a1", "A"), ("a2", "a"), ("a3", "A"), ("b1", "B"), ("b2", "B")] {
+            q.push_for_project(id.into(), 1, project);
+        }
+        q.push_for_project("low".into(), 0, "C");
+        q.push_front("urgent".into());
+        let expected = ["urgent", "a1", "b1", "a2", "b2", "a3", "low"];
+        assert_eq!(q.peek_order(), expected);
+        for id in expected {
+            assert_eq!(q.pop().unwrap().job_id, id);
+        }
+    }
 
     #[test]
     fn higher_priority_pops_first_and_ties_keep_fifo() {

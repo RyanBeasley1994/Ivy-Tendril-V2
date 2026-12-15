@@ -15,7 +15,8 @@ import {
   resetAttachmentPreviewsForTesting,
   useAttachmentPreview,
 } from "../hooks/useAttachmentPreview";
-import { chatStore } from "../state/chatStore";
+import { ManagerReply } from "../components/chat/ManagerReply";
+import { chatStore, type ChatStore } from "../state/chatStore";
 import type { ChatAttachment, ChatMessage, InProgressQuestionAnswers } from "../types/chat";
 import type { Job } from "../types/api";
 import { patchQuestionsMarkdown } from "../utils/questionMarkdown";
@@ -49,6 +50,8 @@ const SystemEventMore: React.FC<{ text: string }> = ({ text }) => {
 
 export interface ChatMessageRowProps {
   message: ChatMessage;
+  store?: ChatStore;
+  onManagerDraft?: (text: string) => void;
   inProgressAnswers?: InProgressQuestionAnswers;
   isSubmittingAnswer?: boolean;
   /** Opens the plan a system event refers to. */
@@ -200,6 +203,8 @@ export const formatReplyTime = (timestamp: string, now = new Date()): string | n
 
 export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(function ChatMessageRow({
   message,
+  store = chatStore,
+  onManagerDraft,
   inProgressAnswers: propInProgressAnswers,
   isSubmittingAnswer: propIsSubmittingAnswer,
   onOpenPlan,
@@ -218,11 +223,11 @@ export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(function
   useEffect(() => {
     // If not controlled by parent props, subscribe to chatStore for this message
     if (propInProgressAnswers === undefined || propIsSubmittingAnswer === undefined) {
-      return chatStore.subscribe(() => {
+      return store.subscribe(() => {
         setTick((t) => t + 1);
       });
     }
-  }, [propInProgressAnswers, propIsSubmittingAnswer, message.id]);
+  }, [store, propInProgressAnswers, propIsSubmittingAnswer, message.id]);
 
   /**
    * A block's answers, applied in one go and followed by the summary as the next user turn. This
@@ -233,19 +238,19 @@ export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(function
    */
   const handleQuestionSubmit = useCallback(
     (answers: Record<string, string[]>, summaryText: string) => {
-      void chatStore.submitAnswers(message.id, answers, summaryText);
+      void store.submitAnswers(message.id, answers, summaryText);
     },
-    [message.id],
+    [message.id, store],
   );
 
   const currentMessage =
-    chatStore.getState().activeSession?.messages.find((m) => m.id === message.id) ?? message;
+    store.getState().activeSession?.messages.find((m) => m.id === message.id) ?? message;
   const inProgressAnswers = isUser
     ? undefined
-    : (propInProgressAnswers ?? chatStore.getInProgressAnswers(message.id));
+    : (propInProgressAnswers ?? store.getInProgressAnswers(message.id));
   const isSubmitting = isUser
     ? false
-    : (propIsSubmittingAnswer ?? chatStore.isSubmittingAnswer(message.id));
+    : (propIsSubmittingAnswer ?? store.isSubmittingAnswer(message.id));
   const userContent = useMemo(
     () => (isUser ? parseUserMessageContent(currentMessage.content) : null),
     [isUser, currentMessage.content],
@@ -285,7 +290,7 @@ export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(function
     () => (isUser ? null : parseTurnStream(currentMessage.rawStream)),
     [isUser, currentMessage.rawStream],
   );
-  const turnSegments = useMemo(() => buildTurnSegments(parsedTurn, content), [parsedTurn, content]);
+  const turnSegments = useMemo(() => onManagerDraft ? [] : buildTurnSegments(parsedTurn, content), [onManagerDraft, parsedTurn, content]);
 
   /**
    * A submission of a questions block, recognised by the shape `buildAnswersSummary` emits. The
@@ -429,11 +434,15 @@ export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(function
                   it sees `OnAnswersChange`, and that `undefined` alongside a submit callback is
                   exactly what selects the batched chat block. The plan surface keeps the live
                   path — see `PlanDetailView`. */}
-              <QuestionsDraftContext.Provider value={chatStore.questionDraftStore(message.id)}>
+              <QuestionsDraftContext.Provider value={store.questionDraftStore(message.id)}>
                 <QuestionsSubmitContext.Provider value={handleQuestionSubmit}>
+                  {onManagerDraft && !isSystem ? (
+                    <ManagerReply content={content} live={isLiveTurn} turn={parsedTurn} renderText={renderMarkdown} draft={onManagerDraft} />
+                  ) : <>
                   <TurnActivity segments={turnSegments} renderText={renderMarkdown} />
                   {!turnSegments.some((segment) => segment.kind === "text") &&
                     renderMarkdown(content, "body")}
+                  </>}
                 </QuestionsSubmitContext.Provider>
               </QuestionsDraftContext.Provider>
               {isSubmitting && (

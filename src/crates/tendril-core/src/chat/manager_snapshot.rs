@@ -55,12 +55,46 @@ pub fn runs_unsandboxed(tendril_home: &Path, session_id: &str) -> bool {
         .is_some_and(|p| p.security.effective_sandbox_mode() == SandboxMode::Disabled)
 }
 
+/// Resolve the project, sandbox policy, shared repositories and relevant notes from one
+/// settings read. An unknown manager keeps the sandbox enabled.
+pub(crate) fn turn_context(home: &Path, session: &str, query: &str) -> (Option<String>, bool) {
+    let Ok(settings) = crate::config::load_config(&crate::config::get_config_path(home)) else {
+        return (None, false);
+    };
+    let base = base_manager_session_id(session);
+    let Some(project) = settings.projects.iter().find(|p| manager_session_id(&p.name) == base) else {
+        return (None, false);
+    };
+    let mut context = snapshot_with_settings(home, &project.name, Utc::now(), Some(&settings));
+    context.push_str(&crate::project_memory::turn_context(home, &project.name, query));
+    (Some(context), project.security.effective_sandbox_mode() == SandboxMode::Disabled)
+}
+
 /// The snapshot for `project`, as a prompt section.
 pub fn snapshot(tendril_home: &Path, project: &str, now: DateTime<Utc>) -> String {
+    let settings = crate::config::load_config(&crate::config::get_config_path(tendril_home)).ok();
+    snapshot_with_settings(tendril_home, project, now, settings.as_ref())
+}
+
+fn snapshot_with_settings(
+    tendril_home: &Path,
+    project: &str,
+    now: DateTime<Utc>,
+    settings: Option<&crate::config::TendrilSettings>,
+) -> String {
     let mine = |v: &Value| v["project"].as_str().is_some_and(|p| p.eq_ignore_ascii_case(project));
     let mut lines: Vec<String> = Vec::new();
 
-    let live: Vec<_> = list_missions(&missions_dir(tendril_home))
+    let missions = list_missions(&missions_dir(tendril_home));
+    let tasks = read_json(&tendril_home.join("manager-tasks.json"));
+    if let Some(settings) = settings {
+        let loads = crate::missions::portfolio::summarize(settings, &missions, &tasks);
+        if let Some(load) = loads.get(project).filter(|l| !l.shared_with.is_empty()) {
+            let peers = load.shared_with.iter().cloned().collect::<Vec<_>>().join(", ");
+            lines.push(format!("Shared repository activity in {peers}. Check for overlapping work before delegating. Give independent workers separate worktrees."));
+        }
+    }
+    let live: Vec<_> = missions
         .into_iter()
         .filter(|f| f.mission.project.eq_ignore_ascii_case(project))
         .filter(|f| !matches!(f.mission.state, MissionState::Completed | MissionState::Cancelled))
@@ -86,7 +120,6 @@ pub fn snapshot(tendril_home: &Path, project: &str, now: DateTime<Utc>) -> Strin
         }
     }
 
-    let tasks = read_json(&tendril_home.join("manager-tasks.json"));
     let tasks: Vec<&Value> = tasks["tasks"].as_array().map(|a| a.iter().filter(|t| mine(t)).collect()).unwrap_or_default();
     if !tasks.is_empty() {
         lines.push("Tasks:".into());

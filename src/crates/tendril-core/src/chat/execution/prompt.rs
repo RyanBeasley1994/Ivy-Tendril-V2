@@ -149,12 +149,43 @@ pub fn build_chat_agent_prompt_with_state(
             "Evaluate this completed job event. Proactively inspect the job outcomes/artifacts if needed, determine whether any action is needed, and advise the user with a concise summary and suggested next steps.\n"
         });
     } else {
+        if manager {
+            out.push_str(MANAGER_CONTROLS);
+        }
         out.push_str("# Current User Request\n");
         out.push_str(prompt);
         out.push('\n');
     }
 
     out
+}
+
+const MANAGER_CONTROLS: &str = r#"For this interactive turn, the app supports these exceptions to plain text.
+For a real choice only the operator can make, end with one questions block like this, replacing the example. Use stable short IDs, two to four choices, one recommendation, and leave answer unset.
+```questions
+questions:
+  - id: scope
+    title: "Which scope should I use?"
+    options:
+      - title: "Checkout only"
+        value: checkout
+        recommended: true
+      - title: "All forms"
+        value: all
+```
+For useful optional follow-ups instead, end with 'Next actions:' on its own line and one to three short '- ' lines in the operator's voice. Each drafts a reply. Never put commands or secrets there. Omit controls for routine updates. For a requested diagram use a small Mermaid flowchart in a mermaid fence.
+"#;
+
+#[test]
+fn manager_controls_offer_a_valid_unanswered_choice_only_on_interactive_turns() {
+    let blocks = crate::questions::parse_question_blocks(MANAGER_CONTROLS);
+    assert_eq!(blocks.len(), 1);
+    assert!(crate::questions::validate_question_blocks(&blocks).is_empty());
+    assert!(blocks[0].questions[0].answer.is_none());
+    for (session, role, expected) in [("manager-acme", "user", true), ("manager-acme", "system", false), ("ordinary", "user", false)] {
+        let text = build_chat_agent_prompt(&[], "update", session, role, &[]);
+        assert_eq!(text.contains(MANAGER_CONTROLS), expected);
+    }
 }
 
 /// What a manager is told after an event the daemon woke it with.

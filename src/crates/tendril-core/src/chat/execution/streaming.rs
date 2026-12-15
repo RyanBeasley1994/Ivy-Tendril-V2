@@ -24,9 +24,59 @@ pub(super) fn next_text_delta(accumulated: &str, wire_line: &str) -> Option<Stri
     Some(format!("\n\n{}", text))
 }
 
+/// What a manager's turn says to the operator: the prose after its last tool call.
+///
+/// GPT models narrate as they go ("Checking the PR now.", "Looking at the branch."), one message per
+/// step, and every one of them was kept as the reply, so a turn read as a running commentary. Those
+/// notes stay in the turn's activity; the reply is what it said once it had finished acting. The whole
+/// text is kept when nothing follows the last tool call (a turn cut off mid-action), or when the text
+/// no longer starts with the narration (an answer patched it), rather than guess where to cut.
+pub(super) fn final_reply<'a>(text: &'a str, wire_lines: &[String]) -> &'a str {
+    let is_tool_call = |line: &String| {
+        serde_json::from_str::<serde_json::Value>(line)
+            .is_ok_and(|v| v.get("kind").and_then(|k| k.as_str()) == Some("tool_call"))
+    };
+    let Some(last_call) = wire_lines.iter().rposition(is_tool_call) else {
+        return text;
+    };
+    let mut narration = String::new();
+    for line in &wire_lines[..last_call] {
+        if let Some(delta) = next_text_delta(&narration, line) {
+            narration.push_str(&delta);
+        }
+    }
+    match text.strip_prefix(narration.as_str()) {
+        Some(rest) if !rest.trim().is_empty() => rest.trim_start(),
+        _ => text,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reply_is_what_follows_the_last_tool_call() {
+        let say = |text: &str| crate::agents::eventwire::text_event(text, false);
+        let call = r#"{"kind":"tool_call","tool_use_id":"1","tool_name":"bash"}"#.to_string();
+        let lines = vec![say("Checking the PR."), call.clone(), say("Looking at CI."), call.clone(), say("Done, PR 46 is green.")];
+        let said = |lines: &[String]| {
+            let mut text = String::new();
+            for line in lines {
+                if let Some(delta) = next_text_delta(&text, line) {
+                    text.push_str(&delta);
+                }
+            }
+            text
+        };
+        assert_eq!(final_reply(&said(&lines), &lines), "Done, PR 46 is green.");
+
+        // Nothing after the last call: everything it said is all there is.
+        let cut = said(&lines[..4]);
+        assert_eq!(final_reply(&cut, &lines[..4]), cut);
+        // No tools: the whole text.
+        assert_eq!(final_reply("Hi.", &[say("Hi.")]), "Hi.");
+    }
 
     /// How the eventwire text events a turn receives accumulate into the message body.
     ///

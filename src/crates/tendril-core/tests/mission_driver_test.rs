@@ -1022,3 +1022,55 @@ async fn a_single_pr_mission_records_no_parts() {
     run_to_review(&w, &folder).await;
     assert!(read_mission(&folder).unwrap().milestones.iter().all(|ms| ms.parts.is_empty()));
 }
+
+#[tokio::test]
+async fn a_completion_batch_advances_only_the_matching_missions_once() {
+    let w = world();
+    let mut folders = Vec::new();
+    let mut ids = std::collections::HashSet::new();
+    for title in ["First", "Second", "Third"] {
+        let created = service::create(
+            &w.paths,
+            &w.settings,
+            NewMission { title: title.into(), goal: "Test dispatch".into(), project: "P".into(), ..Default::default() },
+        )
+        .unwrap();
+        let folder = PathBuf::from(created.folder_path);
+        w.driver.reconcile(&folder).await.unwrap();
+        let (job, _) = w.jobs.last();
+        service::set_milestones(&folder, &w.paths.plans_dir, vec![milestone(title)], MilestoneScope::All).unwrap();
+        w.jobs.finish(&job, JobStatus::Completed, 0.5);
+        if title != "Third" {
+            ids.insert(job);
+        }
+        folders.push(folder);
+    }
+    ids.insert("unrelated".into());
+    w.driver.on_jobs_settled(&ids).await;
+    w.driver.on_jobs_settled(&ids).await;
+    for folder in &folders[..2] {
+        let mission = read_mission(folder).unwrap();
+        assert_eq!(mission.state, MissionState::AwaitingApproval);
+        assert_eq!(mission.cost, 0.5);
+    }
+    assert_eq!(read_mission(&folders[2]).unwrap().state, MissionState::Planning);
+    assert_eq!(w.jobs.count(), 3);
+}
+
+#[tokio::test]
+async fn interrupted_planning_retries_once_then_pauses() {
+    let w = world();
+    let created = service::create(
+        &w.paths, &w.settings,
+        NewMission { title: "Retry".into(), goal: "Plan a change".into(), project: "P".into(), ..Default::default() },
+    ).unwrap();
+    let folder = PathBuf::from(created.folder_path);
+    w.driver.reconcile(&folder).await.unwrap();
+    for expected in [MissionState::Planning, MissionState::Paused] {
+        let (job, _) = w.jobs.last();
+        w.jobs.fail_with(&job, "connection reset by peer");
+        w.driver.reconcile(&folder).await.unwrap();
+        assert_eq!(read_mission(&folder).unwrap().state, expected);
+    }
+    assert_eq!(w.jobs.count(), 2);
+}

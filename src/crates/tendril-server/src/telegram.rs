@@ -477,6 +477,11 @@ fn was_sent(project: &str, content: &str) -> bool {
 /// they write is rendered as Markdown everywhere else, so the marks creep in; Telegram shows them raw.
 /// Lines are kept, because a manager's short lines are the formatting.
 pub fn plain_text(text: &str) -> String {
+    if let Some((intro, _)) = text.split_once("```questions") {
+        if let Some(question) = crate::push::pending_question(text) {
+            return format!("{}\n\n{}", plain_text(intro), question).trim().to_owned();
+        }
+    }
     let mut out = Vec::new();
     for line in text.trim().lines() {
         let fence = line.trim_start().starts_with("```");

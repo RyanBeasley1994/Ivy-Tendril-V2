@@ -12,23 +12,31 @@ type Filter = "all" | "image" | "video";
  * first, grouped by the mission and milestone (or plan) they were recorded for. This is where "does it
  * actually work" gets answered at a glance, without opening a mission.
  */
-export const ArtifactsPanel: React.FC<{ project: string; busy: boolean; onOpenMission: (id: string) => void }> = ({
+export const ArtifactsPanel: React.FC<{ project: string; initialFilter?: Filter; busy: boolean; onOpenMission: (id: string) => void }> = ({
   project,
+  initialFilter = "all",
   busy,
   onOpenMission,
 }) => {
   const [groups, setGroups] = React.useState<EvidenceGroup[] | null>(null);
-  const [filter, setFilter] = React.useState<Filter>("all");
-  const [open, setOpen] = React.useState<number | null>(null);
+  const [filter, setFilter] = React.useState<Filter>(initialFilter);
+  const [open, setOpen] = React.useState<string | null>(null);
+  const [failed, setFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    setGroups(null);
+    setFailed(false);
+    setOpen(null);
+  }, [project]);
 
   React.useEffect(() => {
     let live = true;
-    setGroups(null);
+
     const load = () =>
       bridge
         .getProjectEvidence(project)
-        .then((e) => live && setGroups(e.groups))
-        .catch(() => live && setGroups((g) => g ?? []));
+        .then((e) => { if (live) { setGroups(e.groups); setFailed(false); } })
+        .catch(() => { if (live) setFailed(true); });
     void load();
     // New evidence arrives while the manager's workers run.
     const timer = busy ? window.setInterval(load, 15_000) : undefined;
@@ -54,6 +62,8 @@ export const ArtifactsPanel: React.FC<{ project: string; busy: boolean; onOpenMi
     return { all: all.length, image: all.filter((i) => i.kind === "image").length, video: all.filter((i) => i.kind === "video").length };
   }, [groups]);
 
+  const index = flat.findIndex(f => f.path === open);
+  if (failed && groups === null) return <div role="alert" className="p-5">Could not load test captures. Reopen to retry.</div>;
   if (groups === null) return <div className="p-5 text-[13px] text-muted-foreground">Loading artifacts…</div>;
 
   if (counts.all === 0) {
@@ -92,6 +102,7 @@ export const ArtifactsPanel: React.FC<{ project: string; busy: boolean; onOpenMi
         ))}
       </div>
 
+      {visible.length === 0 && <p>No {filter === "image" ? "screenshots" : "recordings"} yet.</p>}
       {visible.map((g) => (
         <section key={g.planFolder} className="flex flex-col gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -111,14 +122,14 @@ export const ArtifactsPanel: React.FC<{ project: string; busy: boolean; onOpenMi
           </div>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-3">
             {g.items.map((item) => (
-              <Tile key={item.path} item={item} onOpen={() => setOpen(flat.findIndex((f) => f.path === item.path))} />
+              <Tile key={item.path} item={item} onOpen={() => setOpen(item.path)} />
             ))}
           </div>
         </section>
       ))}
 
-      {open !== null && flat[open] && (
-        <Viewer items={flat} index={open} onIndex={setOpen} onClose={() => setOpen(null)} />
+      {index >= 0 && (
+        <Viewer items={flat} index={index} onIndex={i => setOpen(flat[i].path)} onClose={() => setOpen(null)} />
       )}
     </div>
   );

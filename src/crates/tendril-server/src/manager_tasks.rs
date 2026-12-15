@@ -83,6 +83,8 @@ struct TaskFile {
     tasks: Vec<Task>,
 }
 
+// Serialize checkout claims and cleanup only. Workers run independently after launch.
+static CHECKOUT_LOCK: Mutex<()> = Mutex::const_new(());
 static FILE_LOCK: Mutex<()> = Mutex::const_new(());
 
 fn path(tendril_home: &Path) -> PathBuf {
@@ -97,7 +99,9 @@ fn read(tendril_home: &Path) -> TaskFile {
 }
 
 fn write(tendril_home: &Path, file: &TaskFile) {
-    let _ = std::fs::write(path(tendril_home), serde_json::to_vec_pretty(file).unwrap_or_default());
+    if let Err(error) = tendril_core::fs_lock::write_atomic(&path(tendril_home), &serde_json::to_vec_pretty(file).unwrap()) {
+        tracing::error!("Could not persist manager tasks: {error}");
+    }
 }
 
 pub fn list(tendril_home: &Path, project: &str) -> Vec<Task> {
@@ -140,6 +144,22 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
         Ok((0, out, _)) => Some(out.trim().to_string()),
         _ => None,
     }
+}
+
+fn checkout_root(dir: &Path) -> PathBuf {
+    let root = git(dir, &["rev-parse", "--show-toplevel"]).map(PathBuf::from).unwrap_or_else(|| dir.to_owned());
+    root.canonicalize().unwrap_or(root)
+}
+
+fn check_checkout(tasks: &[Task], dir: &Path) -> Result<(), String> {
+    let root = checkout_root(dir);
+    for task in tasks.iter().filter(|t| t.running()) {
+        let other = checkout_root(Path::new(&task.dir));
+        if root == other {
+            return Err(format!("Task {} already uses this checkout. Wait for it or start an independent task in a fresh worktree.", task.id));
+        }
+    }
+    Ok(())
 }
 
 /// Where a project's agents keep notes and findings: on the daemon's machine, beside the project's
@@ -225,6 +245,10 @@ pub async fn start(
             (dir, Some(branch), true)
         }
     };
+    let _claim = CHECKOUT_LOCK.lock().await;
+    if !own_worktree {
+        check_checkout(&read(&state.tendril_home).tasks, &dir)?;
+    }
     let base = git(&dir, &["rev-parse", "HEAD"]);
 
     let engine = tendril_core::agents::project_engine::ProjectEngine::load_effective(&state.tendril_home, project);
@@ -258,7 +282,8 @@ pub async fn start(
     };
     let notes = notes_dir(&state.tendril_home, project);
     let _ = std::fs::create_dir_all(&notes);
-    let prompt = worker_prompt(project, &dir, &notes, task.branch.as_deref(), own_worktree, instruction);
+    let mut prompt = worker_prompt(project, &dir, &notes, task.branch.as_deref(), own_worktree, instruction);
+    prompt.push_str(&tendril_core::project_memory::turn_context(&state.tendril_home, project, instruction));
     if let Err(e) = run_turn(state, &task, &prompt).await {
         // Nothing ran, so nothing can be lost: take the worktree and branch made a moment ago back out.
         if own_worktree {
@@ -277,11 +302,17 @@ pub async fn start(
 }
 
 async fn run_turn(state: &AppState, task: &Task, prompt: &str) -> Result<(), String> {
+    let captures = tendril_core::config::get_project_root_dir(&state.tendril_home, &task.project)
+        .join("TaskEvidence").join(&task.id).join("Artifacts");
+    let prompt = format!(
+        "{prompt}\n\nWhen you test in a browser, capture the rendered page at each important checkpoint, including any failure and the result after a fix. Use test data and mask secrets and personal information before capture. Save PNGs under `{}` (create it as needed, outside the repository). Use unique descriptive names including the step and outcome. Inspect the images and report what they show or why capture was unavailable. Never commit screenshots.",
+        captures.display()
+    );
     state
         .chat_manager
         .start_session_turn(
             &task.session_id,
-            prompt,
+            &prompt,
             ChatTurnOptions { working_directory: Some(PathBuf::from(&task.dir)), ..Default::default() },
         )
         .await
@@ -290,6 +321,7 @@ async fn run_turn(state: &AppState, task: &Task, prompt: &str) -> Result<(), Str
 
 /// Sends a task back to its worker with more to do. The worker keeps its conversation and its checkout.
 pub async fn send_back(state: &AppState, project: &str, id: &str, instruction: &str) -> Result<Task, String> {
+    let _claim = CHECKOUT_LOCK.lock().await;
     let task = list(&state.tendril_home, project)
         .into_iter()
         .find(|t| t.id == id)
@@ -300,6 +332,7 @@ pub async fn send_back(state: &AppState, project: &str, id: &str, instruction: &
     if !Path::new(&task.dir).is_dir() {
         return Err(format!("Task {id}'s checkout is gone; start a new task instead"));
     }
+    check_checkout(&read(&state.tendril_home).tasks, Path::new(&task.dir))?;
     let prompt = format!(
         "The manager looked at your work and sent it back:\n\n{}\n\nSame place, same rules. Fix it, commit, and end with a short report.",
         instruction.trim()
@@ -508,12 +541,16 @@ fn branch_is_safe(repo: &Path, branch: &str) -> bool {
 /// Removes a finished task's worktree, and its branch when the commits are safe elsewhere. Returns what
 /// it did, in words.
 pub async fn clean(state: &AppState, project: &str, id: &str, force: bool) -> Result<String, String> {
+    let _claim = CHECKOUT_LOCK.lock().await;
     let task = list(&state.tendril_home, project)
         .into_iter()
         .find(|t| t.id == id)
         .ok_or_else(|| format!("No task {id} in project {project}"))?;
     if task.running() {
         return Err(format!("Task {id} is still running"));
+    }
+    if task.own_worktree {
+        check_checkout(&read(&state.tendril_home).tasks, Path::new(&task.dir))?;
     }
     let for_git = task.clone();
     let outcome = tokio::task::spawn_blocking(move || -> Result<String, String> {
@@ -721,6 +758,22 @@ mod tests {
             stopped: None,
             manager_session: None,
         }
+    }
+
+    #[test]
+    fn conflicts_follow_the_git_checkout_across_subdirectories() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        assert!(git(root, &["init", "-q"]).is_some());
+        let sub = root.join("src");
+        std::fs::create_dir(&sub).unwrap();
+        let mut active = task("busy", false);
+        active.dir = root.to_string_lossy().into_owned();
+        assert!(check_checkout(&[active.clone()], &sub).unwrap_err().contains("busy"));
+        let other = tempfile::tempdir().unwrap();
+        assert!(check_checkout(&[active.clone()], other.path()).is_ok());
+        active.finished_at = Some(chrono::Utc::now().to_rfc3339());
+        assert!(check_checkout(&[active], &sub).is_ok());
     }
 
     #[test]

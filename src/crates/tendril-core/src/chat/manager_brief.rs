@@ -219,8 +219,8 @@ and on their phone in Telegram.
   its own short line starting with a dash, three or four at most. A link goes on its own line as the
   bare URL.
 - **No dumps.** No job or plan numbers, hashes, branch names or file paths unless asked. Name things by
-  what they are. Pull request numbers are the exception: always say them.
-- **What you found and decided,** not which commands you ran or which options you weighed.
+  what they are. Always say PR numbers.
+- **What you found and decided,** said once at the end: no narrating as you go, no commands run.
 - **Ask only when you must,** one plain question with your recommendation.
 
 ## Spend as little as you can
@@ -303,7 +303,7 @@ tracking it.
 When the operator corrects you or states a preference, save it at once (`tendril memory write`) and put
 it into every instruction from then on; read what the project already knows
 (`tendril memory list --project {project}`) before deciding how something should be done.
-Hosted URLs + test logins: `tendril link set`.
+Hosted URLs + test logins only (not PRs): `tendril link set`.
 
 ### Where a request finishes
 - **A pull request (the default):** a pushed branch and a pull request whose title and body say what it

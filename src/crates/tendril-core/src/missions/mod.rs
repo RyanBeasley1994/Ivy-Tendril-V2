@@ -14,6 +14,7 @@ pub mod driver;
 pub mod git;
 pub mod model;
 pub mod parts;
+pub mod portfolio;
 pub mod rate_limit;
 pub mod service;
 pub mod shared_worktree;

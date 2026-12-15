@@ -51,6 +51,9 @@ static CACHE: Mutex<Option<(Instant, Option<Vec<HarnessModel>>)>> = Mutex::new(N
 
 /// The CLI's models, from cache when fresh. `None` when the CLI could not be asked.
 pub async fn harness_models() -> Option<Vec<HarnessModel>> {
+    // Serialize refreshes per CLI. Synchronous readers can still use the previous snapshot.
+    static REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _refresh = REFRESH.lock().await;
     if let Some((at, cached)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         let ttl = if cached.is_some() { CACHE_TTL } else { FAILURE_TTL };
         if at.elapsed() < ttl {
@@ -150,6 +153,11 @@ pub fn apply_claude_harness_models(agents: &mut [AgentOption], models: &[Harness
             n if n.starts_with("Claude") => n.to_string(),
             n => format!("Claude {n}"),
         };
+        // Some CLI versions return a family name even for a specific resolved model.
+        let display_name = claude.models.iter()
+            .find(|row| row.id == id && row.display_name.strip_prefix(&display_name)
+                .is_some_and(|suffix| suffix.starts_with(' ') && suffix.trim_start().starts_with(|c: char| c.is_ascii_digit())))
+            .map(|row| row.display_name.clone()).unwrap_or(display_name);
         let levels: Vec<&str> = m.supported_effort_levels.iter().map(String::as_str).collect();
         let efforts = effort_options(&levels);
         rows.push(ModelOption { id, display_name, efforts });
@@ -200,6 +208,15 @@ mod tests {
         assert_eq!(claude.models[1].efforts.len(), 6, "Default plus the CLI's five");
         assert!(claude.models[2].efforts.is_empty());
         assert_eq!(claude.default_model, "claude-opus-5-5");
+    }
+
+    #[test]
+    fn a_family_label_keeps_the_known_version_for_the_resolved_id() {
+        let models = parse_initialize_response(&RESPONSE.replace("Opus 5.5", "Opus")).unwrap();
+        let mut agents = all_agents();
+        apply_claude_harness_models(&mut agents, &models);
+        let claude = agents.iter().find(|a| a.id == "claude").unwrap();
+        assert_eq!(claude.models[0].display_name, "Claude Opus 5.5");
     }
 
     /// Asks the real CLI. Opt-in: needs `claude` installed and signed in.

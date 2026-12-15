@@ -420,9 +420,8 @@ async fn on_turn_end(state: &AppState, project: &str, briefing: bool, had_work: 
 
     match crate::push::classify_turn_end(&reply.content, waiting.len(), still_working) {
         Some(crate::push::TurnOutcome::NeedsYou) => {
-            let asked = crate::push::last_paragraph(&reply.content).ends_with('?');
-            let body = if asked {
-                crate::push::clip(&crate::push::plain(crate::push::last_paragraph(&reply.content)), 300)
+            let body = if let Some(question) = crate::push::pending_question(&reply.content) {
+                crate::push::clip(&crate::push::plain(&question), 300)
             } else {
                 waiting
                     .first()
@@ -476,40 +475,26 @@ pub fn spawn_manager_scheduler(state: Arc<AppState>) {
 
             // 1. Mission state changes, plus the catch-up in `plan_wakeup` so a mission that paused while
             //    nobody was listening is not left stuck. One still stuck later is the patrol's (2c).
-            let current: HashMap<String, (MissionState, String, String, Option<String>)> =
-                list_missions(&state.mission_driver.paths().missions_dir)
-                    .into_iter()
-                    .map(|f| {
-                        (
-                            f.id.clone(),
-                            (
-                                f.mission.state,
-                                f.mission.project.clone(),
-                                f.mission.title.clone(),
-                                f.mission.pause_reason.clone(),
-                            ),
-                        )
-                    })
-                    .collect();
-            let first_pass = seen.is_none();
-            let previous_states = seen.clone().unwrap_or_default();
-            // Everything that changed for one project this tick goes to its manager as one message, so
-            // it is one turn: after a restart, or when several missions move together, a wake each
-            // would make the manager orient itself over and over.
-            let mut changed: std::collections::BTreeMap<&str, Vec<String>> = std::collections::BTreeMap::new();
-            for (id, (now_state, project, title, reason)) in &current {
-                let Some(why) = plan_wakeup(first_pass, previous_states.get(id).copied(), *now_state) else {
-                    continue;
-                };
-                changed.entry(project.as_str()).or_default().push(wakeup_message(id, title, *now_state, reason.as_deref(), why));
+            let missions = list_missions(&state.mission_driver.paths().missions_dir);
+            let mut current = HashMap::with_capacity(missions.len());
+            // Batch changes per project so simultaneous transitions take one manager turn.
+            let mut changed: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+            for file in missions {
+                let mission = file.mission;
+                let previous = seen.as_ref().and_then(|states| states.get(&file.id)).copied();
+                if let Some(why) = plan_wakeup(seen.is_none(), previous, mission.state) {
+                    let message = wakeup_message(&file.id, &mission.title, mission.state, mission.pause_reason.as_deref(), why);
+                    changed.entry(mission.project).or_default().push(message);
+                }
+                current.insert(file.id, mission.state);
             }
             for (project, messages) in changed {
-                let Some(manager) = manager_exists(&state, project).await else { continue };
+                let Some(manager) = manager_exists(&state, &project).await else { continue };
                 if let Err(e) = state.chat_manager.notify_event(&manager, &messages.join("\n\n")).await {
                     tracing::debug!("Could not wake manager {manager}: {e}");
                 }
             }
-            seen = Some(current.into_iter().map(|(id, (s, ..))| (id, s)).collect());
+            seen = Some(current);
 
             // 2. Wake-ups the managers scheduled for themselves.
             for wake in take_due(&state.tendril_home).await {

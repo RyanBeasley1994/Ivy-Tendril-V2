@@ -632,3 +632,33 @@ mod tests {
         assert!(s.contains("tendril memory write --project \"P\""), "{s}");
     }
 }
+
+/// Short recall for interactive turns. Keep long entries out of the repeated conversation.
+pub fn turn_context(home: &Path, project: &str, query: &str) -> String {
+    let entries = list(home, project);
+    let mut out = String::new();
+    for (_, entry) in recall(&entries, query, &paths_in(query), 3) {
+        if out.is_empty() {
+            out.push_str("\nProject notes relevant to this turn (verify against current code)\n");
+        }
+        let note = if entry.body.is_empty() { &entry.description } else { &entry.body };
+        let title: String = entry.title.chars().take(100).collect();
+        let excerpt: String = note.chars().take(420).collect();
+        out.push_str(&format!("- {title} [{slug}] {excerpt}\n", slug = entry.slug));
+    }
+    out
+}
+
+#[test]
+fn turn_notes_are_bounded_and_project_scoped() {
+    let home = tempfile::tempdir().unwrap();
+    for i in 0..5 {
+        write(home.path(), "One", MemoryInput {
+            title: format!("Checkout {i}"), body: "界".repeat(800), ..Default::default()
+        }).unwrap();
+    }
+    assert!(turn_context(home.path(), "Two", "Checkout").is_empty());
+    let notes = turn_context(home.path(), "One", "Checkout");
+    assert_eq!(notes.matches("Checkout").count(), 3);
+    assert_eq!(notes.matches('界').count(), 1260);
+}

@@ -11,6 +11,7 @@
 use crate::routes::support::{find_project, send_to_session, start_ticket_conversation};
 use crate::state::AppState;
 use chrono::{DateTime, Utc};
+use futures_util::{stream, StreamExt};
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
@@ -48,8 +49,7 @@ async fn pass(state: &Arc<AppState>) -> Result<(), String> {
     }
     let settings = support_cases::load_settings(home);
     let tickets = support::list_tickets(home, false).await.map_err(|e| e.to_string())?;
-    let tickets = tickets["tickets"].as_array().cloned().unwrap_or_default();
-    learn_voice(home, &tickets).await;
+    let tickets = tickets["tickets"].as_array().map(Vec::as_slice).unwrap_or_default();
 
     let project = settings
         .manager_project
@@ -58,7 +58,7 @@ async fn pass(state: &Arc<AppState>) -> Result<(), String> {
         .and_then(|p| find_project(state, p));
     let since = settings.triage_since.unwrap_or_else(Utc::now);
 
-    for t in &tickets {
+    for t in tickets {
         let Some(id) = t["id"].as_str() else { continue };
         let case = support_cases::load_case(home, id);
         let created = t["createdAt"].as_str().and_then(|c| c.parse::<DateTime<Utc>>().ok());
@@ -136,6 +136,8 @@ async fn pass(state: &Arc<AppState>) -> Result<(), String> {
     // 3. Every reply held for approval is offered on Telegram with its buttons, on whichever ticket it
     //    sits, including one no longer on the open board. A send that failed is tried again next pass.
     crate::telegram::offer_pending_drafts(state, None).await;
+    // Historical examples can wait until live tickets and approvals have been handled.
+    learn_voice(home, tickets).await;
     Ok(())
 }
 
@@ -178,34 +180,50 @@ async fn triage(state: &Arc<AppState>, project: &str, id: &str) {
 async fn learn_voice(home: &std::path::Path, open: &[Value]) {
     let me = support::status(home).user_name;
     let voice = support_cases::load_voice(home);
-    let mut tickets: Vec<Value> = open.to_vec();
-    if !voice.backfilled {
-        if let Ok(all) = support::list_tickets(home, true).await {
-            tickets = all["tickets"].as_array().cloned().unwrap_or_default();
-        }
-    }
+    let history;
+    let tickets = if voice.backfilled {
+        open
+    } else {
+        let Ok(all) = support::list_tickets(home, true).await else { return };
+        history = all;
+        let Some(rows) = history["tickets"].as_array() else { return };
+        rows.as_slice()
+    };
     let mut seen = Vec::new();
-    let mut samples = Vec::new();
-    for t in &tickets {
+    let mut pending = Vec::new();
+    for t in tickets {
         let Some(id) = t["id"].as_str() else { continue };
         let print = fingerprint(&t["lastMessage"]);
+        if voice.seen.get(id) == Some(&print) {
+            continue;
+        }
         let team_wrote = t["lastMessage"]["authorType"].as_str().is_some_and(|a| a != "PARTNER");
-        let fresh = voice.seen.get(id) != Some(&print);
-        // The backfill reads every ticket; after it, only ones the team just wrote on.
-        if fresh && (team_wrote || !voice.backfilled) {
-            if let Ok(full) = support::get_ticket(home, id).await {
-                samples.extend(support_cases::operator_messages(home, &full, me.as_deref()));
-            }
+        if team_wrote || !voice.backfilled {
+            pending.push((id.to_owned(), print));
+        } else {
+            seen.push((id.to_owned(), print));
         }
-        if fresh {
-            seen.push((id.to_string(), print));
-        }
+    }
+    // Keep board order for the sample history and bound concurrent requests.
+    let mut reads = stream::iter(pending).map(|(id, print)| async move {
+        let result = support::get_ticket(home, &id).await;
+        (id, print, result)
+    }).buffered(4);
+    let mut samples = Vec::new();
+    let mut complete = true;
+    while let Some((id, print, result)) = reads.next().await {
+        let Ok(full) = result else {
+            complete = false;
+            continue;
+        };
+        samples.extend(support_cases::operator_messages(home, &full, me.as_deref()));
+        seen.push((id, print));
     }
     if seen.is_empty() && voice.backfilled {
         return;
     }
     let _ = support_cases::update_voice(home, |v| {
-        v.backfilled = true;
+        v.backfilled |= complete;
         v.seen.extend(seen);
         support_cases::add_voice(v, samples);
     });

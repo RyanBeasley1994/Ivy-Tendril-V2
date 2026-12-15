@@ -55,7 +55,7 @@ pub fn ends_on_question(session: &tendril_core::chat::ChatSession, generating: b
     else {
         return false;
     };
-    last.role == "assistant" && crate::push::last_paragraph(&last.content).ends_with('?')
+    last.role == "assistant" && crate::push::pending_question(&last.content).is_some()
 }
 
 pub async fn for_project(state: &AppState, project: &str) -> Attention {

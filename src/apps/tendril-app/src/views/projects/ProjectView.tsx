@@ -1,5 +1,6 @@
+import { ManagerMap } from "./ManagerMap";
 import React from "react";
-import { ArrowLeft, Box, Brain, GitBranch, GitPullRequest, History, Minus, Network, Plus, SquareTerminal, X } from "lucide-react";
+import { ArrowLeft, Box, Brain, ChevronDown, Pencil, GitBranch, GitPullRequest, History, Minus, Network, Plus, SquareTerminal, X } from "lucide-react";
 import {
   cn,
   DropdownMenu,
@@ -19,7 +20,7 @@ import { useManagerActivity } from "../../state/managerActivity";
 import { subscribeProjectIntent, takeProjectIntent, type ProjectTab } from "../../state/projectIntent";
 import { isLiveMission, projectStatus } from "../../utils/projectStatus";
 import { formatAge } from "../../utils/commandCenter";
-import { Card, Dot, GhostButton, Label, Pill, PrimaryButton, Seg, type Tone } from "../../components/page/kit";
+import { Card, Dot, GhostButton, Label, Pill, PrimaryButton, type Tone } from "../../components/page/kit";
 import { ChatView } from "../ChatView";
 import {
   isManagerNote,
@@ -86,7 +87,7 @@ const useAsync = <T,>(load: () => Promise<T>, deps: React.DependencyList, interv
 
 /**
  * The project page: the manager chat on the left half, always mounted so a running conversation is
- * never torn down, and the project's panels on the right half, in tabs.
+ * never torn down, and the project's panels on the right half, chosen from the project menu.
  */
 export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMission, onOpenJob, onOpenPlan, onOpenGit, onOpenRepo, onOpenChat }) => {
   const [tab, setTab] = React.useState<Tab>("overview");
@@ -153,8 +154,8 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
           <span className="hidden sm:inline">Projects</span>
         </GhostButton>
         <h1 className="m-0 min-w-0 truncate text-[18px] font-semibold tracking-[-0.02em] text-foreground">{project.name}</h1>
-        <Pill tone={status.busy ? "ok" : "mute"} dot live={status.busy}>
-          {status.busy ? "Working" : "Idle"}
+        <Pill tone={status.busy || runningTasks > 0 ? "ok" : "mute"} dot live={status.busy || runningTasks > 0}>
+          {status.busy || runningTasks > 0 ? "Working" : "Idle"}
         </Pill>
         {onOpenGit && (
           <ProjectGitButton project={project.name} onOpenGit={onOpenGit} onOpenRepo={onOpenRepo} />
@@ -162,16 +163,10 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
         <MyPrsButton project={project.name} />
         <ActivityButton project={project.name} />
         {/* Below `lg` there is room for one half at a time. */}
-        <Seg<Side>
-          className="order-last w-full lg:hidden [&>*]:flex-1"
-          label="Show"
-          value={side}
-          onChange={setSide}
-          options={[
-            { value: "chat", label: "Chat" },
-            { value: "panels", label: "Project" },
-          ]}
-        />
+        <button type="button" className="ml-auto rounded-md border border-border px-2.5 py-1.5 text-xs hover:bg-muted lg:hidden"
+          onClick={() => setSide(side === "chat" ? "panels" : "chat")}>
+          {side === "chat" ? "Project details" : "Back to chat"}
+        </button>
       </header>
 
       <div className="flex min-h-0 flex-1">
@@ -182,7 +177,9 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
           )}
           aria-label="Manager chat"
         >
-          <ManagerChat key={project.name} project={project} onOpenPlan={onOpenPlan} draft={draft} />
+          <ManagerChat key={project.name} project={project} onOpenPlan={onOpenPlan} draft={draft}
+            activity={<ManagerMap project={project.name} status={status} tasks={managerTasks}
+              onMission={openRun} onJob={onOpenJob} onWorker={onOpenChat} />} />
         </section>
 
         <section
@@ -190,25 +187,29 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
           aria-label="Project panels"
         >
           <SummaryStrip status={status} runningTasks={runningTasks} />
-          <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-border/70 px-3" aria-label="Project panels">
-            {tabs.map((t) => (
-              <button
-                key={t.value}
-                type="button"
-                onClick={() => pickTab(t.value)}
-                aria-current={tab === t.value ? "page" : undefined}
-                className={cn(
-                  "relative inline-flex h-10 shrink-0 items-center gap-1.5 px-3 text-[12.5px] transition-colors",
-                  tab === t.value ? "text-foreground" : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {t.label}
-                {t.count ? (
-                  <span className="rounded-full bg-secondary px-1.5 font-mono text-[10.5px] text-muted-foreground">{t.count}</span>
-                ) : null}
-                {tab === t.value && <span className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-primary" />}
+          <nav className="flex shrink-0 items-center gap-2 border-b border-border/70 px-4 py-2" aria-label="Project panels">
+            {tab !== "overview" && (
+              <button type="button" aria-label="Back to overview" onClick={() => pickTab("overview")}
+                className="rounded-md p-1.5 text-muted-foreground hover:bg-muted">
+                <ArrowLeft className="size-3.5" />
               </button>
-            ))}
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" className="flex items-center gap-2 rounded-md px-2 py-1 text-[13px] font-medium hover:bg-muted">
+                  {tabs.find(t => t.value === tab)?.label}
+                  <ChevronDown className="size-3.5 text-muted-foreground" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                {tabs.map(t => (
+                  <DropdownMenuItem key={t.value} onSelect={() => pickTab(t.value)} className={cn(tab === t.value && "bg-muted")}>
+                    {t.label}
+                    {!!t.count && <span className="ml-auto pl-6 font-mono text-xs text-muted-foreground">{t.count}</span>}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </nav>
           <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
             {tab === "overview" && (
@@ -237,7 +238,7 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
             {tab === "artifacts" && (
               <ArtifactsPanel
                 project={project.name}
-                busy={status.busy}
+                busy={status.busy || runningTasks > 0}
                 onOpenMission={openRun}
               />
             )}
@@ -378,7 +379,7 @@ const MissionCard: React.FC<{ mission: Mission; onOpen: () => void }> = ({ missi
   );
 };
 
-/** The numbers that matter, always in view above the tabs. */
+/** The numbers that matter, always in view above project details. */
 const SummaryStrip: React.FC<{ status: Status; runningTasks: number }> = ({ status, runningTasks }) => (
   <div className="flex shrink-0 flex-col gap-2.5 border-b border-border/70 px-4 py-3">
     <div className="flex items-center gap-3">
@@ -727,19 +728,15 @@ const WorkingDot: React.FC<{ session: string }> = ({ session }) => {
   ) : null;
 };
 
-/**
- * The managers of one project, as browser-like tabs: the main manager first and always there, then any
- * the operator opened with `+`. Each is a full manager with its own conversation; what one starts
- * reports back to it. Closing a tab archives it, and the clock menu at the end brings it back.
- */
 /** Each project's managers as last seen, so coming back to a project shows its chat at once. */
 const knownManagers = new Map<string, { mainId: string; tabs: ManagerTab[] }>();
 
 const ManagerChat: React.FC<{
+  activity: React.ReactNode;
   project: ProjectSummary;
   onOpenPlan: (planId: string) => void;
   draft?: { text: string; token: number };
-}> = ({ project, onOpenPlan, draft }) => {
+}> = ({ project, onOpenPlan, draft, activity }) => {
   const [error, setError] = React.useState<string | null>(null);
   const [ready, setReady] = React.useState(false);
   const [mainId, setMainId] = React.useState<string | null>(null);
@@ -784,7 +781,7 @@ const ManagerChat: React.FC<{
       if (chatStore.hasOpened(target)) setReady(true);
       await opening;
     };
-    (async () => {
+    void (async () => {
       try {
         await chatStore.connect();
         if (!live) return;
@@ -923,72 +920,48 @@ const ManagerChat: React.FC<{
   if (error) return <div className="p-6 text-[13px] text-destructive">Could not open the manager: {error}</div>;
   if (!ready || !mainId) return <div className="p-6 text-[13px] text-muted-foreground">Opening the manager…</div>;
 
-  const tabButton = (key: string, title: string, session: string, tab?: ManagerTab) => {
-    const selected = active === key;
-    return (
-      <div
-        key={key}
-        role="tab"
-        aria-selected={selected}
-        data-testid={`manager-tab-${key}`}
-        className={cn(
-          "group relative flex h-8 min-w-0 max-w-[180px] shrink-0 items-center gap-1.5 rounded-t-md border border-b-0 px-2.5 text-[12px] transition-colors",
-          selected
-            ? "border-border/70 bg-background text-foreground"
-            : "border-transparent text-muted-foreground hover:bg-muted/40 hover:text-foreground",
-        )}
-      >
-        <WorkingDot session={session} />
-        {tab && renaming === tab.id ? (
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center gap-1 border-b border-border/70 px-3 py-1.5">
+        {activeTab && renaming === activeTab.id ? (
           <input
+            key={activeTab.id}
             autoFocus
-            defaultValue={tab.title}
-            aria-label="Tab name"
-            className="w-[120px] min-w-0 bg-transparent text-[12px] text-foreground outline-none"
-            onBlur={(e) => void renameTab(tab, e.currentTarget.value)}
+            defaultValue={activeTab.title}
+            aria-label="Conversation name"
+            className="min-w-0 rounded-md border border-border bg-background px-2 py-1 text-xs"
+            onBlur={(e) => void renameTab(activeTab, e.currentTarget.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") e.currentTarget.blur();
               if (e.key === "Escape") setRenaming(null);
             }}
           />
         ) : (
-          <button
-            type="button"
-            className="min-w-0 truncate text-left"
-            title={tab ? `${title} (double-click to rename)` : title}
-            onClick={() => void show(key, session)}
-            onDoubleClick={() => tab && setRenaming(tab.id)}
-          >
-            {title}
-          </button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" aria-label="Switch manager conversation"
+                className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium hover:bg-muted">
+                <WorkingDot session={sessionId ?? mainId} />
+                <span className="truncate">{activeTab?.title ?? "Main conversation"}</span>
+                <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="max-h-[50vh] max-w-[80vw] overflow-auto">
+              {[{id: "main", title: "Main conversation", sessionId: mainId}, ...openTabs].map(t => (
+                <DropdownMenuItem key={t.id} data-testid={`manager-tab-${t.id}`}
+                  onSelect={() => void show(t.id, t.sessionId)} className={cn(t.id === active && "bg-muted")}>
+                  <WorkingDot session={t.sessionId} /><span className="truncate">{t.title}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
-        {tab && (
-          <button
-            type="button"
-            aria-label={`Close ${title}`}
-            title="Close (it can be reopened)"
-            onClick={() => void closeTab(tab)}
-            className={cn(
-              "-mr-1 grid size-4 shrink-0 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground",
-              selected ? "opacity-100" : "opacity-0 group-hover:opacity-100",
-            )}
-          >
-            <X className="size-3" aria-hidden="true" />
-          </button>
-        )}
-      </div>
-    );
-  };
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div
-        role="tablist"
-        aria-label="Managers"
-        className="flex shrink-0 items-end gap-0.5 overflow-x-auto border-b border-border/70 bg-muted/20 px-2 pt-1.5"
-      >
-        {tabButton("main", "Main", mainId)}
-        {openTabs.map((t) => tabButton(t.id, t.title, t.sessionId, t))}
+        {activeTab && <>
+          <button type="button" aria-label="Rename conversation" onClick={() => setRenaming(activeTab.id)}
+            className="rounded-md p-1.5 text-muted-foreground hover:bg-muted"><Pencil className="size-3.5" /></button>
+          <button type="button" aria-label={`Close ${activeTab.title}`} onClick={() => void closeTab(activeTab)}
+            className="rounded-md p-1.5 text-muted-foreground hover:bg-muted"><X className="size-3.5" /></button>
+        </>}
         <button
           type="button"
           aria-label="New manager"
@@ -1036,6 +1009,7 @@ const ManagerChat: React.FC<{
           <Minus className="size-3.5" aria-hidden="true" />
         </button>
       </div>
+      {activity}
       <ChatView
         key={sessionId ?? "main"}
         embedded

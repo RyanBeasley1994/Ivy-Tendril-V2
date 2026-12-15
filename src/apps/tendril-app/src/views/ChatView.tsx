@@ -389,8 +389,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
     jobs,
   ]);
 
+  const managerThread = activeSession?.id.startsWith("manager-");
+  const prepareAction = useCallback((text: string) => {
+    if (composerSessionRef.current !== activeSessionId) return;
+    const current = composerTextRef.current;
+    if (!current.split("\n").includes(text)) applyComposerText(current ? current + "\n" + text : text);
+    textareaRef.current?.focus();
+  }, [applyComposerText, activeSessionId]);
+
   const latestMessage = activeSession?.messages[activeSession.messages.length - 1];
-  const streamContentKey = `${activeSession?.id ?? ""}-${activeSession?.messages.length ?? 0}-${latestMessage?.id ?? ""}-${latestMessage?.content.length ?? 0}-${isGenerating}`;
+  const streamContentKey = `${activeSession?.id ?? ""}-${activeSession?.messages.length ?? 0}-${latestMessage?.id ?? ""}-${latestMessage?.content.length ?? 0}-${latestMessage?.rawStream?.length ?? 0}-${isGenerating}`;
 
   const {
     scrollContainerRef,
@@ -998,6 +1006,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         >
                           <ChatMessageRow
                             message={msg}
+                            store={store}
+                            onManagerDraft={managerThread ? prepareAction : undefined}
                             inProgressAnswers={storeState.inProgressAnswers[msg.id]}
                             isSubmittingAnswer={store.isSubmittingAnswer(msg.id)}
                             onOpenPlan={onOpenPlan}
@@ -1016,6 +1026,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     <div key={msg.id} data-index={index}>
                       <ChatMessageRow
                         message={msg}
+                        store={store}
+                        onManagerDraft={managerThread ? prepareAction : undefined}
                         inProgressAnswers={storeState.inProgressAnswers[msg.id]}
                         isSubmittingAnswer={store.isSubmittingAnswer(msg.id)}
                         onOpenPlan={onOpenPlan}
@@ -1031,7 +1043,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                 {/* The live turn's own status line, as V1 renders it: muted, in the thread, at the
                   leading edge where the reply will appear. */}
-                {isGenerating && (
+                {isGenerating && !(managerThread && latestMessage?.role === "assistant" && messages.at(-1)?.id === latestMessage.id) && (
                   <div className="flex min-h-6 w-full items-center gap-2 text-muted-foreground">
                     <Spinner size="md" />
                     <span>{t("view.working")}</span>

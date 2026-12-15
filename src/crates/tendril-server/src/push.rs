@@ -131,6 +131,35 @@ pub fn clip(text: &str, max: usize) -> String {
     format!("{}…", cut.trim_end())
 }
 
+pub fn pending_question(text: &str) -> Option<String> {
+    if text.contains("questions") {
+        let questions = tendril_core::questions::parse_question_blocks(text).into_iter()
+            .flat_map(|b| b.questions)
+            .filter(|q| q.answer.is_none())
+            .map(|q| {
+                let mut lines = vec![q.title];
+                for option in q.options {
+                    let mark = if option.recommended { " (recommended)" } else { "" };
+                    lines.push(format!("- {}{mark}", option.title));
+                }
+                lines.join("\n")
+            }).collect::<Vec<_>>();
+        if !questions.is_empty() {
+            return Some(questions.join("\n\n"));
+        }
+    }
+    let last = last_paragraph(text);
+    last.ends_with('?').then(|| last.to_string())
+}
+
+#[test]
+fn an_unanswered_manager_card_needs_attention_until_submitted() {
+    let card = "```questions\nquestions:\n  - id: scope\n    title: Choose scope\n```";
+    assert_eq!(pending_question(card).as_deref(), Some("Choose scope"));
+    assert_eq!(classify_turn_end(card, 0, true), Some(TurnOutcome::NeedsYou));
+    assert!(pending_question(&card.replace("Choose scope", "Choose scope\n    answer: checkout")).is_none());
+}
+
 pub fn last_paragraph(text: &str) -> &str {
     text.trim().rsplit("\n\n").next().unwrap_or("").trim()
 }
@@ -146,7 +175,7 @@ pub enum TurnOutcome {
 /// What a manager's finished turn means for you. Workers still going and nothing asked means the
 /// manager is waiting on them, not on you, so there is nothing to say.
 pub fn classify_turn_end(reply: &str, waiting_missions: usize, still_working: bool) -> Option<TurnOutcome> {
-    let asked = last_paragraph(reply).ends_with('?');
+    let asked = pending_question(reply).is_some();
     if asked || waiting_missions > 0 {
         Some(TurnOutcome::NeedsYou)
     } else if !still_working {

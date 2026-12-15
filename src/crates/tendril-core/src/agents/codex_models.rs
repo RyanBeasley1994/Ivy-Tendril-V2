@@ -52,6 +52,9 @@ static CACHE: Mutex<Option<(Instant, Option<Vec<CodexModel>>)>> = Mutex::new(Non
 
 /// The CLI's models, from cache when fresh. `None` when the CLI could not be asked.
 pub async fn codex_models() -> Option<Vec<CodexModel>> {
+    // Serialize refreshes per CLI. Synchronous readers can still use the previous snapshot.
+    static REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _refresh = REFRESH.lock().await;
     if let Some((at, cached)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         let ttl = if cached.is_some() { CACHE_TTL } else { FAILURE_TTL };
         if at.elapsed() < ttl {

@@ -5,7 +5,7 @@ use super::events::ChatEvent;
 use super::manager::{ChatExecutionManager, ChatTurnOptions, LiveTurn};
 use super::outcome::{compose_turn_content, TurnOutcome, STDERR_TAIL_LINES};
 use super::prompt::is_event_role;
-use super::streaming::next_text_delta;
+use super::streaming::{final_reply, next_text_delta};
 use super::titles::is_default_chat_title;
 use crate::agents::eventwire::EventWireNormalizer;
 use crate::agents::providers::AgentLaunchConfig;
@@ -217,26 +217,13 @@ impl ChatExecutionManager {
                 };
                 // A manager is told where its project stands, so it does not spend its first tool calls
                 // finding out.
-                let manager_state = if super::super::manager_brief::is_manager_session(&s_id) {
-                    let (home, id) = (mgr.tendril_home.clone(), s_id.clone());
-                    tokio::task::spawn_blocking(move || {
-                        crate::chat::manager_snapshot::project_of(&home, &id)
-                            .map(|project| crate::chat::manager_snapshot::snapshot(&home, &project, Utc::now()))
-                    })
-                    .await
-                    .ok()
-                    .flatten()
-                } else {
-                    None
-                };
-                // A manager works under its project's sandbox setting, as that project's jobs do. Left
-                // unsaid, Codex sandboxes itself: confined to this turn's directory, and unable to run
-                // any command at all in a container that forbids the namespaces its sandbox needs.
-                let unsandboxed = super::super::manager_brief::is_manager_session(&s_id) && {
-                    let (home, id) = (mgr.tendril_home.clone(), s_id.clone());
-                    tokio::task::spawn_blocking(move || crate::chat::manager_snapshot::runs_unsandboxed(&home, &id))
+                let (manager_state, unsandboxed) = if super::super::manager_brief::is_manager_session(&s_id) {
+                    let (home, id, query) = (mgr.tendril_home.clone(), s_id.clone(), current_prompt.clone());
+                    tokio::task::spawn_blocking(move || crate::chat::manager_snapshot::turn_context(&home, &id, &query))
                         .await
-                        .unwrap_or(false)
+                        .unwrap_or_default()
+                } else {
+                    (None, false)
                 };
                 // The agent this turn really starts on: the session's, unless that agent is rate limited
                 // right now and a fallback can cover for it. The session itself is not changed, so the
@@ -519,10 +506,12 @@ impl ChatExecutionManager {
                     limit_message = outcome.rate_limit_message(&raw_stream_lines);
 
                     // Final message update & persistence
+                    // A manager's reply is what it said once done, not its narration on the way.
+                    let reply = if is_manager { final_reply(&buf.text, &buf.lines) } else { &buf.text };
                     mgr.finalize_message(
                         &s_id,
                         &current_assistant_msg_id,
-                        buf.text.clone(),
+                        reply.to_string(),
                         raw_stream_lines,
                         &outcome,
                     )

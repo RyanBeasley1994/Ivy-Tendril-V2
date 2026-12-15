@@ -297,9 +297,9 @@ impl JobManager {
     }
 
     /// Pushes a `Queued` job onto the priority queue and wakes the dispatcher.
-    pub(super) async fn enqueue(&self, job_id: &str, priority: i32) {
+    pub(super) async fn enqueue(&self, job_id: &str, priority: i32, project: &str) {
         ensure_handle(&self.handles, job_id).await;
-        self.queue.lock().await.push(job_id.to_string(), priority);
+        self.queue.lock().await.push_for_project(job_id.to_string(), priority, project);
         self.spawn_dispatcher();
         self.dispatch_notify.notify_one();
     }

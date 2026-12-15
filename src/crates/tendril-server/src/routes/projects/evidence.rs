@@ -32,6 +32,8 @@ pub async fn project_evidence(State(state): State<Arc<AppState>>, Path(name): Pa
         return (StatusCode::NOT_FOUND, Json(json!({ "error": format!("Project '{name}' not found") }))).into_response();
     };
     let project_name = project.name.clone();
+    let task_root = tendril_core::config::get_project_root_dir(&state.tendril_home, &project_name).join("TaskEvidence");
+    let home = state.tendril_home.clone();
     let plans_dir = state.plans_dir.clone();
     let missions_dir = state.mission_driver.paths().missions_dir.clone();
 
@@ -52,13 +54,14 @@ pub async fn project_evidence(State(state): State<Arc<AppState>>, Path(name): Pa
             }
         }
 
-        let mut groups = Vec::new();
-        let Ok(entries) = std::fs::read_dir(&plans_dir) else { return Vec::new() };
-        for entry in entries.flatten() {
+        let tasks = crate::manager_tasks::list(&home, &project_name);
+        let mut groups = task_evidence(&task_root, &tasks);
+        for entry in std::fs::read_dir(&plans_dir).into_iter().flatten().flatten() {
             let folder = entry.path();
             if !folder.is_dir() {
                 continue;
             }
+            if !folder.join("Artifacts").is_dir() { continue; }
             let items = list_evidence(&folder);
             if items.is_empty() {
                 continue;
@@ -108,4 +111,37 @@ pub async fn project_evidence(State(state): State<Arc<AppState>>, Path(name): Pa
         Ok(groups) => Json(json!({ "groups": groups })).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
     }
+}
+
+// Capture folders outlive task cleanup, including removal of the worker's checkout.
+fn task_evidence(root: &std::path::Path, tasks: &[crate::manager_tasks::Task]) -> Vec<(String, serde_json::Value)> {
+    let mut groups = Vec::new();
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let id = entry.file_name().to_string_lossy().into_owned();
+        if id.len() != 8 || !id.bytes().all(|b| b.is_ascii_hexdigit()) || !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let items = list_evidence(&entry.path());
+        if items.is_empty() { continue; }
+        let newest = items.iter().filter_map(|i| i.at.clone()).max().unwrap_or_default();
+        let title = tasks.iter().find(|t| t.id == id).map(|t| t.title.clone()).unwrap_or_else(|| format!("Worker task {id}"));
+        groups.push((newest.clone(), json!({
+            "taskId": id, "title": title, "planFolder": format!("task-{id}"),
+            "milestoneId": null, "newest": newest, "items": items
+        })));
+    }
+    groups
+}
+
+#[test]
+fn worker_captures_survive_checkout_cleanup_without_a_plan() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("abcd0123/Artifacts");
+    std::fs::create_dir_all(&path).unwrap();
+    std::fs::write(path.join("01-login.png"), b"test").unwrap();
+    std::fs::write(path.join("private.txt"), b"excluded").unwrap();
+    let groups = task_evidence(home.path(), &[]);
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].1["taskId"], "abcd0123");
+    assert_eq!(groups[0].1["items"].as_array().unwrap().len(), 1);
 }

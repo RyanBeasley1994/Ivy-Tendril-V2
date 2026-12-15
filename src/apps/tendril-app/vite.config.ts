@@ -2,6 +2,7 @@ import { defineConfig } from "vite-plus";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
+import { realpathSync } from "node:fs";
 
 /** `vendor-mermaid` (3.1 MB) and `vendor-graphviz` (798 kB) are single lazy chunks, fetched only when
  * a `mermaid` / `dot` fence is actually rendered, so their size is not an initial-load cost. 1200 kB
@@ -94,7 +95,14 @@ export default defineConfig({
     strictPort: true,
     hmr: process.env.NO_HMR === "1" || process.env.VITE_HMR === "false" ? false : undefined,
     fs: {
-      allow: [path.resolve(__dirname), path.resolve(__dirname, "../../packages/components")],
+      allow: [
+        path.resolve(__dirname),
+        path.resolve(__dirname, "../../packages/components"),
+        // pnpm resolves bundled fonts into the workspace store outside the app directory.
+        ...["onest", "geist-mono"].map((name) =>
+          realpathSync(path.join(__dirname, "node_modules/@fontsource-variable", name)),
+        ),
+      ],
     },
   },
   build: {

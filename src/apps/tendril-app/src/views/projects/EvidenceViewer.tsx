@@ -79,7 +79,11 @@ export const Viewer: React.FC<{
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        // The parent screenshot gallery can itself be a native modal.
+        e.preventDefault();
+        onClose();
+      }
       else if (e.key === "ArrowRight") go(1);
       else if (e.key === "ArrowLeft") go(-1);
     };
@@ -98,7 +102,7 @@ export const Viewer: React.FC<{
       aria-label="Evidence"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className="flex shrink-0 items-center gap-3 px-5 py-3 text-[12.5px] text-muted-foreground">
+      <div className="flex shrink-0 items-center gap-3 px-5 py-3 text-[12.5px] text-white/80">
         <span className="font-mono text-[11px]">{index + 1} / {items.length}</span>
         <span className="truncate">{item.group}</span>
         {item.at && <span className="hidden font-mono text-[11px] sm:inline">{when(item.at)}</span>}
@@ -108,7 +112,7 @@ export const Viewer: React.FC<{
         </button>
       </div>
 
-      <div className="relative flex min-h-0 flex-1 items-center justify-center px-14" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="relative flex min-h-0 flex-1 items-center justify-center px-3 sm:px-14" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
         {items.length > 1 && (
           <>
             <button type="button" aria-label="Previous" onClick={() => go(-1)} className="absolute left-3 rounded-full bg-secondary/80 p-2 text-foreground hover:bg-secondary">
@@ -120,22 +124,22 @@ export const Viewer: React.FC<{
           </>
         )}
         {error ? (
-          <div className="max-w-md text-center text-[13px] text-muted-foreground">
+          <div className="max-w-md text-center text-[13px] text-white/80">
             <ImageOff className="mx-auto mb-2 size-6" aria-hidden="true" />
             Could not load this file: {error}
           </div>
         ) : !url ? (
-          <div className="text-[13px] text-muted-foreground">{item.kind === "video" ? "Loading the recording…" : "Loading…"}</div>
+          <div className="text-[13px] text-white/80">{item.kind === "video" ? "Loading the recording…" : "Loading…"}</div>
         ) : item.kind === "image" ? (
-          <img src={url} alt={item.caption} className="max-h-full max-w-full rounded-lg object-contain" />
+          <img src={url} alt={item.caption || item.file} className="max-h-full max-w-full rounded-lg object-contain" />
         ) : (
           <video src={url} controls autoPlay className={cn("max-h-full max-w-full rounded-lg bg-black")} />
         )}
       </div>
 
       <div className="shrink-0 px-6 py-4 text-center">
-        {item.caption && <div className="text-[14px] text-foreground">{item.caption}</div>}
-        {item.step && <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">{item.step}</div>}
+        {item.caption && <div className="text-[14px] text-white">{item.caption}</div>}
+        {item.step && <div className="mt-0.5 font-mono text-[11px] text-white/80">{item.step}</div>}
       </div>
     </div>
   );

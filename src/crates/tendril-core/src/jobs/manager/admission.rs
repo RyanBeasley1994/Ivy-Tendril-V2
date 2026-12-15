@@ -380,7 +380,7 @@ impl JobManager {
             return Ok(job_id);
         }
 
-        self.enqueue(&job_id, job.priority).await;
+        self.enqueue(&job_id, job.priority, &job.project).await;
 
         Ok(job_id)
     }
