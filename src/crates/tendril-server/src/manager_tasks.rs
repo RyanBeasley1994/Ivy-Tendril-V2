@@ -312,7 +312,7 @@ async fn run_turn(state: &AppState, task: &Task, prompt: &str) -> Result<(), Str
     let captures = tendril_core::config::get_project_root_dir(&state.tendril_home, &task.project)
         .join("TaskEvidence").join(&task.id).join("Artifacts");
     let prompt = format!(
-        "{prompt}\n\nWhen you test in a browser, capture the rendered page at each important checkpoint, including any failure and the result after a fix. Use test data and mask secrets and personal information before capture. Save PNGs under `{}` (create it as needed, outside the repository). For a visual change capture matching before and after PNGs at the same viewport. For multi-step flows also save a short WebM recording when supported, using only masked test data. Use unique descriptive names including the step and outcome. Inspect the images and report what they show or why capture was unavailable. Never commit screenshots.",
+        "{prompt}\n\nIdentify the observable success condition before editing. If the same step fails twice with the same cause, inspect the failure and change approach or report the blocker. Include the exact check and observed result in your report. Distinguish what you verified from what remains uncertain.\n\nWhen you test in a browser, capture the rendered page at each important checkpoint, including any failure and the result after a fix. Use test data and mask secrets and personal information before capture. Save PNGs under `{}` (create it as needed, outside the repository). For a visual change capture matching before and after PNGs at the same viewport. For multi-step flows also save a short WebM recording when supported, using only masked test data. Use unique descriptive names including the step and outcome. Inspect the images and report what they show or why capture was unavailable. Never commit screenshots.",
         captures.display()
     );
     state
@@ -368,16 +368,50 @@ pub struct Leftovers {
     pub uncommitted: usize,
 }
 
-fn leftovers(task: &Task) -> Leftovers {
+fn dirty_count(dir: &Path) -> Option<usize> {
+    git(dir, &["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"])
+        .map(|s| s.lines().count())
+}
+
+/// Failed inspection must never be mistaken for an empty checkout.
+fn inspect_checkout(task: &Task) -> Result<(Leftovers, String), &'static str> {
     let dir = Path::new(&task.dir);
-    let commits = task
-        .base
-        .as_deref()
-        .and_then(|base| git(dir, &["rev-list", "--count", &format!("{base}..HEAD")]))
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(0);
-    let uncommitted = git(dir, &["status", "--porcelain"]).map(|s| s.lines().filter(|l| !l.trim().is_empty()).count()).unwrap_or(0);
-    Leftovers { commits, uncommitted }
+    let base = task.base.as_deref().ok_or("unknown starting commit")?;
+    let head = git(dir, &["rev-parse", "--verify", "HEAD"]).ok_or("cannot read HEAD")?;
+    if task.own_worktree {
+        let expected = task.branch.as_deref().ok_or("unknown task branch")?;
+        if git(dir, &["branch", "--show-current"]).as_deref() != Some(expected) {
+            return Err("the checkout is no longer on the assigned branch");
+        }
+        if git(dir, &["merge-base", "--is-ancestor", base, &head]).is_none() {
+            return Err("the starting commit is no longer an ancestor of HEAD");
+        }
+    }
+    let range = format!("{base}..{head}");
+    let commits = git(dir, &["rev-list", "--count", &range])
+        .and_then(|n| n.parse().ok()).ok_or("cannot count commits")?;
+    let uncommitted = dirty_count(dir).ok_or("cannot read working tree status")?;
+    let left = Leftovers { commits, uncommitted };
+    if tidied_away(task, &left) {
+        if head != base || git(dir, &["status", "--porcelain", "--ignored", "--untracked-files=normal"])
+            .is_none_or(|status| !status.is_empty()) {
+            return Err("the checkout changed or contains ignored files");
+        }
+        return Ok((left, String::new()));
+    }
+    let evidence = if commits == 0 {
+        "No new commits to verify.".to_string()
+    } else {
+        let stats = git(dir, &["diff", "--shortstat", &range]).ok_or("could not inspect the diff")?;
+        if stats.is_empty() {
+            return Err("commits produced no net change");
+        }
+        if git(dir, &["diff", "--check", &range]).is_none() {
+            return Err("git diff --check failed on the committed changes");
+        }
+        format!("Committed diff at {head} ({stats}) passed git diff --check. This only checks patch hygiene.")
+    };
+    Ok((left, evidence))
 }
 
 /// A task in a worktree made for it that left nothing behind (a look-up, an investigation): its
@@ -386,13 +420,22 @@ pub fn tidied_away(task: &Task, left: &Leftovers) -> bool {
     task.own_worktree && left.commits == 0 && left.uncommitted == 0
 }
 
-/// Takes an empty task's worktree and branch out. Nothing is lost: it committed nothing and left no file.
-fn remove_empty(task: &Task) {
+/// Git must still see a clean checkout. Compare the branch tip atomically
+/// so a commit made after inspection cannot be discarded.
+fn remove_empty(task: &Task) -> Result<(), &'static str> {
     let repo = Path::new(&task.repo);
-    let _ = run_git(&["worktree", "remove", "--force", &task.dir], repo);
-    if let Some(branch) = &task.branch {
-        let _ = run_git(&["branch", "-D", branch], repo);
+    let branch = task.branch.as_deref().ok_or("missing branch")?;
+    let base = task.base.as_deref().ok_or("missing base")?;
+    let dir = Path::new(&task.dir);
+    if git(dir, &["rev-parse", "--verify", "HEAD"]).as_deref() != Some(base)
+        || git(dir, &["branch", "--show-current"]).as_deref() != Some(branch)
+    {
+        return Err("the task checkout changed after inspection");
     }
+    git(repo, &["worktree", "remove", "--", &task.dir]).ok_or("worktree removal failed")?;
+    git(repo, &["update-ref", "-d", &format!("refs/heads/{branch}"), base])
+        .ok_or("worktree removed but branch deletion failed")?;
+    Ok(())
 }
 
 /// The message a manager is woken with when a task's worker stops.
@@ -494,7 +537,7 @@ pub async fn report_finished(state: &AppState) {
         if state.chat_manager.is_generating(&task.session_id).await {
             let now = chrono::Utc::now();
             let started = chrono::DateTime::parse_from_rfc3339(&task.created_at).map(|d| d.with_timezone(&chrono::Utc)).unwrap_or(now);
-            let last_output = state.chat_manager.get_session(&task.session_id).await.map(|s| s.updated_at).unwrap_or(started);
+            let last_output = state.chat_manager.inspect_session(&task.session_id, |s| s.updated_at).await.unwrap_or(started);
             if let Some(why) = overdue(started, last_output, now) {
                 tracing::warn!("Stopping task {} of {}: {why}", task.id, task.project);
                 mark_stopped(state, &task.id, &why).await;
@@ -531,27 +574,43 @@ pub async fn report_finished(state: &AppState) {
                 }
             }
         }
-        let report = state
-            .chat_manager
-            .get_session(&task.session_id)
-            .await
-            .ok()
-            .and_then(|s| s.messages.iter().rev().find(|m| m.role == "assistant").map(|m| m.content.clone()))
-            .unwrap_or_default();
+        let report = state.chat_manager.inspect_session(&task.session_id, |s| {
+            s.messages.iter().rev().take_while(|m| m.role != "user")
+                .find(|m| m.role == "assistant")
+                .map(|m| m.content.chars().take(REPORT_CHARS + 1).collect::<String>())
+        }).await.ok().flatten().unwrap_or_default();
         let for_git = task.clone();
-        let left = tokio::task::spawn_blocking(move || {
-            let left = leftovers(&for_git);
-            if tidied_away(&for_git, &left) {
-                remove_empty(&for_git);
+        let interrupted = task.stopped.is_some() || report.trim().is_empty();
+        let inspection = tokio::task::spawn_blocking(move || {
+            if interrupted {
+                return Err("worker stopped or returned no report");
             }
-            left
-        })
-        .await
-        .unwrap_or_default();
+            let (left, evidence) = inspect_checkout(&for_git)?;
+            if for_git.own_worktree && left.uncommitted > 0 {
+                return Err("uncommitted changes remain in the task checkout");
+            }
+            if tidied_away(&for_git, &left) {
+                remove_empty(&for_git)?;
+            }
+            Ok((left, evidence))
+        }).await.unwrap_or(Err("checkout inspection was interrupted"));
+        let (removed, message) = match inspection {
+            Ok((left, evidence)) => {
+                let mut message = finished_message(&task, &report, &left);
+                if !evidence.is_empty() {
+                    message.push_str(&format!("\n{evidence} Verify the requested behavior using a focused test or other independent evidence before accepting this task. Report any checks you could not run."));
+                }
+                (tidied_away(&task, &left), message)
+            }
+            Err(reason) => (false, format!(
+                "Task {} ({}) needs review in {}. {}. {} Do not accept, publish or clean up until you inspect the checkout and verify the result. Worker report follows.\n{}",
+                task.id, task.title, task.dir, reason, task.stopped.as_deref().unwrap_or(""), report
+            )),
+        };
         {
             let _guard = FILE_LOCK.lock().await;
             let mut file = read(&state.tendril_home);
-            if tidied_away(&task, &left) {
+            if removed {
                 file.tasks.retain(|t| t.id != task.id);
             } else if let Some(t) = file.tasks.iter_mut().find(|t| t.id == task.id) {
                 t.finished_at = Some(chrono::Utc::now().to_rfc3339());
@@ -561,7 +620,7 @@ pub async fn report_finished(state: &AppState) {
         let Some(manager) = crate::manager_tabs::deliver_to(state, &task.project, task.manager_session.as_deref()).await else {
             continue;
         };
-        if let Err(e) = state.chat_manager.notify_event(&manager, &finished_message(&task, &report, &left)).await {
+        if let Err(e) = state.chat_manager.notify_event(&manager, &message).await {
             tracing::debug!("Could not tell manager {manager} that task {} finished: {e}", task.id);
         }
     }
@@ -597,7 +656,7 @@ pub async fn clean(state: &AppState, project: &str, id: &str, force: bool) -> Re
         let (repo, dir) = (Path::new(&task.repo), Path::new(&task.dir));
         let mut said = Vec::new();
         if dir.exists() {
-            let dirty = leftovers(&task).uncommitted;
+            let dirty = dirty_count(dir).ok_or("Cannot verify the worktree status. Inspect the checkout first.")?;
             if dirty > 0 && !force {
                 return Err(format!(
                     "Its worktree has {dirty} uncommitted file(s). Send the task back to commit them, or pass --force to throw them away."
@@ -794,6 +853,71 @@ mod tests {
             stopped: None,
             manager_session: None,
         }
+    }
+
+    fn temporary_checkout() -> (tempfile::TempDir, Task) {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        git(root, &["init", "-q", "-b", "main"]).unwrap();
+        git(root, &["config", "user.name", "Fixture"]).unwrap();
+        git(root, &["config", "user.email", "fixture@example.invalid"]).unwrap();
+        git(root, &["config", "commit.gpgsign", "false"]).unwrap();
+        git(root, &["commit", "--allow-empty", "-m", "base"]).unwrap();
+        let mut t = task("fixture", true);
+        t.repo = root.display().to_string();
+        t.dir = root.join("worker").display().to_string();
+        t.base = git(root, &["rev-parse", "HEAD"]);
+        git(root, &["worktree", "add", "-b", t.branch.as_deref().unwrap(), &t.dir]).unwrap();
+        (repo, t)
+    }
+
+    #[test]
+    fn verify_real_worker_changes_and_reject_failed_checks() {
+        let (_repo, mut t) = temporary_checkout();
+        let dir = Path::new(&t.dir);
+        assert!(tidied_away(&t, &inspect_checkout(&t).unwrap().0));
+        std::fs::write(dir.join("demo"), "ok\n").unwrap();
+        assert_eq!(inspect_checkout(&t).unwrap().0.uncommitted, 1);
+        git(dir, &["add", "demo"]).unwrap();
+        git(dir, &["commit", "-m", "good"]).unwrap();
+        let (left, evidence) = inspect_checkout(&t).unwrap();
+        assert_eq!(left.commits, 1);
+        assert!(evidence.contains("passed git diff --check"));
+        std::fs::write(dir.join("demo"), "bad   \n").unwrap();
+        git(dir, &["commit", "-am", "bad"]).unwrap();
+        assert!(inspect_checkout(&t).unwrap_err().contains("diff --check"));
+        git(dir, &["checkout", "--detach"]).unwrap();
+        assert!(inspect_checkout(&t).unwrap_err().contains("assigned branch"));
+        t.dir = dir.join("missing").display().to_string();
+        assert!(inspect_checkout(&t).is_err());
+    }
+
+    #[test]
+    fn cleanup_preserves_a_branch_that_advanced_after_inspection() {
+        let (repo, t) = temporary_checkout();
+        assert!(tidied_away(&t, &inspect_checkout(&t).unwrap().0));
+        let dir = Path::new(&t.dir);
+        git(dir, &["commit", "--allow-empty", "-m", "late"]).unwrap();
+        let tip = git(dir, &["rev-parse", "HEAD"]).unwrap();
+        assert!(remove_empty(&t).is_err());
+        assert!(dir.exists());
+        assert_eq!(git(repo.path(), &["rev-parse", t.branch.as_deref().unwrap()]), Some(tip));
+    }
+
+    #[test]
+    fn cleanup_only_removes_an_empty_task_checkout() {
+        let (repo, t) = temporary_checkout();
+        let dir = Path::new(&t.dir);
+        std::fs::write(dir.join(".gitignore"), "local\n").unwrap();
+        std::fs::write(dir.join("local"), "private").unwrap();
+        git(dir, &["add", ".gitignore"]).unwrap();
+        assert!(!tidied_away(&t, &inspect_checkout(&t).unwrap().0));
+        assert!(remove_empty(&t).is_err());
+        assert!(dir.join("local").is_file());
+        let (_second, clean) = temporary_checkout();
+        remove_empty(&clean).unwrap();
+        assert!(!Path::new(&clean.dir).exists());
+        assert!(repo.path().exists());
     }
 
     #[test]

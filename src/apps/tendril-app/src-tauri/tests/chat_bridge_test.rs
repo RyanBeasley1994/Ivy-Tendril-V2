@@ -462,23 +462,70 @@ fn test_ws_bridge_chat_event_routing() {
 
 #[tokio::test]
 async fn summary_retries_a_gateway_failure_once() {
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
-    let count=Arc::new(AtomicUsize::new(0));
-    let calls=count.clone();
-    let app=Router::new().route("/api/chat/sessions",get(move |uri: axum::http::Uri| {
-        let calls=calls.clone();
-        async move {
-            assert_eq!(uri.query(),Some("summary=true"));
-            if calls.fetch_add(1,Ordering::SeqCst)==0 {
-                (StatusCode::BAD_GATEWAY,Json(json!([])))
-            } else { (StatusCode::OK,Json(json!([]))) }
-        }
-    }));
-    let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr=listener.local_addr().unwrap();
-    let handle=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
-    let client=TendrilClient::with_http(format!("http://{addr}"),None,TendrilClient::http_client());
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    let count = Arc::new(AtomicUsize::new(0));
+    let calls = count.clone();
+    let app = Router::new().route(
+        "/api/chat/sessions",
+        get(move |uri: axum::http::Uri| {
+            let calls = calls.clone();
+            async move {
+                assert_eq!(uri.query(), Some("summary=true"));
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    (StatusCode::BAD_GATEWAY, Json(json!([])))
+                } else {
+                    (StatusCode::OK, Json(json!([])))
+                }
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client =
+        TendrilClient::with_http(format!("http://{addr}"), None, TendrilClient::http_client());
     assert!(client.list_chat_sessions(true).await.unwrap().is_empty());
-    assert_eq!(count.load(Ordering::SeqCst),2);
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+    handle.abort();
+}
+
+#[tokio::test]
+async fn summary_keeps_gateway_outages_retryable_and_stops_on_auth_errors() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    let count = Arc::new(AtomicUsize::new(0));
+    let calls = count.clone();
+    let app = Router::new().route(
+        "/api/chat/sessions",
+        get(move || {
+            let calls = calls.clone();
+            async move {
+                match calls.fetch_add(1, Ordering::SeqCst) {
+                    0 | 1 => StatusCode::SERVICE_UNAVAILABLE,
+                    _ => StatusCode::UNAUTHORIZED,
+                }
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client =
+        TendrilClient::with_http(format!("http://{addr}"), None, TendrilClient::http_client());
+    assert_eq!(
+        client.list_chat_sessions(true).await.unwrap_err().code,
+        "HTTP_ERROR"
+    );
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        client.list_chat_sessions(true).await.unwrap_err().code,
+        "UNAUTHENTICATED"
+    );
+    assert_eq!(count.load(Ordering::SeqCst), 3);
     handle.abort();
 }

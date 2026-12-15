@@ -136,7 +136,7 @@ export function Chief({
         <Orbit className="size-4 text-primary" />
         <strong>Chief of Staff</strong>
         <span className="text-muted-foreground">
-          {fresh.length} unread · {done} jobs completed in 24h
+          {fresh.length} unread · {done} {done === 1 ? "job" : "jobs"} completed in 24h
         </span>
         <ChevronDown className={cn("ml-auto size-4", expanded && "rotate-180")} />
       </button>

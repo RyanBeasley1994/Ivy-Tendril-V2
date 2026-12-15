@@ -225,34 +225,35 @@ impl ChatExecutionManager {
     /// One chat with only its last `keep` messages, and how many it has. Opening a conversation asks
     /// for its newest window, so the older messages are never copied.
     pub async fn get_session_tail(&self, id: &str, keep: usize) -> Result<(ChatSession, usize)> {
-        if let Some(s) = self.sessions.read().await.get(id) {
-            return Ok((s.tail(keep), s.messages.len()));
-        }
-        let s = self.get_session(id).await?;
-        Ok((s.tail(keep), s.messages.len()))
+        self.inspect_session(id, |s| (s.tail(keep), s.messages.len())).await
     }
 
-    /// Read a small projection without cloning a cached conversation and its tool logs.
+    /// Project only the fields needed. Cold loads run off the async runtime and
+    /// never overwrite a newer session inserted while the file was being read.
     pub async fn inspect_session<T>(&self, id: &str, read: impl FnOnce(&ChatSession) -> T) -> Result<T> {
         if let Some(session) = self.sessions.read().await.get(id) {
             return Ok(read(session));
         }
-        Ok(read(&self.get_session(id).await?))
+        let home = self.tendril_home.clone();
+        let key = id.to_owned();
+        let loaded = tokio::task::spawn_blocking(move || load_session(&home, &key))
+            .await
+            .map_err(|e| TendrilError::Chat(e.to_string()))??;
+        let mut sessions = self.sessions.write().await;
+        Ok(read(sessions.entry(id.to_owned()).or_insert(loaded)))
     }
 
     pub async fn get_session(&self, id: &str) -> Result<ChatSession> {
-        {
-            let map = self.sessions.read().await;
-            if let Some(s) = map.get(id) {
-                return Ok(s.clone());
-            }
-        }
-        let s = load_session(&self.tendril_home, id)?;
-        self.sessions
-            .write()
-            .await
-            .insert(id.to_string(), s.clone());
-        Ok(s)
+        self.inspect_session(id, ChatSession::clone).await
+    }
+
+    /// Newest first, without copying any messages or tool streams.
+    pub async fn plan_chat_ids(&self, folder: &str, explicit: Option<&str>) -> Result<Vec<String>> {
+        let matches = self.list_sessions_with(|s| {
+            (s.plan_folder_name.as_deref() == Some(folder) || explicit == Some(s.id.as_str()))
+                .then(|| s.id.clone())
+        }).await?;
+        Ok(matches.into_iter().flatten().collect())
     }
 
     pub async fn create_session(
@@ -412,15 +413,7 @@ impl ChatExecutionManager {
         source_chat_session_id: Option<&str>,
         content: &str,
     ) -> Result<Vec<String>> {
-        let sessions = self.list_sessions().await?;
-        let mut recipient_ids = Vec::new();
-        for session in sessions {
-            let matches_folder = session.plan_folder_name.as_deref() == Some(folder_name);
-            let matches_plan_chat = plan_chat_session_id == Some(&session.id);
-            if matches_folder || matches_plan_chat {
-                recipient_ids.push(session.id);
-            }
-        }
+        let mut recipient_ids = self.plan_chat_ids(folder_name, plan_chat_session_id).await?;
         recipient_ids.sort();
         recipient_ids.dedup();
         if let Some(src) = source_chat_session_id {

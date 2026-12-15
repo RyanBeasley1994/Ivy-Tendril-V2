@@ -128,16 +128,7 @@ impl ChatSession {
     /// This chat as a list row: its latest message only, without that message's `raw_stream`. The raw
     /// stream is a whole turn's agent output, often megabytes, and a list never shows it.
     pub fn summary(&self) -> Self {
-        let last = self.messages.last().map(|m| ChatMessage {
-            id: m.id.clone(),
-            role: m.role.clone(),
-            content: m.content.clone(),
-            raw_stream: None,
-            timestamp: m.timestamp,
-            agent_id: m.agent_id.clone(),
-            model_id: m.model_id.clone(),
-            effort: m.effort.clone(),
-        });
+        let last = self.messages.last().map(ChatMessage::without_stream);
         self.with_messages(last.into_iter().collect())
     }
 
@@ -154,6 +145,22 @@ impl ChatSession {
             effort: self.effort.clone(),
             spawned_job_ids: self.spawned_job_ids.clone(),
             plan_folder_name: self.plan_folder_name.clone(),
+        }
+    }
+}
+
+impl ChatMessage {
+    /// Tool output belongs in the transcript, never in prompt history.
+    pub(crate) fn without_stream(&self) -> Self {
+        ChatMessage {
+            id: self.id.clone(),
+            role: self.role.clone(),
+            content: self.content.clone(),
+            raw_stream: None,
+            timestamp: self.timestamp,
+            agent_id: self.agent_id.clone(),
+            model_id: self.model_id.clone(),
+            effort: self.effort.clone(),
         }
     }
 }

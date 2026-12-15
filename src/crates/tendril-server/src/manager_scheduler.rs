@@ -177,7 +177,7 @@ fn describe(state: MissionState) -> &'static str {
 /// the app, and would otherwise keep the briefing it was created with.
 async fn manager_exists(state: &AppState, project: &str) -> Option<String> {
     let id = manager_session_id(project);
-    state.chat_manager.get_session(&id).await.ok()?;
+    state.chat_manager.inspect_session(&id, |_| ()).await.ok()?;
     crate::routes::projects::refresh_briefing(state, project).await;
     Some(id)
 }
@@ -209,10 +209,6 @@ pub fn briefing_due(
     let target = chrono::NaiveTime::from_hms_opt(h.trim().parse().ok()?, m.trim().parse().ok()?, 0)?;
     let minutes_past = (local.time() - target).num_minutes();
     (0..=BRIEFING_GRACE_MINUTES).contains(&minutes_past).then_some(date)
-}
-
-async fn latest_reply(state: &AppState, manager: &str) -> Option<tendril_core::chat::ChatSession> {
-    state.chat_manager.get_session(manager).await.ok()
 }
 
 /// The tool calls the agent harness refused during a turn, read from the turn's recorded stream.
@@ -263,15 +259,15 @@ async fn correct_refusals(
     history: &mut HashMap<String, (std::time::Instant, u32)>,
 ) {
     let manager = manager_session_id(project);
-    let Some(session) = latest_reply(state, &manager).await else { return };
-    let Some(reply) = session.messages.iter().rev().find(|m| m.role == "assistant" && m.raw_stream.is_some()) else {
-        return;
-    };
-    // Only a turn that has just ended counts; an old refusal is not worth a prompt now.
-    if (chrono::Utc::now() - reply.timestamp).num_minutes() > 10 {
-        return;
-    }
-    let denials = refusals_in(reply.raw_stream.as_deref().unwrap_or_default());
+    // A successful follow-up without a stream must not replay an older refusal.
+    let Ok(Some(stream)) = state.chat_manager.inspect_session(&manager, |s| {
+        let reply = s.messages.iter().rev().find(|m| m.role == "assistant")?;
+        if (chrono::Utc::now() - reply.timestamp).num_minutes() > 10 {
+            return None;
+        }
+        reply.raw_stream.clone()
+    }).await else { return };
+    let denials = refusals_in(&stream);
     if denials.is_empty() {
         return;
     }
@@ -304,11 +300,11 @@ async fn patrol(state: &AppState, patrol_state: &mut crate::patrol::PatrolState)
 
     for project in settings.projects.iter().map(|p| p.name.clone()) {
         let id = manager_session_id(&project);
-        let Ok(session) = state.chat_manager.get_session(&id).await else { continue };
+        let Ok(updated) = state.chat_manager.inspect_session(&id, |s| s.updated_at).await else { continue };
         if state.chat_manager.is_generating(&id).await {
             continue;
         }
-        let idle_for = now - session.updated_at;
+        let idle_for = now - updated;
         if idle_for.to_std().unwrap_or_default() < patrol::RECENTLY_ACTIVE {
             continue;
         }
@@ -364,19 +360,16 @@ async fn on_turn_end(state: &AppState, project: &str, briefing: bool, had_work: 
         return;
     }
     let manager = manager_session_id(project);
-    let Some(session) = latest_reply(state, &manager).await else { return };
-    let Some(idx) = session.messages.iter().rposition(|m| m.role == "assistant" && !m.content.trim().is_empty()) else {
-        return;
-    };
-    let reply = &session.messages[idx];
-    // The manager said there is nothing worth telling: the turn was a background check.
-    if tendril_core::chat::manager_brief::is_quiet(&reply.content) {
-        return;
-    }
-    let started_by_user = idx > 0 && session.messages[idx - 1].role == "user";
-    let seconds = (chrono::Utc::now() - reply.timestamp).num_seconds();
-
-    let text = crate::push::plain(&reply.content);
+    let Ok(Some((content, timestamp, started_by_user))) = state.chat_manager.inspect_session(&manager, |s| {
+        let idx = s.messages.iter().rposition(|m| m.role == "assistant")?;
+        let reply = &s.messages[idx];
+        if reply.content.trim().is_empty() || tendril_core::chat::manager_brief::is_quiet(&reply.content) {
+            return None;
+        }
+        Some((reply.content.clone(), reply.timestamp, idx > 0 && s.messages[idx - 1].role == "user"))
+    }).await else { return };
+    let seconds = (chrono::Utc::now() - timestamp).num_seconds();
+    let text = crate::push::plain(&content);
     if briefing {
         let _ = crate::push::send(&cfg, &format!("{project} · morning briefing"), &crate::push::clip(&text, 900), false).await;
         // Telegram gets only what needs the operator; the briefing is read in the app.
@@ -418,9 +411,9 @@ async fn on_turn_end(state: &AppState, project: &str, briefing: bool, had_work: 
         return;
     }
 
-    match crate::push::classify_turn_end(&reply.content, waiting.len(), still_working) {
+    match crate::push::classify_turn_end(&content, waiting.len(), still_working) {
         Some(crate::push::TurnOutcome::NeedsYou) => {
-            let body = if let Some(question) = crate::push::pending_question(&reply.content) {
+            let body = if let Some(question) = crate::push::pending_question(&content) {
                 crate::push::clip(&crate::push::plain(&question), 300)
             } else {
                 waiting
@@ -433,7 +426,7 @@ async fn on_turn_end(state: &AppState, project: &str, briefing: bool, had_work: 
             };
             let _ = crate::push::send(&cfg, &format!("{project} · needs you"), &body, true).await;
             // Telegram has room for the whole reply, and the operator answers from it.
-            crate::telegram::notify(state, project, &format!("{project} · needs you"), reply.content.trim()).await;
+            crate::telegram::notify(state, project, &format!("{project} · needs you"), content.trim()).await;
         }
         Some(crate::push::TurnOutcome::WorkComplete) if !something_finished => {}
         Some(crate::push::TurnOutcome::WorkComplete) => {
@@ -605,10 +598,8 @@ pub fn spawn_manager_scheduler(state: Arc<AppState>) {
                 if before == Some(true) && !working {
                     let briefing = briefing_pending.remove(&project);
                     correct_refusals(&state, &project, &mut corrections).await;
-                    if let Some(session) = latest_reply(&state, &id).await {
-                        if let Some(activity) = crate::manager_activity::from_turn(&session) {
-                            crate::manager_activity::record(&state.tendril_home, &project, &activity);
-                        }
+                    if let Ok(Some(activity)) = state.chat_manager.inspect_session(&id, crate::manager_activity::from_turn).await {
+                        crate::manager_activity::record(&state.tendril_home, &project, &activity);
                     }
                     on_turn_end(&state, &project, briefing, &mut had_work).await;
                 }
@@ -628,9 +619,9 @@ pub fn spawn_manager_scheduler(state: Arc<AppState>) {
                     );
                     for project in settings.projects.iter().map(|p| p.name.clone()) {
                         let Some(manager) = manager_exists(&state, &project).await else { continue };
-                        let recent = latest_reply(&state, &manager)
+                        let recent = state.chat_manager.inspect_session(&manager, |s| s.updated_at)
                             .await
-                            .map(|s| (chrono::Utc::now() - s.updated_at).num_hours() < BRIEFING_ACTIVE_WITHIN_HOURS)
+                            .map(|updated| (chrono::Utc::now() - updated).num_hours() < BRIEFING_ACTIVE_WITHIN_HOURS)
                             .unwrap_or(false);
                         if !recent {
                             continue;

@@ -42,7 +42,7 @@ impl ChatExecutionManager {
         // Snapshotted before this turn's own messages are appended: the agent prompt replays the
         // conversation *so far*, exactly as `ChatExecutionService` builds it, and the current
         // request is added separately below.
-        let history_before = session.messages.clone();
+        let history_before = session.messages.iter().map(ChatMessage::without_stream).collect::<Vec<_>>();
 
         let role = options.role.clone().unwrap_or_else(|| "user".to_string());
         let is_event = is_event_role(&role);
@@ -111,7 +111,7 @@ impl ChatExecutionManager {
         self.sessions
             .write()
             .await
-            .insert(session_id.to_string(), session.clone());
+            .insert(session_id.to_string(), session);
 
         // Mark as generating
         self.generating_sessions
@@ -263,15 +263,19 @@ impl ChatExecutionManager {
                     None
                 };
                 let opened = (lives_in_one_session && resumed.is_none()).then(|| Uuid::new_v4().to_string());
-                let replayed: Vec<ChatMessage> = match (&resumed, &briefing) {
+                let filtered: Vec<ChatMessage>;
+                let replayed: &[ChatMessage] = match (&resumed, &briefing) {
                     // Resumed: Claude Code already holds the conversation.
-                    (Some(_), _) => Vec::new(),
+                    (Some(_), _) => &[],
                     // Opening: the latest messages once, so a new session picks up where the last left off.
-                    (None, Some(b)) => current_history.iter().filter(|m| &m.content != b).cloned().collect(),
-                    (None, None) => current_history.clone(),
+                    (None, Some(b)) => {
+                        filtered = current_history.iter().filter(|m| &m.content != b).cloned().collect();
+                        &filtered
+                    }
+                    (None, None) => &current_history,
                 };
                 let built_prompt = super::prompt::build_chat_agent_prompt_with_state(
-                    &replayed,
+                    replayed,
                     &current_prompt,
                     &s_id,
                     &current_role,
@@ -634,7 +638,7 @@ impl ChatExecutionManager {
                             // The turn that just finished is part of the history this one replays,
                             // which is the only thing carrying the conversation forward now that a
                             // chat turn no longer reuses an agent session id.
-                            current_history = s.messages.clone();
+                            current_history = s.messages.iter().map(ChatMessage::without_stream).collect();
                             s.messages.push(next_user_msg.clone());
                             s.messages.push(next_assistant_msg.clone());
                             s.updated_at = Utc::now();

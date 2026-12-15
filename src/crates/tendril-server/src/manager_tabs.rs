@@ -112,11 +112,11 @@ pub async fn deliver_to(state: &AppState, project: &str, asked_by: Option<&str>)
     let main = manager_session_id(project);
     if let Some(session) = asked_by.filter(|s| *s != main && belongs_to(project, s)) {
         let closed_tab = list(&state.tendril_home, project).iter().any(|t| t.session_id == session && !t.open());
-        if !closed_tab && state.chat_manager.get_session(session).await.is_ok() {
+        if !closed_tab && state.chat_manager.inspect_session(session, |_| ()).await.is_ok() {
             return Some(session.to_string());
         }
     }
-    state.chat_manager.get_session(&main).await.ok()?;
+    state.chat_manager.inspect_session(&main, |_| ()).await.ok()?;
     crate::routes::projects::refresh_briefing(state, project).await;
     Some(main)
 }

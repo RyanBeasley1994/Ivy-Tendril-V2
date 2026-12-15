@@ -9,7 +9,10 @@ use crate::models::{
 use serde_json::json;
 
 impl TendrilClient {
-    pub async fn list_chat_sessions(&self, summary: bool) -> Result<Vec<ChatSessionDto>, BridgeError> {
+    pub async fn list_chat_sessions(
+        &self,
+        summary: bool,
+    ) -> Result<Vec<ChatSessionDto>, BridgeError> {
         let url = format!(
             "{}/api/chat/sessions{}",
             self.base_url,
@@ -23,32 +26,69 @@ impl TendrilClient {
                 tokio::time::sleep(std::time::Duration::from_millis(350)).await;
                 client = Self::http_client();
             }
-            let response = client.get(&url).headers(self.headers())
-                .timeout(std::time::Duration::from_secs(if attempt == 0 { 10 } else { 30 }))
-                .send().await;
+            let response = client
+                .get(&url)
+                .headers(self.headers())
+                .timeout(std::time::Duration::from_secs(if attempt == 0 {
+                    10
+                } else {
+                    30
+                }))
+                .send()
+                .await;
             let result = match response {
                 Ok(resp) if resp.status().is_success() => resp.json::<Vec<ChatSessionDto>>().await,
                 Ok(resp) => {
                     let status = resp.status();
-                    if attempt == 0 && matches!(status.as_u16(), 502 | 503 | 504) { continue; }
+                    if matches!(status.as_u16(), 502 | 503 | 504) {
+                        if attempt == 0 {
+                            continue;
+                        }
+                        return Err(BridgeError::new(
+                            "HTTP_ERROR",
+                            format!(
+                                "The conversation service is temporarily unavailable ({status})."
+                            ),
+                        ));
+                    }
                     if matches!(status.as_u16(), 401 | 403) {
                         return Err(BridgeError::unauthenticated("Access to conversations was denied. Check the server connection and sign-in."));
                     }
-                    return Err(BridgeError::new("LIST_CHAT_SESSIONS_FAILED",
-                        format!("Could not load conversations ({status}).")));
+                    return Err(BridgeError::new(
+                        "LIST_CHAT_SESSIONS_FAILED",
+                        format!("Could not load conversations ({status})."),
+                    ));
                 }
                 Err(err) => Err(err),
             };
             match result {
                 Ok(sessions) => return Ok(sessions),
-                Err(e) if attempt == 0 && (e.is_timeout() || e.is_connect() || e.is_request() || e.is_body()) => continue,
-                Err(e) if e.is_timeout() => return Err(BridgeError::new("HTTP_ERROR", "The server timed out while loading conversations.")),
-                Err(e) if e.is_decode() => return Err(BridgeError::new("LIST_CHAT_SESSIONS_FAILED","The server returned an unreadable conversation list.")),
-                Err(_) => return Err(BridgeError::disconnected("Lost the connection while loading conversations.")),
+                Err(e)
+                    if attempt == 0
+                        && (e.is_timeout() || e.is_connect() || e.is_request() || e.is_body()) =>
+                {
+                    continue
+                }
+                Err(e) if e.is_timeout() => {
+                    return Err(BridgeError::new(
+                        "HTTP_ERROR",
+                        "The server timed out while loading conversations.",
+                    ))
+                }
+                Err(e) if e.is_decode() => {
+                    return Err(BridgeError::new(
+                        "LIST_CHAT_SESSIONS_FAILED",
+                        "The server returned an unreadable conversation list.",
+                    ))
+                }
+                Err(_) => {
+                    return Err(BridgeError::disconnected(
+                        "Lost the connection while loading conversations.",
+                    ))
+                }
             }
         }
         unreachable!("The second attempt always returns")
-
     }
 
     pub async fn create_chat_session(
@@ -283,12 +323,19 @@ impl TendrilClient {
         let resp = self.client.get(&url).headers(self.headers()).send().await?;
         if !resp.status().is_success() {
             let status = resp.status();
-            return Err(BridgeError::new("CHAT_GENERATING_FAILED", format!("Failed to read working chats ({status})")));
+            return Err(BridgeError::new(
+                "CHAT_GENERATING_FAILED",
+                format!("Failed to read working chats ({status})"),
+            ));
         }
         let body: serde_json::Value = resp.json().await?;
         Ok(body["sessions"]
             .as_array()
-            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
             .unwrap_or_default())
     }
 

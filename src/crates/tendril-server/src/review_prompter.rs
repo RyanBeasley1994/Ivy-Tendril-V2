@@ -80,13 +80,9 @@ async fn pass(
         }
         let Some(folder_name) = folder.file_name().map(|n| n.to_string_lossy().to_string()) else { continue };
 
-        let sessions = chat_manager.list_sessions().await.map_err(|e| e.to_string())?;
-        let session_id = match sessions
-            .iter()
-            .filter(|s| s.plan_folder_name.as_deref() == Some(folder_name.as_str()))
-            .max_by_key(|s| s.updated_at)
-        {
-            Some(s) => s.id.clone(),
+        let ids = chat_manager.plan_chat_ids(&folder_name, None).await.map_err(|e| e.to_string())?;
+        let session_id = match ids.into_iter().next() {
+            Some(id) => id,
             None => chat_manager
                 .create_session(
                     Some(format!("Review: {}", plan.title)),

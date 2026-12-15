@@ -16,7 +16,7 @@ test("highlights changed pixels without marking tiny colour differences", () => 
   const before = new Uint8ClampedArray([0, 0, 0, 255, 40, 40, 40, 255]);
   const after = new Uint8ClampedArray([5, 5, 5, 255, 90, 40, 40, 255]);
   expect(difference(before, after)).toBe(1);
-  expect([...after.slice(4)]).toEqual([255, 65, 115, 255]);
+  expect(Array.from(after.subarray(4))).toEqual([255, 65, 115, 255]);
 });
 
 test("assignments are explicit and urgent projects are queued first", async () => {

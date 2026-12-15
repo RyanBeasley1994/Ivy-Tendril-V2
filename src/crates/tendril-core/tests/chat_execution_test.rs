@@ -2413,3 +2413,72 @@ async fn listing_the_chats_rereads_only_what_changed() {
     assert_eq!(mgr.list_sessions().await.unwrap().len(), 1);
     let _ = std::fs::remove_dir_all(&test_dir);
 }
+
+#[tokio::test]
+async fn cold_tail_and_plan_lookup_preserve_transcripts_and_recipient_scope() {
+    use tendril_core::chat::models::ChatMessage;
+    let home = tempfile::tempdir().unwrap();
+    let writer = ChatExecutionManager::new(home.path().to_owned());
+    let mut ids = Vec::new();
+    for folder in ["one", "two", "three"] {
+        let session = writer.create_session(None, None, None, None, Some(folder.into())).await.unwrap();
+        ids.push(session.id);
+    }
+    writer.add_message(&ids[0], ChatMessage {
+        id: "m".into(),
+        role: "assistant".into(),
+        content: "done".into(),
+        timestamp: chrono::Utc::now(),
+        raw_stream: Some("x".repeat(1_000_000)),
+        agent_id: None,
+        model_id: None,
+        effort: None,
+    }).await.unwrap();
+    let reader = ChatExecutionManager::new(home.path().to_owned());
+    let (tail, count) = reader.get_session_tail(&ids[0], 0).await.unwrap();
+    assert!(tail.messages.is_empty());
+    assert_eq!(count, 1);
+    let mut selected = reader.plan_chat_ids("one", Some(&ids[1])).await.unwrap();
+    selected.sort();
+    let mut expected = ids[..2].to_vec();
+    expected.sort();
+    assert_eq!(selected, expected);
+    let summary = reader.inspect_session(&ids[0], |s| s.summary()).await.unwrap();
+    assert_eq!(summary.messages[0].content, "done");
+    assert!(summary.messages[0].raw_stream.is_none());
+    let (full, _) = reader.get_session_tail(&ids[0], 1).await.unwrap();
+    assert_eq!(full.messages[0].raw_stream.as_ref().unwrap().len(), 1_000_000);
+}
+
+/// Compare the two warm paths on the same data. No timing threshold in CI.
+#[tokio::test]
+#[ignore = "manual chat projection benchmark"]
+async fn benchmark_manager_summary_projection() {
+    use std::hint::black_box;
+    use std::time::Instant;
+    use tendril_core::chat::models::ChatMessage;
+    let home = tempfile::tempdir().unwrap();
+    let mgr = ChatExecutionManager::new(home.path().to_owned());
+    let session = mgr.create_session(None, None, None, None, None).await.unwrap();
+    let id = &session.id;
+    mgr.add_message(id, ChatMessage {
+        id: "large".into(),
+        role: "assistant".into(),
+        content: "result".into(),
+        timestamp: chrono::Utc::now(),
+        raw_stream: Some("x".repeat(8 * 1024 * 1024)),
+        agent_id: None,
+        model_id: None,
+        effort: None,
+    }).await.unwrap();
+    let start = Instant::now();
+    for _ in 0..100 {
+        black_box(mgr.get_session(id).await.unwrap().summary());
+    }
+    let full = start.elapsed();
+    let start = Instant::now();
+    for _ in 0..100 {
+        black_box(mgr.inspect_session(id, |s| s.summary()).await.unwrap());
+    }
+    eprintln!("100 warm summaries, 8 MiB tool log. Full clone {full:?}, projection {:?}", start.elapsed());
+}

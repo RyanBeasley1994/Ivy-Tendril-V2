@@ -65,23 +65,22 @@ pub(crate) async fn refresh_briefing(state: &AppState, project: &str) {
     if state.chat_manager.is_generating(&id).await {
         return;
     }
-    let Ok(session) = state.chat_manager.get_session(&id).await else { return };
-    update_briefing(state, &project, &session).await;
+    update_briefing(state, &project).await;
 }
 
-async fn update_briefing(state: &AppState, project: &ProjectInfo, session: &tendril_core::chat::ChatSession) {
+async fn update_briefing(state: &AppState, project: &ProjectInfo) {
     let id = manager_session_id(&project.name);
-    let Some(old) = session.messages.iter().find(|m| m.role == "system" && is_briefing(&m.content)) else {
-        return;
-    };
     let fresh = manager_briefing(
         &project.name,
         &project.repos,
         &project.context,
         read_policy(state, &project.name).as_deref(),
     );
-    if old.content != fresh {
-        let _ = state.chat_manager.replace_message_content(&id, &old.id, &fresh).await;
+    if let Ok(Some(message_id)) = state.chat_manager.inspect_session(&id, |s| {
+        s.messages.iter().find(|m| m.role == "system" && is_briefing(&m.content))
+            .filter(|m| m.content != fresh).map(|m| m.id.clone())
+    }).await {
+        let _ = state.chat_manager.replace_message_content(&id, &message_id, &fresh).await;
     }
 }
 
@@ -94,11 +93,17 @@ pub async fn get_or_create_project_manager(
         Err(response) => return response,
     };
     let id = manager_session_id(&project.name);
+    if let Ok(summary) = state.chat_manager.inspect_session(&id, crate::routes::chat::summary_json).await {
+        if !state.chat_manager.is_generating(&id).await {
+            update_briefing(&state, &project).await;
+        }
+        return (StatusCode::OK, Json(summary)).into_response();
+    }
     let title = format!("Manager · {}", project.name);
     match open_manager_session(&state, &project.name, &id, &title).await {
         Ok((session, created)) => {
             if !created && !state.chat_manager.is_generating(&id).await {
-                update_briefing(&state, &project, &session).await;
+                update_briefing(&state, &project).await;
             }
             // The caller wants the id; the conversation itself is fetched by its own tail.
             (StatusCode::OK, Json(crate::routes::chat::summary_json(&session))).into_response()

@@ -50,7 +50,22 @@ fn manager_history(prior: Vec<&ChatMessage>) -> Vec<(String, String)> {
             format!("({skipped} earlier messages are not shown. What still matters from them is in the Goals memory.)"),
         ));
     }
-    for m in &rest[skipped..] {
+    // A burst of worker events can crowd the operator's constraints out of
+    // the context window. Preserve one bounded reminder on a fresh session.
+    let recent = &rest[skipped..];
+    if skipped > 0 && !recent.iter().any(|m| m.role.eq_ignore_ascii_case("user")) {
+        if let Some(request) = rest[..skipped].iter().rev().find(|m| m.role.eq_ignore_ascii_case("user")) {
+            let mut reminder: String = request.content.chars().take(1200).collect();
+            if reminder.len() < request.content.len() {
+                reminder.push_str("… [truncated]");
+            }
+            out.push((
+                "Last operator message (historical context only)".into(),
+                format!("{reminder}\nCheck current goals and evidence before acting. Do not reopen completed work or infer fresh authorization from this message."),
+            ));
+        }
+    }
+    for m in recent {
         let content = if m.role.eq_ignore_ascii_case("system") && m.content.chars().count() > MANAGER_PAST_EVENT_CHARS {
             format!("{}… (clipped; already handled)", m.content.chars().take(MANAGER_PAST_EVENT_CHARS).collect::<String>())
         } else {
@@ -439,6 +454,34 @@ mod tests {
         // Any other chat is replayed whole.
         let plain = build_chat_agent_prompt(&history, "hi", "0d1f-chat", "user", &[]);
         assert!(plain.contains("reply 0\n") && plain.contains(&"x".repeat(900)));
+    }
+
+    #[test]
+    fn manager_keeps_one_bounded_operator_reminder_when_workers_fill_the_window() {
+        let message = |role: &str, content: String| ChatMessage {
+            id: Uuid::new_v4().to_string(),
+            role: role.into(),
+            content,
+            timestamp: Utc::now(),
+            agent_id: None,
+            model_id: None,
+            raw_stream: None,
+            effort: None,
+        };
+        let mut history = vec![
+            message("user", "superseded request".into()),
+            message("user", format!("Keep staging offline {}", "界".repeat(1400))),
+        ];
+        history.extend((0..MANAGER_HISTORY_MESSAGES).map(|_| message("system", "worker event".into())));
+        let render = |history: &[ChatMessage]| manager_history(history.iter().collect())
+            .into_iter().map(|(_, text)| text).collect::<Vec<_>>().join(" ");
+        let text = render(&history);
+        assert!(text.contains("Keep staging offline") && text.contains("[truncated]"));
+        assert!(!text.contains("superseded") && !text.contains(&"界".repeat(1200)));
+        history.push(message("user", "updated scope".into()));
+        let text = render(&history);
+        assert!(!text.contains("Keep staging offline"));
+        assert_eq!(text.matches("updated scope").count(), 1);
     }
 
     #[test]

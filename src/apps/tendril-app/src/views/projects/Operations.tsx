@@ -311,7 +311,7 @@ export function Operations({
         <p>
           {docker.value?.available
             ? docker.value.containers.length +
-              " containers · " +
+              (docker.value.containers.length === 1 ? " container · " : " containers · ") +
               docker.value.containers.filter(
                 (c) => c.state !== "running" || c.status.includes("unhealthy"),
               ).length +
@@ -351,7 +351,7 @@ export function Operations({
           <span>${cost.toFixed(2)} recorded job cost</span>
         </div>
         <p className="text-muted-foreground">
-          {status.jobs.length} loaded jobs ·{" "}
+          {status.jobs.length} loaded {status.jobs.length === 1 ? "job" : "jobs"} ·{" "}
           {status.jobs.filter((j) => j.costSource === "estimated").length} estimated ·{" "}
           {status.jobs.filter((j) => j.cost == null).length} unpriced
         </p>

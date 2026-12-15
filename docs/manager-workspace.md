@@ -28,9 +28,19 @@ Show one compact activity block per turn. Display the current tool and a count, 
 
 Open captures on demand from the conversation. Start on screenshots and offer recordings in the same window. Include the step, observed outcome and related work. Keep selection stable across refreshes. Escape goes back one level. Use test data and exclude secrets and personal details.
 
-## 4. Next iteration
+## 4. Running projects
 
-Keep a short history of completed work under its originating message once the daemon provides a persistent parent message ID. Add before and after comparisons for captures of the same checkpoint. Consider replacing the project detail menu with contextual drawers after confirming every existing destination, keyboard shortcut and deep link still works.
+Open Chief of Staff in Projects to review the inbox, choose projects for a run and read the latest briefing. Daily runs are opt-in. The schedule stores a fixed UTC offset, so check the time after a daylight saving change. Cancelling queued work leaves running managers alone. Review interrupted assignments before submitting them again.
+
+Open Operations in a project to inspect job activity, pull request checks, deployments and containers. The spending limit applies to recorded mission costs. It can pause new work between jobs. A running job can exceed the limit, and chats and independent workers can incur separate charges.
+
+Create a checkpoint on a clean, idle checkout. Restoring opens a new branch at the saved commit and preserves the original branch. A checkpoint does not capture uncommitted files or external services.
+
+In the evidence viewer, choose a reference screenshot to compare two captures side by side or highlight changed pixels. Different viewport sizes, timestamps and animations can produce differences even if the underlying feature works.
+
+## 5. Reconnecting
+
+Forge keeps a local preview of up to six messages per conversation for up to 15 recent conversations. Previews expire after seven days and may contain project information. They are read-only until the live conversation loads. A transient failure listing conversations triggers a second request on a fresh connection. Background retries back off to one minute. The retry applies to reads only.
 
 ## Acceptance checks
 
