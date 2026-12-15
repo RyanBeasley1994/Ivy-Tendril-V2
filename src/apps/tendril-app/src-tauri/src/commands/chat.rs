@@ -123,7 +123,7 @@ pub async fn cmd_clear_chat_queue(id: String) -> Result<(), BridgeError> {
 pub async fn cmd_delete_queued_chat_item(
     session_id: String,
     item_id: String,
-) -> Result<(), BridgeError> {
+) -> Result<bool, BridgeError> {
     get_client_from_master()?
         .delete_queued_chat_item(&session_id, &item_id)
         .await

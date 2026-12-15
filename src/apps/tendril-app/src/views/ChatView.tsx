@@ -38,7 +38,6 @@ import { resolveJobState } from "../utils/jobStatus";
 import {
   ArrowDown,
   HelpCircle,
-  ListPlus,
   Mic,
   Paperclip,
   Plus,
@@ -545,11 +544,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
     if (textareaRef.current) textareaRef.current.style.height = "auto";
   };
 
-  /**
-   * Sends, or queues while the agent is still working: V1's composer never refuses a prompt, it
-   * parks it behind the turn in flight and sends it when the agent finishes.
-   */
-  const handleSendMessage = async (overrideText?: string) => {
+  const [steering, setSteering] = React.useState(false);
+  const handleSendMessage = async (overrideText?: string, queue = false) => {
+    if (steering || isCancelling) return;
     const text = (overrideText ?? inputPrompt).trim();
     if (!text && attachments.length === 0) return;
     const currentAttachments = attachments.length > 0 ? [...attachments] : undefined;
@@ -560,11 +557,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
 
     if (isGenerating) {
-      resetComposer();
+      const id = store.getState().activeSessionId;
+      setSteering(true);
       try {
-        await store.sendMessage(text, { enqueue: true, attachments: currentAttachments });
+        if (queue) await store.sendMessage(text, { enqueue: true, attachments: currentAttachments });
+        else await store.steerMessage(text, currentAttachments);
+        if (store.getState().activeSessionId === id && composerTextRef.current.trim() === text) {
+          resetComposer();
+          resetToTail();
+        }
       } catch {
-        // Handled in store
+        // Keep the draft and attachments intact when the interrupt fails.
+      } finally {
+        setSteering(false);
       }
       return;
     }
@@ -594,7 +599,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       ? commands.filter((c) => c.name.toLowerCase().startsWith(typedCommand))
       : [];
 
-  /** Enter sends, ⌘/Ctrl+Enter sends, Shift+Enter is a newline. */
+  /** Enter sends or steers. ⌘/Ctrl+Enter explicitly queues while busy. */
   const handleComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Tab" && commandMatches.length > 0 && !e.shiftKey) {
       e.preventDefault();
@@ -603,7 +608,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
     if (e.key !== "Enter" || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    void handleSendMessage();
+    void handleSendMessage(undefined, e.metaKey || e.ctrlKey);
   };
 
   const handleComposerChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -1246,14 +1251,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       <>
                         {hasComposerContent && (
                           <IconButton
-                            data-testid="composer-queue-button"
-                            label={t("composer.queue")}
+                            data-testid="composer-steer-button"
+                            label="Steer now"
+                            tooltip="Interrupt the current reply and send now · ⌘/Ctrl + Enter to queue"
+                            disabled={steering || isCancelling}
                             size={composerStyle.buttonSize}
                             variant="solid"
                             onClick={() => void handleSendMessage()}
                             className={composerStyle.buttonRadius}
                           >
-                            <ListPlus className="size-4" />
+                            {steering ? <Spinner size={composerStyle.iconSpinnerSize}/> : <SendHorizontal className="size-4" />}
                           </IconButton>
                         )}
                         {/* Stopping is a round trip: `cancel_session` signals the cancellation
@@ -1292,7 +1299,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         label={t("composer.send")}
                         size={composerStyle.buttonSize}
                         variant="solid"
-                        disabled={!hasComposerContent}
+                        disabled={!hasComposerContent || steering}
                         onClick={() => void handleSendMessage()}
                         className={composerStyle.buttonRadius}
                       >

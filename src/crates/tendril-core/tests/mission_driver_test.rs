@@ -981,8 +981,12 @@ async fn a_milestone_that_committed_but_kept_no_records_still_delivered() {
 async fn a_stacked_mission_records_each_passed_milestone_as_a_part() {
     let w = world();
     let folder = approved_mission(&w, None, None).await;
+    // A previously started stack still publishes its remaining parts.
+    update_mission(&folder, |m| {
+        m.stacked = true;
+        Ok(())
+    }).unwrap();
     let m = read_mission(&folder).unwrap();
-    assert!(m.stacked, "new missions ship one pull request per milestone");
     let base = git(&w.repo, &["rev-parse", m.branch.as_deref().unwrap()]);
     run_to_review(&w, &folder).await;
 
@@ -1005,7 +1009,7 @@ async fn a_single_pr_mission_records_no_parts() {
     let created = service::create(
         &w.paths,
         &w.settings,
-        NewMission { title: "T".into(), goal: "G".into(), project: "P".into(), single_pr: true, ..Default::default() },
+        NewMission { title: "T".into(), goal: "G".into(), project: "P".into(), ..Default::default() },
     )
     .unwrap();
     let folder = PathBuf::from(&created.folder_path);

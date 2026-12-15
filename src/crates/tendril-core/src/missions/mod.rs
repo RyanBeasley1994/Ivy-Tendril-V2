@@ -1,7 +1,6 @@
 //! Missions: a goal broken into milestones by an AI orchestrator, run one after another on a shared
-//! branch, each judged against its acceptance criteria, and validated as a whole. A stacked mission
-//! (every new one) opens each milestone as its own pull request as it passes; an older one becomes a
-//! single pull request at the end.
+//! branch, each judged against its acceptance criteria, and validated as a whole. New missions ship one feature per pull request.
+//! Existing stacked missions keep their per-milestone pull requests.
 //!
 //! * [`model`] — `mission.yaml` and the link a plan keeps back to its mission.
 //! * [`store`] — reading and writing mission folders.

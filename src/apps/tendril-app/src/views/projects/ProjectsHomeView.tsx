@@ -21,6 +21,7 @@ import { fuzzyScore } from "./ProjectPalette";
 import { RemoveProjectDialog } from "../dialogs/RemoveProjectDialog";
 
 interface Props {
+  onGlobalChat: () => void;
   projects: ProjectSummary[];
   jobs: Job[];
   onOpenProject: (name: string) => void;
@@ -197,7 +198,7 @@ const ProjectCard = React.forwardRef<
 });
 ProjectCard.displayName = "ProjectCard";
 
-export const ProjectsHomeView: React.FC<Props> = ({ projects, jobs, onOpenProject, onAddProject, onProjectRemoved }) => {
+export const ProjectsHomeView: React.FC<Props> = ({ projects, jobs, onGlobalChat, onOpenProject, onAddProject, onProjectRemoved }) => {
   const [removing, setRemoving] = React.useState<string | null>(null);
   const missions = useMissions();
   const recents = useRecentProjects();
@@ -280,7 +281,7 @@ export const ProjectsHomeView: React.FC<Props> = ({ projects, jobs, onOpenProjec
         }
       />
 
-      <Chief projects={projects} jobs={jobs} activity={activity} missions={missions} open={onOpenProject} />
+      <Chief onChat={onGlobalChat} projects={projects} jobs={jobs} activity={activity} missions={missions} open={onOpenProject} />
 
       {jumpBack.length > 0 && !query && (
         <section className="flex flex-col gap-2.5" aria-label="Jump back in">

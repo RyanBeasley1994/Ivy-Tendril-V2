@@ -330,13 +330,13 @@ export const chatApi = {
     await invoke("cmd_clear_chat_queue", { id });
   },
 
-  async deleteQueuedItem(sessionId: string, itemId: string): Promise<void> {
+  async deleteQueuedItem(sessionId: string, itemId: string): Promise<boolean> {
     if (!isTauri()) {
       const path = sessionPath(sessionId, `/queue/${encodeURIComponent(itemId)}`);
-      await http(path, "DELETE_QUEUED_CHAT_ITEM_FAILED", "DELETE");
-      return;
+      const result = await httpJson(path, "DELETE_QUEUED_CHAT_ITEM_FAILED", "DELETE");
+      return (result as { deleted?: boolean })?.deleted === true;
     }
-    await invoke("cmd_delete_queued_chat_item", { sessionId, itemId });
+    return invoke<boolean>("cmd_delete_queued_chat_item", { sessionId, itemId });
   },
 
   /** Rewrites a queued prompt in place, so an edit keeps its position in the queue. */

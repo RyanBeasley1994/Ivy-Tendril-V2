@@ -682,7 +682,7 @@ impl MissionYaml {
             change_requests: Vec::new(),
             messages: Vec::new(),
             quick_fixes: Vec::new(),
-            stacked: true,
+            stacked: false,
         }
     }
 

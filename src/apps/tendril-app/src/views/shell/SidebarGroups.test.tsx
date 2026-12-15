@@ -42,3 +42,13 @@ test("focus filter surfaces questions even in collapsed groups", async () => {
   expect(await screen.findByText("Shop")).toBeVisible();
   expect(screen.queryByText("Atlas")).toBeNull();
 });
+
+test("global chat and the overview stay accessible above filtered projects", async () => {
+  const navigate = vi.fn();
+  render(<SidebarGroups projects={projects} jobs={[]} activeProject="Shop" onOpenProject={vi.fn()} onNavigate={navigate} />);
+  fireEvent.change(await screen.findByLabelText("Find a project"), { target: {value:"missing"} });
+  fireEvent.click(screen.getByRole("button", {name:"Global chat"}));
+  expect(navigate).toHaveBeenCalledWith("global-chat");
+  fireEvent.click(screen.getByRole("button", {name:"Projects"}));
+  expect(navigate).toHaveBeenCalledWith("projects");
+});

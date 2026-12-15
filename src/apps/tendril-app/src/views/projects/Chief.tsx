@@ -13,7 +13,9 @@ export function Chief({
   activity,
   missions,
   open,
+  onChat,
 }: {
+  onChat?: () => void;
   projects: ProjectSummary[];
   jobs: Job[];
   activity: ManagerActivity;
@@ -127,11 +129,12 @@ export function Chief({
     board?.orders.filter((o) => ["queued", "starting", "running"].includes(o.state)) ?? [];
   return (
     <section ref={root} className="rounded-xl border border-border bg-card text-[13px]">
+      <div className="flex flex-wrap items-center gap-1 pr-3">
       <button
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
-        className="flex w-full flex-wrap items-center gap-3 px-4 py-3 text-left"
+        className="flex flex-1 flex-wrap items-center gap-3 px-4 py-3 text-left"
       >
         <Orbit className="size-4 text-primary" />
         <strong>Chief of Staff</strong>
@@ -140,6 +143,10 @@ export function Chief({
         </span>
         <ChevronDown className={cn("ml-auto size-4", expanded && "rotate-180")} />
       </button>
+      {onChat && <button type="button" onClick={onChat} className="my-1 ml-2 inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-2 font-medium text-primary-foreground hover:opacity-90">
+        Global chat <ArrowUpRight className="size-4" />
+      </button>}
+      </div>
       {expanded && (
         <div className="grid gap-5 border-t border-border p-4 lg:grid-cols-2">
           <div className="space-y-3">

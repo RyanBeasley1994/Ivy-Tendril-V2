@@ -761,11 +761,13 @@ function managerDetails(name: string) {
   if (pending) return pending;
   const request = requestManager(name);
   pendingManagers.set(name, request);
-  void Promise.allSettled([request.main, request.tabs]).then(() => pendingManagers.delete(name));
+  void Promise.allSettled([request.main, request.tabs]).then(() => {
+    if (pendingManagers.get(name) === request) pendingManagers.delete(name);
+  });
   return request;
 }
 
-const ManagerChat: React.FC<{
+export const ManagerChat: React.FC<{
   activity: React.ReactNode;
   project: ProjectSummary;
   onOpenPlan: (planId: string) => void;
@@ -789,20 +791,45 @@ const ManagerChat: React.FC<{
   const fail = (e: unknown) => setError(describeBridgeError(e));
 
   const revision = React.useRef(0);
+  const mainSession = React.useRef<string | null>(null);
+  const [attempt, retry] = React.useReducer((n: number) => n + 1, 0);
   const show = React.useCallback(
     async (tab: string, session: string, refresh = false) => {
       const current = ++revision.current;
-      setActive(tab);
-      rememberTab(project.name, tab);
-      setReady(chatStore.hasOpened(session));
-      await chatStore.selectSession(session);
-      if (current !== revision.current) return;
-      if (chatStore.getState().activeSession?.id !== session) {
-        setError(chatStore.getState().error || "Conversation unavailable");
-        return;
+      setError(null);
+      const select = async (key: string, id: string) => {
+        if (!id) throw new Error("The manager has no conversation ID.");
+        setActive(key);
+        setReady(chatStore.hasOpened(id));
+        await chatStore.selectSession(id);
+        if (current !== revision.current) return;
+        const state = chatStore.getState();
+        if (state.activeSession?.id !== id || state.activeSessionId !== id) {
+          throw new Error(state.error || "Conversation unavailable");
+        }
+        rememberTab(project.name, key);
+        setReady(true);
+        if (refresh) void chatStore.fetchSessions();
+      };
+      try {
+        await select(tab, session);
+      } catch (e) {
+        if (current !== revision.current) return;
+        setReady(false);
+        if (tab !== "main" && mainSession.current) {
+          rememberTab(project.name, "main");
+          try {
+            await select("main", mainSession.current);
+          } catch (fallbackError) {
+            if (current === revision.current) {
+              setReady(false);
+              setError(describeBridgeError(fallbackError));
+            }
+            return;
+          }
+        }
+        if (current === revision.current) setError(describeBridgeError(e));
       }
-      setReady(true);
-      if (refresh) void chatStore.fetchSessions();
     },
     [project.name],
   );
@@ -819,6 +846,7 @@ const ManagerChat: React.FC<{
     setReady(false);
     void chatStore.connect().catch(() => undefined);
     if (known && openCached) {
+      mainSession.current = known.mainId;
       setMainId(known.mainId);
       setTabs(known.tabs);
       void show(previous?.id ?? "main", cached);
@@ -827,6 +855,7 @@ const ManagerChat: React.FC<{
     const { main, tabs: listing } = managerDetails(name);
     void main.then(async ({ id }) => {
       if (!live || initial !== revision.current) return;
+      mainSession.current = id;
       setMainId(id);
       void chatStore.init().catch(() => undefined);
       // Only a remembered secondary manager needs the list to resolve its session.
@@ -850,7 +879,7 @@ const ManagerChat: React.FC<{
       live = false;
       revision.current++;
     };
-  }, [project.name, show]);
+  }, [project.name, show, attempt]);
 
   // A floating manager's expand button asking for one of this project's managers.
   React.useEffect(
@@ -885,12 +914,14 @@ const ManagerChat: React.FC<{
   const addTab = async () => {
     if (busy) return;
     setBusy(true);
+    const initial = revision.current;
     try {
       const tab = await bridge.openManagerTab(project.name);
+      if (!tab?.id || !tab.sessionId) throw new Error("The server returned an incomplete conversation.");
       setTabs((all) => [...all, tab]);
-      await show(tab.id, tab.sessionId, true);
+      if (initial === revision.current) await show(tab.id, tab.sessionId, true);
     } catch (e) {
-      fail(e);
+      if (initial === revision.current) fail(e);
     } finally {
       setBusy(false);
     }
@@ -951,6 +982,7 @@ const ManagerChat: React.FC<{
           await show(activeTab.id, activeTab.sessionId, true);
         } else {
           const fresh = await bridge.getProjectManager(project.name);
+          mainSession.current = fresh.id;
           setMainId(fresh.id);
           await show("main", fresh.id, true);
         }
@@ -963,8 +995,24 @@ const ManagerChat: React.FC<{
   );
 
   usePreview(project.name,active,sessionId,ready);
-  if (error) return <div className="p-6 text-[13px] text-destructive">Could not open the manager: {error}</div>;
-  if (!ready || !mainId) return <PreviewPane name={project.name}/>;
+  const alert = error && (
+    <div role="alert" className="flex shrink-0 items-center gap-3 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-[13px]">
+      <span className="min-w-0 flex-1 break-words">{error}</span>
+      {ready ? (
+        <button type="button" aria-label="Dismiss manager error" onClick={() => setError(null)}><X className="size-4" /></button>
+      ) : (
+        <button type="button" className="shrink-0 underline" onClick={() => {
+          if (mainId) void show("main", mainId);
+          else {
+            rememberTab(project.name, "main");
+            pendingManagers.delete(project.name);
+            retry();
+          }
+        }}>Retry main conversation</button>
+      )}
+    </div>
+  );
+  if (!mainId) return alert || <PreviewPane name={project.name}/>;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -1039,14 +1087,16 @@ const ManagerChat: React.FC<{
           aria-label="Minimise this manager"
           title="Minimise to a bubble: it floats in the corner on every page"
           data-testid="manager-minimise"
+          disabled={!ready}
           onClick={minimise}
           className="mb-1 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
         >
           <Minus className="size-3.5" aria-hidden="true" />
         </button>
       </div>
+      {alert}
       {activity}
-      <ChatView
+      {!ready ? (error ? null : <PreviewPane name={project.name} tab={active}/>) : <ChatView
         key={sessionId ?? "main"}
         embedded
         onOpenPlan={onOpenPlan}
@@ -1057,7 +1107,7 @@ const ManagerChat: React.FC<{
         commands={MANAGER_COMMANDS}
         samplePrompts={MANAGER_PROMPTS}
         draftPrompt={active === "main" ? draft : undefined}
-      />
+      />}
     </div>
   );
 };

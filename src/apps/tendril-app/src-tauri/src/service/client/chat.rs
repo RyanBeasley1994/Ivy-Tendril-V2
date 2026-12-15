@@ -412,7 +412,7 @@ impl TendrilClient {
         &self,
         session_id: &str,
         item_id: &str,
-    ) -> Result<(), BridgeError> {
+    ) -> Result<bool, BridgeError> {
         let url = format!(
             "{}/api/chat/sessions/{}/queue/{}",
             self.base_url,
@@ -433,7 +433,11 @@ impl TendrilClient {
                 format!("Failed to delete queued chat item ({status}): {text}"),
             ));
         }
-        Ok(())
+        #[derive(serde::Deserialize)]
+        struct Removal {
+            deleted: bool,
+        }
+        Ok(resp.json::<Removal>().await?.deleted)
     }
 
     pub async fn update_queued_chat_item(

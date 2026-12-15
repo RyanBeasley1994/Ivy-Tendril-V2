@@ -11,6 +11,22 @@ use tendril_core::http::daemon_client;
 
 #[derive(Subcommand)]
 pub enum ManagerCommands {
+    #[command(about = "Read project manager reports and search memory without starting work")]
+    Consult {
+        #[arg(long)]
+        project: Option<String>,
+        #[arg(long, default_value = "")]
+        query: String,
+        #[arg(long, requires = "project")]
+        memory: Option<String>,
+    },
+    #[command(about = "Queue an authorized assignment for one project manager")]
+    Route {
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        instruction: String,
+    },
     #[command(about = "Show active missions, worker load, waits and shared repositories across projects")]
     Portfolio {
         #[arg(long)]
@@ -197,8 +213,36 @@ pub fn engine_roles(
     Ok(roles)
 }
 
+async fn chief_request(home: &Path, body: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+    let master = read_master(home).ok_or_else(|| anyhow::anyhow!("No running daemon"))?;
+    let resp = daemon_client(home)
+        .post(format!("{}/api/projects/chief", master.base_url()))
+        .bearer_auth(&master.secret).json(&body).send().await?;
+    if !resp.status().is_success() {
+        anyhow::bail!("Chief of Staff request failed ({}) {}", resp.status(), resp.text().await?);
+    }
+    Ok(resp.json().await?)
+}
+
 pub async fn handle_manager_command(cmd: ManagerCommands, tendril_home: &Path) -> anyhow::Result<()> {
     match cmd {
+        ManagerCommands::Consult { project, query, memory } => {
+            let result = chief_request(tendril_home, serde_json::json!({
+                "action":"consult", "project":project, "query":query, "memory":memory
+            })).await?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
+            Ok(())
+        }
+        ManagerCommands::Route { project, instruction } => {
+            let result = chief_request(tendril_home, serde_json::json!({
+                "action":"dispatch", "projects":[project], "instruction":instruction
+            })).await?;
+            let order = result["orders"].as_array().and_then(|orders| orders.last())
+                .filter(|o| o["project"] == project && o["state"] == "queued")
+                .ok_or_else(|| anyhow::anyhow!("Unknown delivery status. Consult orders before retrying."))?;
+            println!("{}", order);
+            Ok(())
+        }
         ManagerCommands::Portfolio { json } => {
             use tendril_core::config::{get_config_path, load_config};
             use tendril_core::missions::{portfolio, store};

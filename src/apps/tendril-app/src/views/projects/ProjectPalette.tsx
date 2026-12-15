@@ -135,6 +135,10 @@ export const ProjectPalette: React.FC<Props> = ({ projects, jobs, currentProject
       .sort((a, b) => b.score - a.score || a.p.name.localeCompare(b.p.name));
     for (const { p } of scored) result.push(mkProject(p, "Projects", <FolderGit2 className="size-4" aria-hidden="true" />));
 
+    if (fuzzyScore(q, "Global chat manager voice all projects") !== null) {
+      result.push({ id: "global-chat", section: "Commands", label: "Open Global chat",
+        icon: <LayoutGrid className="size-4" />, run: () => { onNavigate("global-chat"); onClose(); } });
+    }
     if (fuzzyScore(q, "Chief of Staff morning briefing smart inbox assign projects") !== null) {
       result.push({ id: "chief", section: "Commands", label: "Open Chief of Staff",
         icon: <LayoutGrid className="size-4" />, run: () => {

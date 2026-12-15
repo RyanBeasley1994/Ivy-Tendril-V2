@@ -211,11 +211,11 @@ async fn spawn_mock_chat_service(
         )
         .route(
             "/api/chat/sessions/{session_id}/queue/{item_id}",
-            delete(move |headers: HeaderMap, Path((_session_id, _item_id)): Path<(String, String)>| async move {
+            delete(move |headers: HeaderMap, Path((_session_id, item_id)): Path<(String, String)>| async move {
                 if !auth_check(&headers) {
                     return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "unauthorized" })));
                 }
-                (StatusCode::OK, Json(json!({ "deleted": true })))
+                (StatusCode::OK, Json(json!({ "deleted": item_id == "q-new" })))
             }),
         );
 
@@ -376,10 +376,14 @@ async fn test_chat_client_crud_and_queue_methods() {
     assert_eq!(enqueued.id, "q-new");
 
     // 12. Delete queued item
-    client
+    assert!(client
         .delete_queued_chat_item("session-new", "q-new")
         .await
-        .expect("delete_queued_chat_item");
+        .expect("delete_queued_chat_item"));
+    assert!(!client
+        .delete_queued_chat_item("session-new", "already-started")
+        .await
+        .expect("already dequeued"));
 
     // 13. Clear queue
     client

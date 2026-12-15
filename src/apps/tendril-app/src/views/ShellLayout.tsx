@@ -97,6 +97,7 @@ const pageIcon = (navId: string): string | undefined => {
       return "LifeBuoy";
     case "dashboard":
       return "ChartBar";
+    case "global-chat":
     case "chat":
       return "MessageSquare";
     case "inbox":
@@ -604,6 +605,8 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({
                     New Plan button swallow every click. */}
                 {onOpenProject && (
                   <SidebarGroups
+                    onNavigate={onSelectNav}
+                    currentPage={activeNav}
                     projects={projects ?? []}
                     jobs={jobs ?? []}
                     activeProject={activeNav.startsWith("project-") ? activeNav.slice("project-".length) : null}

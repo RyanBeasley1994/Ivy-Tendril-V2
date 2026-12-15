@@ -1002,6 +1002,10 @@ export class ChatStore {
     } catch {
       return; // A daemon too old to say, or out of reach: keep what we have.
     }
+    const active = this.state.activeSessionId;
+    if (active && this.state.queuedItems.length && this.pendingQueueFor !== active) {
+      void this.refreshQueue(active);
+    }
     const server = new Set(working);
     const now = Date.now();
     let changed = false;
@@ -1294,6 +1298,11 @@ export class ChatStore {
       }
 
       case "chat.message_added": {
+        if (event.sessionId === this.state.activeSessionId &&
+            (event.message.role === "user" || event.message.role === "system") &&
+            (this.state.queuedItems.length || this.pendingQueueFor === event.sessionId)) {
+          void this.refreshQueue(event.sessionId);
+        }
         if (!this.state.activeSession || this.state.activeSession.id !== event.sessionId) {
           return;
         }
@@ -1612,20 +1621,33 @@ export class ChatStore {
   private selection = 0;
   private opening?: { id: string; promise: Promise<void> };
 
-  private async readWindow(id: string) {
-    const messages = chatApi.getSession(id, MESSAGE_WINDOW);
-    const queue = chatApi.getQueue(id).catch(() => []);
-    if (!id.startsWith("manager-")) return Promise.all([messages, queue]);
+  private queueRead = 0;
+  private pendingQueueFor?: string;
 
-    // The composer can receive its queue after the conversation paints.
+  // A queued prompt starts another turn without an intervening idle event.
+  // Only the daemon knows which items remain, especially for identical prompts.
+  private async refreshQueue(id: string): Promise<void> {
+    if (id !== this.state.activeSessionId) return;
     const selection = this.selection;
     const previous = this.state.queuedItems;
-    void queue.then((items) => {
-      if (selection !== this.selection || this.state.activeSessionId !== id || previous !== this.state.queuedItems) return;
+    const read = ++this.queueRead;
+    this.pendingQueueFor = id;
+    try {
+      const items = await chatApi.getQueue(id);
+      if (read !== this.queueRead || selection !== this.selection ||
+          this.state.activeSessionId !== id || previous !== this.state.queuedItems) return;
       this.state.queuedItems = items;
       this.notify();
-    });
-    return [await messages, undefined] as const;
+    } catch {
+      // A failed read cannot undo a successful send. Keep the last known queue.
+    } finally {
+      if (read === this.queueRead) this.pendingQueueFor = undefined;
+    }
+  }
+
+  private readWindow(id: string) {
+    void this.refreshQueue(id);
+    return chatApi.getSession(id, MESSAGE_WINDOW);
   }
 
   /**
@@ -1688,7 +1710,7 @@ export class ChatStore {
       return this.refreshActiveSession({ preserveLocalLonger: true });
     }
     try {
-      const [session, queue] = await this.readWindow(id);
+      const session = await this.readWindow(id);
       if (selection !== this.selection) return;
       // The user can switch chats while this fetch is in flight. Landing a stale session here would
       // leave `activeSession.id` disagreeing with `activeSessionId`, and every guard in
@@ -1703,7 +1725,6 @@ export class ChatStore {
       this.state.activeSession = session;
       this.state.hasEarlierMessages = (session.totalMessages ?? 0) > session.messages.length;
       this.state.loadingEarlier = false;
-      if (queue) this.state.queuedItems = queue;
       this.backfillDraftOwners([session]);
       this.adoptSessionSelection(session);
 
@@ -1761,7 +1782,7 @@ export class ChatStore {
     const preserveLocalLonger = options?.preserveLocalLonger ?? this.state.isGenerating;
     try {
       const selection = this.selection;
-      const [session, queue] = await this.readWindow(targetId);
+      const session = await this.readWindow(targetId);
       if (selection !== this.selection) return;
       // Fired automatically when a turn ends (`chat.generating_state`), so this routinely races a
       // chat switch rather than only on a double-click. Without the re-check the merge below splices
@@ -1806,7 +1827,6 @@ export class ChatStore {
         this.state.hasEarlierMessages = (session.totalMessages ?? 0) > session.messages.length;
       }
       this.state.activeSession = { ...session, messages: [...keptOlder, ...mergedMessages] };
-      if (queue) this.state.queuedItems = queue;
       this.backfillDraftOwners([session]);
 
       // Also update in sessions list
@@ -1980,6 +2000,41 @@ export class ChatStore {
     this.notify();
   }
 
+  private steering = new Set<string>();
+
+  /** The one-shot agent runners accept input at turn boundaries. Interrupt only
+   * the current turn, preserving queued events and the original session. */
+  public async steerMessage(prompt: string, attachments?: ChatAttachment[]): Promise<void> {
+    const id = this.state.activeSessionId;
+    if (!id || this.steering.has(id)) throw new Error("Another steering message is pending.");
+    const selection = this.selection;
+    this.steering.add(id);
+    try {
+      if (this.generatingSessionIds.has(id)) {
+        await chatApi.cancelTurn(id);
+        await this.waitForTurnToEnd(id);
+      }
+      if (selection !== this.selection || this.state.activeSessionId !== id) {
+        throw new Error("Conversation changed. Message was not sent.");
+      }
+      if (this.generatingSessionIds.has(id) && (await chatApi.generatingSessions()).includes(id)) {
+        throw new Error("The previous turn is still stopping. Your message is in the composer.");
+      }
+      if (selection !== this.selection || this.state.activeSessionId !== id) {
+        throw new Error("Conversation changed. Message was not sent.");
+      }
+      await this.sendMessage(prompt, { attachments });
+    } catch (err) {
+      if (this.state.activeSessionId === id) {
+        this.state.error = describeBridgeError(err);
+        this.notify();
+      }
+      throw err;
+    } finally {
+      this.steering.delete(id);
+    }
+  }
+
   public async sendMessage(
     prompt: string,
     options?: { enqueue?: boolean; attachments?: ChatAttachment[]; role?: string },
@@ -2018,11 +2073,7 @@ export class ChatStore {
       if (options?.enqueue) {
         // Only `postMessage` persists attachments onto the queued item.
         const res = await chatApi.postMessage(sessionId, prompt, options);
-        if (res.queued) {
-          const queue = await chatApi.getQueue(sessionId);
-          if (queue) this.state.queuedItems = queue;
-          this.notify();
-        }
+        if (res.queued) await this.refreshQueue(sessionId);
       } else {
         // `postMessage` starts the turn with ChatTurnOptions::default(), so it cannot carry the
         // agent/model/effort selection; the execute route can. The prompt carries the attachment
@@ -2119,27 +2170,39 @@ export class ChatStore {
     this.state.queuedItems = previousQueue.filter((queued) => queued.id !== itemId);
     this.notify();
 
+    let removed = false;
     try {
-      // The item has to leave the daemon's queue before the turn starts, or it would be drained
-      // again once that turn finishes.
-      await chatApi.deleteQueuedItem(sessionId, itemId);
+      removed = await chatApi.deleteQueuedItem(sessionId, itemId);
+      if (!removed) {
+        // Already dequeued. Never interrupt or replay a running prompt.
+        await this.refreshQueue(sessionId);
+        return;
+      }
       if (this.generatingSessionIds.has(sessionId)) {
         await chatApi.cancelTurn(sessionId);
         await this.waitForTurnToEnd(sessionId);
       }
+      if (this.state.activeSessionId !== sessionId) {
+        throw new Error("Conversation changed before the queued message could start.");
+      }
       await this.sendMessage(item.prompt, { attachments: item.attachments });
     } catch (err) {
-      // A prompt the user asked to send now must not disappear. Its place in the queue is lost,
-      // which is the price of having taken it out before the send could be attempted.
-      this.state.error = describeBridgeError(err);
-      this.notify();
-      try {
-        const restored = await chatApi.enqueueItem(sessionId, item.prompt, item.attachments);
-        this.state.queuedItems = [...this.state.queuedItems, restored];
-      } catch {
-        this.state.queuedItems = previousQueue;
+      if (this.state.activeSessionId === sessionId) {
+        this.state.error = describeBridgeError(err);
+        this.notify();
       }
-      this.notify();
+      // A failed removal might mean the worker already claimed the item.
+      if (removed) {
+        try {
+          await chatApi.enqueueItem(sessionId, item.prompt, item.attachments);
+        } catch (restoreError) {
+          if (this.state.activeSessionId === sessionId) {
+            this.state.error = describeBridgeError(restoreError);
+            this.notify();
+          }
+        }
+      }
+      await this.refreshQueue(sessionId);
     }
   }
 

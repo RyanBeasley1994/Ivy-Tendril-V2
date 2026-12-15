@@ -145,7 +145,7 @@ pub struct MissionCreateArgs {
     pub judge: Option<String>,
     #[arg(long, help = "Validator harness (final validation): agent[:model[:effort]]")]
     pub validator: Option<String>,
-    #[arg(long = "single-pr", help = "Ship the whole mission as one pull request at the end, instead of one stacked pull request per milestone")]
+    #[arg(long = "single-pr", help = "Compatibility flag. New missions already ship as one pull request per repository.")]
     pub single_pr: bool,
     #[arg(long, help = "Print JSON")]
     pub json: bool,

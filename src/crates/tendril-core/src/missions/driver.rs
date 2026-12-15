@@ -831,7 +831,7 @@ impl MissionDriver {
         let plan_name = folder_name(&plan_folder);
         let mission_id = folder_name(folder).chars().take(5).collect::<String>();
         let shipping = if mission.stacked {
-            "Do not push, and do not open a pull request: when this milestone passes, Tendril opens it as its own pull request, stacked on the previous milestone's, so keep it to one reviewable change of about 400 changed lines (not counting tests, snapshots, lockfiles and generated files)."
+            "Do not push, and do not open a pull request: when this milestone passes, Tendril opens it as its own pull request, stacked on the previous milestone's. Keep it within the assigned milestone."
         } else {
             "Do not push, and do not open a pull request; the mission lands everything in one pull request at the end."
         };

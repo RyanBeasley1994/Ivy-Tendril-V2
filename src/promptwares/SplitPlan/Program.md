@@ -19,7 +19,7 @@ The plans directory path can be derived from the plan folder's parent directory.
 
 - Read `plan.yaml` via `tendril plan get <plan-id>` from the plan folder
 - Read the latest revision: `tendril plan get-revision <TendrilPlanId>`
-- Identify distinct issues/tasks that should be separate plans
+- Identify independently shippable features or fixes. If the plan covers one feature, leave it intact and report that no split is needed.
 - Report plan context to Jobs UI: `tendril job status TendrilJobId --message="Splitting plan..." --plan-id=<plan-id> --plan-title="<title>"`
 
 ### 2. Create Split Plans
@@ -51,7 +51,6 @@ The command outputs `PlanId`, `Directory`, and a `Verifications` section. Parse 
 
 Include optional flags as needed (always use the `--option=value` form):
 - `--source-url="<url>"` — if the original plan had a sourceUrl
-- `--stacked-on="<previous-part-folder>"` — when the split plans are parts of one feature that build on each other (see Section 3)
 - `--depends-on="<sibling-plan-folder>"` — only when a sibling plan has a true blocking dependency on an unrelated plan (see Section 3)
 - `--priority=<number>` — if non-default priority
 
@@ -102,9 +101,7 @@ Each new plan may belong to a different project than the original. For each spli
 
 Report status: `tendril job status TendrilJobId --message="Setting up dependencies..."`
 
-**Parts of one feature are stacked.** When the split plans are consecutive parts of the same feature and a later part builds on an earlier one, create them in build order and give each later part `--stacked-on="<previous part's folder>"`. A stacked part starts as soon as the part before it has committed, is cut from that part's branch, and its PR targets that branch, so each part is a small PR and the whole series can be reviewed at once. Tendril moves the next part onto the base branch when a part merges. Aim for each part to be about 400 changed lines or less (tests and generated files aside), and never use `--depends-on` between parts of one series.
-
-Add `--depends-on` between sibling plans **only** when one plan would fail to compile or run without the other's changes being merged first and they are *not* parts of one series. This is rare — most split plans are independent.
+**One feature per pull request.** Keep the implementation, tests and documentation of a feature together regardless of line count. Split only independent features or fixes. Use dependencies only for genuine blockers.
 
 **Use `dependsOn` when:**
 - Plan A renames a function/type that Plan B needs to call

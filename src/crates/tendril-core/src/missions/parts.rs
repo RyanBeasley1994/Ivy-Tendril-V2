@@ -469,8 +469,8 @@ mod tests {
     }
 
     #[test]
-    fn new_missions_are_stacked_and_old_files_are_not() {
-        assert!(MissionYaml::new("t", "g", "p").stacked);
+    fn new_missions_and_legacy_files_default_to_one_pr() {
+        assert!(!MissionYaml::new("t", "g", "p").stacked);
         let old = "title: t\ngoal: g\nproject: p\ncreated: 2026-01-01T00:00:00Z\nupdated: 2026-01-01T00:00:00Z\n";
         let parsed: MissionYaml = serde_yaml::from_str(old).unwrap();
         assert!(!parsed.stacked, "a mission from before stacking keeps its single pull request");

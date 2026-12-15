@@ -15,6 +15,9 @@ use tendril_core::{
 };
 use tokio::sync::Mutex;
 
+#[path = "chief_chat.rs"]
+mod chat;
+
 static LOCK: Mutex<()> = Mutex::const_new(());
 #[derive(Default, Serialize, Deserialize)]
 struct Board {
@@ -61,6 +64,13 @@ fn save(home: &Path, board: &Board) -> Result<(), String> {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum Action {
+    Conversation,
+    Consult {
+        project: Option<String>,
+        #[serde(default)]
+        query: String,
+        memory: Option<String>,
+    },
     Schedule {
         time: String,
         offset: i32,
@@ -89,6 +99,9 @@ pub async fn read(State(state): State<Arc<AppState>>) -> Response {
     Ok(Json(json!(board)))
 }
 pub async fn change(State(state): State<Arc<AppState>>, Json(action): Json<Action>) -> Response {
+    if let Action::Consult { project, query, memory } = action {
+        return chat::consult(&state, project, query, memory).await;
+    }
     let _guard = LOCK.lock().await;
     let mut board = load(&state.tendril_home).map_err(bad)?;
     let settings = load_config(&state.config_path).map_err(bad)?;
@@ -102,6 +115,8 @@ pub async fn change(State(state): State<Arc<AppState>>, Json(action): Json<Actio
                 == 1
     };
     match action {
+        Action::Conversation => return chat::conversation(&state).await,
+        Action::Consult { .. } => unreachable!(),
         Action::Schedule { time, offset } => {
             if time.is_empty() {
                 board.schedule = None;

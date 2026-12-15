@@ -113,6 +113,7 @@ export const APP_DESCRIPTORS: Record<string, AppDescriptor> = {
   // itself (`.tdb-inner { padding: 16px 16px 24px }`). Padding it here padded it twice and nested a
   // second scroll container inside the first.
   dashboard: app("dashboard", () => i18n.t("common:appTitles.dashboard"), { fullBleed: true }),
+  "global-chat": app("global-chat", () => "Global chat", { fullBleed: true }),
   projects: app("projects", () => i18n.t("common:appTitles.projects"), { fullBleed: true }),
   git: app("git", () => i18n.t("common:appTitles.git"), { fullBleed: true }),
   plans: app("plans", () => i18n.t("common:appTitles.plans"), { fullBleed: true }),

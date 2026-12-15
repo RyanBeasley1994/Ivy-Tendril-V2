@@ -2,6 +2,7 @@ import React from "react";
 import { ivyColorVar } from "@ivy-interactive/components";
 import {
   ChevronRight,
+  Orbit,
   FolderPlus,
   MoreHorizontal,
   Plus,
@@ -120,6 +121,8 @@ const filters = {
 type Filter = keyof typeof filters;
 
 interface Props {
+  onNavigate?: (page: string) => void;
+  currentPage?: string;
   projects: ProjectSummary[];
   jobs: Job[];
   activeProject: string | null;
@@ -146,6 +149,8 @@ export const SidebarGroups: React.FC<Props> = ({
   projects,
   jobs,
   activeProject,
+  onNavigate,
+  currentPage,
   onOpenProject,
   onSearch,
   onAddProject,
@@ -491,8 +496,20 @@ export const SidebarGroups: React.FC<Props> = ({
       className="tcc-sidebar-groups mt-3 flex min-h-0 flex-1 flex-col"
       data-testid="sidebar-groups"
     >
+      {onNavigate && (
+        <button type="button" onClick={() => onNavigate("global-chat")}
+          aria-current={currentPage === "global-chat" ? "page" : undefined}
+          className={cn("mb-3 flex w-full shrink-0 items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left text-[13px] font-medium transition-colors",
+            currentPage === "global-chat" ? "border-primary/50 bg-primary/15 text-foreground" : "border-border bg-card text-foreground hover:bg-secondary")}>
+          <Orbit className="size-4 shrink-0 text-primary" aria-hidden="true" />
+          Global chat
+          <ChevronRight className="ml-auto size-3.5 text-muted-foreground" aria-hidden="true" />
+        </button>
+      )}
       <div className="flex shrink-0 items-center gap-2 px-2 pb-2">
-        <span className="text-[13px] font-semibold text-foreground">Projects</span>
+        <button type="button" onClick={() => onNavigate?.("projects")}
+          aria-current={currentPage === "projects" ? "page" : undefined}
+          className="text-[13px] font-semibold text-foreground hover:text-primary">Projects</button>
         <span className="font-mono text-[11px] text-muted-foreground">{names.size}</span>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

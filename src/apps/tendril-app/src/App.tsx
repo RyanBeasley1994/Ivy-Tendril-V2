@@ -156,6 +156,9 @@ const IceboxView = React.lazy(() =>
 const JobsView = React.lazy(() =>
   import("./views/JobsView").then((m) => ({ default: m.JobsView })),
 );
+const GlobalManager = React.lazy(() =>
+  import("./views/projects/GlobalManager").then((m) => ({ default: m.GlobalManager })),
+);
 const ProjectsHomeView = React.lazy(() =>
   import("./views/projects/ProjectsHomeView").then((m) => ({ default: m.ProjectsHomeView })),
 );
@@ -1122,9 +1125,16 @@ export const App: React.FC = () => {
           />
         );
 
+      case "global-chat":
+        return (
+          <GlobalManager count={projects.length} back={() => uiStore.setActiveNav("projects")}
+            openProject={(name) => uiStore.setActiveNav(`project-${name}`)} />
+        );
+
       case "projects":
         return (
           <ProjectsHomeView
+            onGlobalChat={() => uiStore.setActiveNav("global-chat")}
             projects={projects}
             jobs={jobsState.jobs}
             onOpenProject={(name) => uiStore.setActiveNav(`project-${name}`)}

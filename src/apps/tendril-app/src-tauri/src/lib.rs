@@ -1,3 +1,4 @@
+mod voice;
 pub mod commands;
 pub mod daemon;
 pub mod error;
@@ -277,6 +278,7 @@ pub fn run() {
             cmd_get_project_manager,
             cmd_project_owners,
             cmd_deployments,
+            voice::cmd_global_voice,
             cmd_chief,
             cmd_managers_status,
             cmd_get_project_engine,

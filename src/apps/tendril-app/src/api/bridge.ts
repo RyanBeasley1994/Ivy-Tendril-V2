@@ -1234,6 +1234,12 @@ export const tauriClient = {
       "cmd_deployments", { project }, `/api/projects/${encodeURIComponent(project)}/deployments`);
   },
 
+  async globalManager(this: void): Promise<{ id: string }> {
+    const action = { action: "conversation" };
+    return invokeOrFetch<{ id: string }>("cmd_chief", { action }, "/api/projects/chief",
+      { method: "POST", body: JSON.stringify(action) });
+  },
+
   async chief(this: void, action?: ChiefAction): Promise<ChiefBoard> {
     return invokeOrFetch<ChiefBoard>("cmd_chief", { action: action ?? null }, "/api/projects/chief",
       action ? { method: "POST", body: JSON.stringify(action) } : undefined);

@@ -42,6 +42,24 @@ In the evidence viewer, choose a reference screenshot to compare two captures si
 
 Forge keeps a local preview of up to six messages per conversation for up to 15 recent conversations. Previews expire after seven days and may contain project information. They are read-only until the live conversation loads. A transient failure listing conversations triggers a second request on a fresh connection. Background retries back off to one minute. The retry applies to reads only.
 
+## 6. Global manager
+
+Select Global chat below Support and Insights in the sidebar, or press Command+K and search for Global chat. Select the Projects heading for the overview and Chief of Staff. The same conversation opens each time on this Forge server. The server and its agent CLI must both include the global manager update. If the server is older, use Back to projects to reach the existing managers.
+
+Ask which projects have blockers, where a decision was recorded, or which manager owns a change. The global manager gets a project roster and can search across project memory. It can inspect a selected project's memory index, individual notes, two recent visible replies per open manager conversation, recent activity and assignment reports. Retrieved information enters the global conversation's model context. Avoid storing credentials in memory.
+
+For a task, describe the outcome and constraints. The manager is instructed to ask when the target is unclear. It can route an assignment into the existing Chief of Staff queue. Expand Recent assignments to see the latest six orders across projects and open the relevant project. A report records what the manager said. Verify the outcome before treating the task as complete.
+
+## 7. Speaking and steering
+
+In the Mac app, choose Voice mode in the global manager. Allow microphone and speech recognition access. British English dictation runs on the Mac and requires on-device language support. After a pause, the transcript appears briefly before Forge automatically sends it to the configured manager. Spoken replies skip code blocks and shorten long answers. Skip reply resumes listening. Escape or End voice stops voice mode. Ending voice mode does not cancel a task already sent.
+
+In chat, Enter interrupts a running reply and sends the new message in the same conversation. This does not roll back completed actions or cancel separately running workers. Use Command+Enter on Mac or Ctrl+Enter elsewhere to queue explicitly. Shift+Enter inserts a line break.
+
+## 8. Pull request scope
+
+Keep one feature or fix per pull request, regardless of line count. Include the tests, migrations and documentation that deliver it. Give unrelated changes their own plans or missions. A new mission groups all its milestones into one pull request per affected repository. Existing stacked missions keep their recorded branches and pull requests.
+
 ## Acceptance checks
 
 Test narrow and wide screens, keyboard access, light and dark themes, reduced motion, parallel workers, a blocked job, an unanswered question, a changed selection, a failed capture and a reconnect. Never infer progress percentages or success from elapsed time or a worker disappearing.

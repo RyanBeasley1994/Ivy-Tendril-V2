@@ -113,8 +113,8 @@ export function usePreview(name: string, tab: string, sessionId: string | null, 
     return chatStore.subscribe(save);
   }, [name, tab, sessionId, ready]);
 }
-export function PreviewPane({ name }: { name: string }) {
-  const id = scope(name, rememberedTab(name) || "main");
+export function PreviewPane({ name, tab }: { name: string; tab?: string }) {
+  const id = scope(name, tab || rememberedTab(name) || "main");
   const preview = id ? read()[id] : null;
   if (!preview?.lines?.length || Date.now() - preview.at >= 7 * 86400000)
     return <p className="p-6 text-sm text-muted-foreground">Opening the manager…</p>;

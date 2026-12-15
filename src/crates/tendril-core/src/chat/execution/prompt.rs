@@ -146,10 +146,14 @@ pub fn build_chat_agent_prompt_with_state(
     // the agent copies, and it is also what `promptware_contract_test` can hand to clap — the split
     // form named a flag the CLI did not have for as long as it took someone to notice the chat's jobs
     // menu was always empty, because neither half was a command anything could check.
-    out.push_str(&format!(
-        "When starting jobs, always pass `--chat-session {session_id}` so the job is tracked in \
-         this chat session, e.g. `tendril job start ExecutePlan 00042 --chat-session {session_id}`.\n"
-    ));
+    if session_id == crate::chat::manager_brief::GLOBAL_MANAGER {
+        out.push_str("Use manager consult for evidence and manager route for authorized assignments.\n");
+    } else {
+        out.push_str(&format!(
+            "When starting jobs, always pass `--chat-session {session_id}` so the job is tracked in \
+             this chat session, e.g. `tendril job start ExecutePlan 00042 --chat-session {session_id}`.\n"
+        ));
+    }
     out.push_str("---\n\n");
 
     if is_event_role(role) {

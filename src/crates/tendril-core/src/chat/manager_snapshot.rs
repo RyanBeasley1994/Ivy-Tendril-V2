@@ -61,11 +61,18 @@ pub(crate) fn turn_context(home: &Path, session: &str, query: &str) -> (Option<S
     let Ok(settings) = crate::config::load_config(&crate::config::get_config_path(home)) else {
         return (None, false);
     };
+    if session == super::manager_brief::GLOBAL_MANAGER {
+        let names: Vec<_> = settings.projects.iter().map(|p| &p.name).collect();
+        let roster = serde_json::to_string(&names).unwrap_or_default();
+        return (Some(format!("# Configured projects (names only)\n{roster}\n\n")), false);
+    }
     let base = base_manager_session_id(session);
     let Some(project) = settings.projects.iter().find(|p| manager_session_id(&p.name) == base) else {
         return (None, false);
     };
     let mut context = snapshot_with_settings(home, &project.name, Utc::now(), Some(&settings));
+    // Older tabs and ticket threads may still carry the former size-based briefing.
+    context.push_str("\nCurrent PR policy supersedes previous size guidance. One feature per pull request, with no line limit. Keep its tests and documentation together. Separate unrelated changes.\n");
     context.push_str(&crate::project_memory::turn_context(home, &project.name, query));
     (Some(context), project.security.effective_sandbox_mode() == SandboxMode::Disabled)
 }
