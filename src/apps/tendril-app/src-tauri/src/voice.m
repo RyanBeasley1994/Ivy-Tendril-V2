@@ -1,8 +1,14 @@
 #import <AppKit/AppKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <Speech/Speech.h>
+#import <stdatomic.h>
+#import <time.h>
 
 // Only the audio tap runs off the main queue. It retains its own request.
+static _Atomic(uint64_t) lastSound;
+static uint64_t nowNanos(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+static BOOL quiet(void) { return nowNanos() - atomic_load(&lastSound) > 400 * NSEC_PER_MSEC; }
+
 static AVAudioEngine *engine;
 static SFSpeechRecognizer *recognizer;
 static SFSpeechRecognitionTask *task;
@@ -11,6 +17,11 @@ static AVSpeechSynthesizer *speaker;
 static AVSpeechSynthesisVoice *preferredVoice(void) {
     static AVSpeechSynthesisVoice *voice;
     if (voice) return voice;
+    AVSpeechSynthesisVoice *british = [AVSpeechSynthesisVoice voiceWithIdentifier:@"com.apple.siri.natural.en-GB-D"];
+    if ([british.language isEqual:@"en-GB"] && [british.identifier hasPrefix:@"com.apple.siri."]) {
+        voice = british;
+        return voice;
+    }
     for (AVSpeechSynthesisVoice *candidate in AVSpeechSynthesisVoice.speechVoices) {
         if (![candidate.language isEqual:@"en-GB"]) continue;
         NSString *name = candidate.name.lowercaseString;
@@ -56,8 +67,21 @@ static void beginListening(NSUInteger token) {
         finish(@"error", @"No microphone is available.");
         return;
     }
+    // Transcription can trail the microphone. Never start a background reply
+    // while speech is arriving but the recognizer has not produced text yet.
+    atomic_store(&lastSound, nowNanos());
     [input installTapOnBus:0 bufferSize:1024 format:format
-        block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) { [request appendAudioPCMBuffer:buffer]; }];
+        block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
+            if (buffer.floatChannelData && buffer.frameLength) {
+                float *samples = buffer.floatChannelData[0];
+                float energy = 0;
+                for (AVAudioFrameCount i=0; i<buffer.frameLength; i+=4) {
+                    energy += samples[i] * samples[i];
+                }
+                if (energy * 4 > 0.0001f * buffer.frameLength) atomic_store(&lastSound, nowNanos());
+            }
+            [request appendAudioPCMBuffer:buffer];
+        }];
     engine = audio;
     NSError *error = nil;
     if (![engine startAndReturnError:&error]) {
@@ -73,7 +97,7 @@ static void beginListening(NSUInteger token) {
             if (words.length) text = words;
             if (result.isFinal) { finish(text.length ? @"heard" : @"idle", text); return; }
             NSUInteger change = ++revision;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1800 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 730 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
                 if (generation == token && revision == change && text.length) finish(@"heard", text);
             });
         });
@@ -109,11 +133,13 @@ const char *forgeVoice(const char *command, const char *message) {
                 });
             }];
         }
-        if ([action isEqual:@"speak"]) {
+        if ([action isEqual:@"speak"] || ([action isEqual:@"speakIfQuiet"] &&
+            [phase isEqual:@"listening"] && !text.length && quiet())) {
             finish(@"speaking", @"");
             speaker = [AVSpeechSynthesizer new];
             AVSpeechUtterance *utterance = [AVSpeechUtterance speechUtteranceWithString:[NSString stringWithUTF8String:message]];
             utterance.voice = preferredVoice();
+            utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 1.06;
             [speaker speakUtterance:utterance];
         } else if ([phase isEqual:@"speaking"] && !speaker.isSpeaking) {
             finish(@"idle", @"");

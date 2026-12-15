@@ -33,3 +33,45 @@ pub async fn cmd_global_voice(
         rx.await.map_err(|e| e.to_string())?
     }
 }
+
+/// Only a local, tool-free response. No daemon, file or command access.
+#[tauri::command]
+pub async fn cmd_voice_reply(prompt: String) -> Result<String, String> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = prompt;
+        Ok(String::new())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::{c_char, CStr, CString};
+        use tokio::sync::oneshot;
+        unsafe extern "C" {
+            fn forgeVoiceReply(
+                context: usize,
+                input: *const c_char,
+                finish: extern "C" fn(usize, *const c_char),
+            );
+        }
+        extern "C" fn finish(context: usize, value: *const c_char) {
+            // Swift calls this once, even on failure. The string is borrowed only here.
+            let sender = unsafe { Box::from_raw(context as *mut oneshot::Sender<String>) };
+            let answer = unsafe { CStr::from_ptr(value) }
+                .to_string_lossy()
+                .into_owned();
+            let _ = sender.send(answer);
+        }
+        let input = CString::new(prompt.chars().take(2400).collect::<String>())
+            .map_err(|e| e.to_string())?;
+        let (sender, receiver) = oneshot::channel::<String>();
+        // Swift copies input synchronously and owns the completion until it fires.
+        unsafe {
+            forgeVoiceReply(
+                Box::into_raw(Box::new(sender)) as usize,
+                input.as_ptr(),
+                finish,
+            );
+        }
+        receiver.await.map_err(|e| e.to_string())
+    }
+}

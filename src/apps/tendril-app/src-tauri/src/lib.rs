@@ -279,6 +279,7 @@ pub fn run() {
             cmd_project_owners,
             cmd_deployments,
             voice::cmd_global_voice,
+            voice::cmd_voice_reply,
             cmd_chief,
             cmd_managers_status,
             cmd_get_project_engine,

@@ -52,7 +52,11 @@ For a task, describe the outcome and constraints. The manager is instructed to a
 
 ## 7. Speaking and steering
 
-In the Mac app, choose Voice mode in the global manager. Allow microphone and speech recognition access. British English dictation runs on the Mac and requires on-device language support. After a pause, the transcript appears briefly before Forge automatically sends it to the configured manager. Spoken replies skip code blocks and shorten long answers. Skip reply resumes listening. Escape or End voice stops voice mode. Ending voice mode does not cancel a task already sent.
+In the Mac app, open Global chat and choose Voice mode. Allow microphone and speech recognition access. British English dictation runs on this Mac. The local Apple Intelligence model can answer short conversational questions with no tools. Local exchanges are temporary. If the model is unavailable, you can still say “Ask Global” followed by your question.
+
+Project requests go to the full Global chat, which can use its existing project tools. The transcript is sent after a short pause. You can keep talking while the manager works. Say “Steer” followed by an update to interrupt a running reply. Skip reply resumes listening. Escape or End voice stops voice mode and discards local context. Ending voice mode leaves submitted work running and its reply available in Global chat.
+
+The voice indicator shows the actual Apple voice. Forge requests British Voice 4 when available through the speech API and otherwise uses the available British English voice.
 
 In chat, Enter interrupts a running reply and sends the new message in the same conversation. This does not roll back completed actions or cancel separately running workers. Use Command+Enter on Mac or Ctrl+Enter elsewhere to queue explicitly. Shift+Enter inserts a line break.
 

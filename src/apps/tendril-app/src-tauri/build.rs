@@ -26,8 +26,49 @@ fn main() {
             .status()
             .unwrap()
             .success());
+        let reply = format!("{out}/reply.o");
+        println!("cargo:rerun-if-changed=src/VoiceReply.swift");
+        let target = format!("{arch}-apple-macosx11.0");
         assert!(Command::new("xcrun")
-            .args(["ar", "rcs", &format!("{out}/libforgevoice.a"), &object])
+            .args([
+                "swiftc",
+                "-parse-as-library",
+                "-target",
+                &target,
+                "-module-cache-path",
+                &format!("{out}/swift-cache"),
+                "-emit-object",
+                "src/VoiceReply.swift",
+                "-o",
+                &reply
+            ])
+            .status()
+            .unwrap()
+            .success());
+        let xcrun = |args: &[&str]| {
+            let result = Command::new("xcrun").args(args).output().unwrap();
+            assert!(result.status.success());
+            String::from_utf8(result.stdout).unwrap().trim().to_owned()
+        };
+        let compiler = std::path::PathBuf::from(xcrun(&["--find", "swiftc"]));
+        let toolchain = compiler.parent().unwrap().parent().unwrap();
+        println!(
+            "cargo:rustc-link-search=native={}/lib/swift/macosx",
+            toolchain.display()
+        );
+        println!(
+            "cargo:rustc-link-search=native={}/usr/lib/swift",
+            xcrun(&["--show-sdk-path"])
+        );
+        println!("cargo:rustc-link-arg=-Wl,-weak_framework,FoundationModels");
+        assert!(Command::new("xcrun")
+            .args([
+                "ar",
+                "rcs",
+                &format!("{out}/libforgevoice.a"),
+                &object,
+                &reply
+            ])
             .status()
             .unwrap()
             .success());
