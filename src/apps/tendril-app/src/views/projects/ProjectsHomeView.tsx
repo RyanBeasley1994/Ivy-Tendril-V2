@@ -47,23 +47,37 @@ const ProjectMenu: React.FC<{ onOpen: () => void; onRemove: () => void; children
   </ContextMenu>
 );
 
+const missionListeners = new Map<() => void, number>();
+let snapshot: Mission[] = [];
+let polling: number | undefined;
+let pending: Promise<void> | undefined;
+function readMissions() {
+  if (pending) return;
+  pending = bridge.listMissions().then((missions) => {
+    if (!missionListeners.size) return;
+    snapshot = missions;
+    missionListeners.forEach((_, notify) => notify());
+  }).catch(() => undefined).finally(() => { pending = undefined; });
+}
+function scheduleMissions() {
+  window.clearInterval(polling);
+  if (missionListeners.size) {
+    polling = window.setInterval(readMissions, Math.min(...missionListeners.values()));
+  } else {
+    snapshot = [];
+  }
+}
 export const useMissions = (intervalMs = 15_000): Mission[] => {
-  const [missions, setMissions] = React.useState<Mission[]>([]);
-  React.useEffect(() => {
-    let live = true;
-    const load = () =>
-      bridge
-        .listMissions()
-        .then((m) => live && setMissions(m))
-        .catch(() => undefined);
-    void load();
-    const timer = window.setInterval(load, intervalMs);
+  const subscribe = React.useCallback((notify: () => void) => {
+    if (!missionListeners.size) readMissions();
+    missionListeners.set(notify, intervalMs);
+    scheduleMissions();
     return () => {
-      live = false;
-      window.clearInterval(timer);
+      missionListeners.delete(notify);
+      scheduleMissions();
     };
   }, [intervalMs]);
-  return missions;
+  return React.useSyncExternalStore(subscribe, () => snapshot);
 };
 
 type Sort = "active" | "recent" | "name" | "spend";

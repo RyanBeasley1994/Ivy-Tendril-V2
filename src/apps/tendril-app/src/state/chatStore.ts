@@ -1038,6 +1038,8 @@ export class ChatStore {
     this.initPromise = null;
     this.connectPromise = null;
     this.openedSessions.clear();
+    this.selection++;
+    this.opening = undefined;
     this.listeners.clear();
     liveChatStores.delete(this);
   }
@@ -1567,6 +1569,25 @@ export class ChatStore {
     }
   }
 
+  private selection = 0;
+  private opening?: { id: string; promise: Promise<void> };
+
+  private async readWindow(id: string) {
+    const messages = chatApi.getSession(id, MESSAGE_WINDOW);
+    const queue = chatApi.getQueue(id).catch(() => []);
+    if (!id.startsWith("manager-")) return Promise.all([messages, queue]);
+
+    // The composer can receive its queue after the conversation paints.
+    const selection = this.selection;
+    const previous = this.state.queuedItems;
+    void queue.then((items) => {
+      if (selection !== this.selection || this.state.activeSessionId !== id || previous !== this.state.queuedItems) return;
+      this.state.queuedItems = items;
+      this.notify();
+    });
+    return [await messages, undefined] as const;
+  }
+
   /**
    * V1's `ChatApp.SelectSession`, including the check it opens with: "Terminal sessions belong to the
    * AgentApp pane, never here."
@@ -1584,13 +1605,24 @@ export class ChatStore {
    * conversation — and, because `selectSession` prunes an empty *previous* session on the way out,
    * leaves that emptiness able to delete the chat the user came from.
    */
-  public async selectSession(id: string): Promise<void> {
+  public selectSession(id: string): Promise<void> {
+    if (this.opening?.id === id) return this.opening.promise;
+    const selection = ++this.selection;
+    const promise = this.openSession(id, selection).finally(() => {
+      if (selection === this.selection) this.opening = undefined;
+    });
+    this.opening = { id, promise };
+    return promise;
+  }
+
+  private async openSession(id: string, selection: number): Promise<void> {
     if (chatLauncher.revealTerminal(id)) return;
 
     const prevId = this.state.activeSessionId;
     const prevSession = this.state.activeSession;
     if (
       prevId &&
+      !id.startsWith("manager-") &&
       prevId !== id &&
       prevSession &&
       prevSession.id === prevId &&
@@ -1600,7 +1632,9 @@ export class ChatStore {
       await this.pruneEmptySessions(id);
     }
 
+    if (selection !== this.selection) return;
     this.rememberOpened();
+    if (prevId !== id) this.state.queuedItems = [];
     this.state.activeSessionId = id;
     this.state.error = null;
     this.showOpened(id);
@@ -1610,11 +1644,12 @@ export class ChatStore {
     this.syncGenerating();
     this.notify();
 
+    if (id.startsWith("manager-") && this.state.activeSession?.id === id) {
+      return this.refreshActiveSession({ preserveLocalLonger: true });
+    }
     try {
-      const [session, queue] = await Promise.all([
-        chatApi.getSession(id, MESSAGE_WINDOW),
-        chatApi.getQueue(id).catch(() => []),
-      ]);
+      const [session, queue] = await this.readWindow(id);
+      if (selection !== this.selection) return;
       // The user can switch chats while this fetch is in flight. Landing a stale session here would
       // leave `activeSession.id` disagreeing with `activeSessionId`, and every guard in
       // `handleChatEvent` compares against `activeSession.id` - so the losing session's stream would
@@ -1628,7 +1663,7 @@ export class ChatStore {
       this.state.activeSession = session;
       this.state.hasEarlierMessages = (session.totalMessages ?? 0) > session.messages.length;
       this.state.loadingEarlier = false;
-      this.state.queuedItems = queue;
+      if (queue) this.state.queuedItems = queue;
       this.backfillDraftOwners([session]);
       this.adoptSessionSelection(session);
 
@@ -1641,6 +1676,7 @@ export class ChatStore {
 
       this.notify();
     } catch (err) {
+      if (selection !== this.selection || this.state.activeSessionId !== id) return;
       this.state.error = err instanceof Error ? err.message : String(err);
       this.notify();
     }
@@ -1684,10 +1720,9 @@ export class ChatStore {
     if (!targetId) return;
     const preserveLocalLonger = options?.preserveLocalLonger ?? this.state.isGenerating;
     try {
-      const [session, queue] = await Promise.all([
-        chatApi.getSession(targetId, MESSAGE_WINDOW),
-        chatApi.getQueue(targetId).catch(() => []),
-      ]);
+      const selection = this.selection;
+      const [session, queue] = await this.readWindow(targetId);
+      if (selection !== this.selection) return;
       // Fired automatically when a turn ends (`chat.generating_state`), so this routinely races a
       // chat switch rather than only on a double-click. Without the re-check the merge below splices
       // the local messages of whichever session is on screen now into the server messages of the one
@@ -1731,7 +1766,7 @@ export class ChatStore {
         this.state.hasEarlierMessages = (session.totalMessages ?? 0) > session.messages.length;
       }
       this.state.activeSession = { ...session, messages: [...keptOlder, ...mergedMessages] };
-      this.state.queuedItems = queue;
+      if (queue) this.state.queuedItems = queue;
       this.backfillDraftOwners([session]);
 
       // Also update in sessions list
@@ -1847,6 +1882,11 @@ export class ChatStore {
 
       await chatApi.deleteSession(id);
       this.openedSessions.delete(id);
+      if (this.state.activeSession?.id === id) this.state.activeSession = null;
+      if (this.opening?.id === id) {
+        this.selection++;
+        this.opening = undefined;
+      }
       this.state.sessions = this.state.sessions.filter((s) => s.id !== id);
       if (this.pinnedSessions[id]) {
         delete this.pinnedSessions[id];
@@ -1933,7 +1973,7 @@ export class ChatStore {
         const res = await chatApi.postMessage(sessionId, prompt, options);
         if (res.queued) {
           const queue = await chatApi.getQueue(sessionId);
-          this.state.queuedItems = queue;
+          if (queue) this.state.queuedItems = queue;
           this.notify();
         }
       } else {

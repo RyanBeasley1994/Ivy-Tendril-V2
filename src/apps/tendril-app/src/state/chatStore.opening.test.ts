@@ -80,3 +80,30 @@ describe("opening a conversation", () => {
     expect(store.getState().activeSessionId).toBe("new");
   });
 });
+
+it("opens a manager once without waiting for a slow queue", async () => {
+  const store = new ChatStore();
+  vi.mocked(chatApi.getSession).mockReset().mockResolvedValue(chat("manager-a"));
+  vi.mocked(chatApi.getQueue).mockReturnValueOnce(never());
+  await Promise.all([store.selectSession("manager-a"), store.selectSession("manager-a")]);
+  expect(chatApi.getSession).toHaveBeenCalledTimes(1);
+  expect(store.getState().activeSession?.id).toBe("manager-a");
+  store.destroy();
+});
+
+it("ignores an older manager response after switching away and back", async () => {
+  const store = new ChatStore();
+  let resolve = (_: ChatSession) => {};
+  vi.mocked(chatApi.getSession).mockReset().mockImplementation(async (id) => chat(id))
+    .mockReturnValueOnce(new Promise((done) => (resolve = done)));
+  const old = store.selectSession("manager-a");
+  await store.selectSession("manager-b");
+  await store.selectSession("manager-a");
+  resolve(chat("manager-a", "obsolete"));
+  await old;
+  expect(store.getState().activeSession?.messages[0].content).toBe("hello");
+  vi.mocked(chatApi.getSession).mockReturnValueOnce(never());
+  void store.selectSession("manager-b");
+  expect(store.getState().activeSession?.id).toBe("manager-b");
+  store.destroy();
+});

@@ -26,7 +26,7 @@ test("a live tool replaces the thinking label and a question gets its own card",
   );
   const props = { draft: vi.fn(), content: "", turn, renderText };
   const { rerender } = render(<ManagerReply {...props} live />);
-  expect(screen.getByRole("status")).toHaveTextContent("Read");
+  expect(screen.getByRole("status")).toHaveTextContent("Reading");
   const content = "```questions\nquestions:\n  - id: scope\n    title: Choose scope\n```";
   rerender(<ManagerReply {...props} content={content} live={false} />);
   expect(screen.getByRole("region", { name: "Manager question" })).toHaveTextContent(

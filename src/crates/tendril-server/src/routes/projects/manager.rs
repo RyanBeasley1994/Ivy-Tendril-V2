@@ -66,6 +66,11 @@ pub(crate) async fn refresh_briefing(state: &AppState, project: &str) {
         return;
     }
     let Ok(session) = state.chat_manager.get_session(&id).await else { return };
+    update_briefing(state, &project, &session).await;
+}
+
+async fn update_briefing(state: &AppState, project: &ProjectInfo, session: &tendril_core::chat::ChatSession) {
+    let id = manager_session_id(&project.name);
     let Some(old) = session.messages.iter().find(|m| m.role == "system" && is_briefing(&m.content)) else {
         return;
     };
@@ -92,11 +97,10 @@ pub async fn get_or_create_project_manager(
     let title = format!("Manager · {}", project.name);
     match open_manager_session(&state, &project.name, &id, &title).await {
         Ok((session, created)) => {
-            if !created {
-                refresh_briefing(&state, &project.name).await;
+            if !created && !state.chat_manager.is_generating(&id).await {
+                update_briefing(&state, &project, &session).await;
             }
             // The caller wants the id; the conversation itself is fetched by its own tail.
-            let session = state.chat_manager.get_session(&id).await.unwrap_or(session);
             (StatusCode::OK, Json(crate::routes::chat::summary_json(&session))).into_response()
         }
         Err(response) => response,
@@ -330,17 +334,33 @@ pub async fn project_owners(State(state): State<Arc<AppState>>) -> impl IntoResp
 /// has never been opened is simply not working.
 pub async fn managers_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let settings = load_config(&state.config_path).unwrap_or_default();
+    let dir = state.mission_driver.paths().missions_dir.clone();
+    let waiting = tokio::task::spawn_blocking(move || {
+        let mut counts = std::collections::HashMap::new();
+        let now = Utc::now();
+        for file in tendril_core::missions::store::list_missions(&dir) {
+            let m = file.mission;
+            if crate::attention::mission_needs_operator(m.state, m.updated, now, false) {
+                let entry = counts.entry(m.project.to_ascii_lowercase()).or_insert([0usize; 2]);
+                entry[0] += 1;
+                entry[1] += usize::from(crate::attention::mission_needs_operator(m.state, m.updated, now, true));
+            }
+        }
+        counts
+    }).await.unwrap_or_default();
     let mut out = serde_json::Map::new();
     for project in &settings.projects {
         let id = manager_session_id(&project.name);
         let working = state.chat_manager.is_generating(&id).await;
-        let updated = state
-            .chat_manager
-            .get_session(&id)
-            .await
-            .ok()
-            .map(|s| s.updated_at.to_rfc3339());
-        let attention = crate::attention::for_project(&state, &project.name).await;
+        let activity = state.chat_manager.inspect_session(&id, |s| {
+            (s.updated_at.to_rfc3339(), crate::attention::ends_on_question(s, working))
+        }).await.ok();
+        let counts = waiting.get(&project.name.to_ascii_lowercase()).copied().unwrap_or_default();
+        let attention = crate::attention::Attention {
+            waiting_missions: counts[usize::from(activity.is_some())],
+            asked: activity.as_ref().is_some_and(|(_, asked)| *asked),
+        };
+        let updated = activity.map(|(updated, _)| updated);
         out.insert(
             project.name.clone(),
             json!({

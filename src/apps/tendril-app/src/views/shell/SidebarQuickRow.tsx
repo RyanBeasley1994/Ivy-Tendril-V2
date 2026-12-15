@@ -32,11 +32,11 @@ export const SidebarQuickRow: React.FC<{
       title={collapsed ? label : undefined}
       data-testid={`quick-${id}`}
       className={cn(
-        "relative flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-[10px] border text-[12.5px] font-medium transition-colors",
+        "relative flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-medium transition-colors",
         collapsed ? "w-9 shrink-0" : "flex-1",
         isActive(id)
-          ? "border-primary/50 bg-primary/10 text-foreground"
-          : "border-border bg-card text-muted-foreground hover:border-primary/30 hover:text-foreground",
+          ? "bg-primary/10 text-foreground"
+          : "text-muted-foreground hover:bg-secondary hover:text-foreground",
       )}
     >
       {icon}

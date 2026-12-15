@@ -1,3 +1,4 @@
+import { LiveActivity } from "../components/chat/LiveActivity";
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
 import { ChatInput, ChatMessageList } from "@ivy-interactive/components/renderers";
 import {
@@ -1041,13 +1042,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   ))
                 )}
 
-                {/* The live turn's own status line, as V1 renders it: muted, in the thread, at the
-                  leading edge where the reply will appear. */}
-                {isGenerating && !(managerThread && latestMessage?.role === "assistant" && messages.at(-1)?.id === latestMessage.id) && (
-                  <div className="flex min-h-6 w-full items-center gap-2 text-muted-foreground">
-                    <Spinner size="md" />
-                    <span>{t("view.working")}</span>
-                  </div>
+                {isGenerating && !(latestMessage?.role === "assistant" && messages.at(-1)?.id === latestMessage.id) && (
+                  <LiveActivity turn={null} />
                 )}
 
                 {/* Sized by the pin so the pinned row can sit at the top of the viewport. */}

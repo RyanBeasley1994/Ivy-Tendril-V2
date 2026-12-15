@@ -228,6 +228,14 @@ impl ChatExecutionManager {
         Ok((s.tail(keep), s.messages.len()))
     }
 
+    /// Read a small projection without cloning a cached conversation and its tool logs.
+    pub async fn inspect_session<T>(&self, id: &str, read: impl FnOnce(&ChatSession) -> T) -> Result<T> {
+        if let Some(session) = self.sessions.read().await.get(id) {
+            return Ok(read(session));
+        }
+        Ok(read(&self.get_session(id).await?))
+    }
+
     pub async fn get_session(&self, id: &str) -> Result<ChatSession> {
         {
             let map = self.sessions.read().await;

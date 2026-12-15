@@ -6,6 +6,10 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@ivy-interactive/components/ui";
 import type { Job, Mission, ProjectSummary } from "../../types/api";
@@ -731,6 +735,21 @@ const WorkingDot: React.FC<{ session: string }> = ({ session }) => {
 /** Each project's managers as last seen, so coming back to a project shows its chat at once. */
 const knownManagers = new Map<string, { mainId: string; tabs: ManagerTab[] }>();
 
+const requestManager = (name: string) => ({
+  main: bridge.getProjectManager(name),
+  tabs: bridge.listManagerTabs(name).catch(() => null),
+});
+const pendingManagers = new Map<string, ReturnType<typeof requestManager>>();
+
+function managerDetails(name: string) {
+  const pending = pendingManagers.get(name);
+  if (pending) return pending;
+  const request = requestManager(name);
+  pendingManagers.set(name, request);
+  void Promise.allSettled([request.main, request.tabs]).then(() => pendingManagers.delete(name));
+  return request;
+}
+
 const ManagerChat: React.FC<{
   activity: React.ReactNode;
   project: ProjectSummary;
@@ -753,14 +772,20 @@ const ManagerChat: React.FC<{
 
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
 
+  const revision = React.useRef(0);
   const show = React.useCallback(
     async (tab: string, session: string, refresh = false) => {
-      const opening = chatStore.selectSession(session);
-      // One opened before is already on screen; the daemon's copy lands behind it.
-      if (!chatStore.hasOpened(session)) await opening;
+      const current = ++revision.current;
       setActive(tab);
       rememberTab(project.name, tab);
-      await opening;
+      setReady(chatStore.hasOpened(session));
+      await chatStore.selectSession(session);
+      if (current !== revision.current) return;
+      if (chatStore.getState().activeSession?.id !== session) {
+        setError(chatStore.getState().error || "Conversation unavailable");
+        return;
+      }
+      setReady(true);
       if (refresh) void chatStore.fetchSessions();
     },
     [project.name],
@@ -768,46 +793,46 @@ const ManagerChat: React.FC<{
 
   React.useEffect(() => {
     let live = true;
-    setReady(false);
+    const name = project.name;
+    const known = knownManagers.get(name);
+    const last = rememberedTab(name);
+    const previous = known?.tabs.find((t) => t.id === last && !t.closedAt);
+    const cached = previous?.sessionId ?? known?.mainId;
+    const openCached = cached && chatStore.hasOpened(cached);
     setError(null);
-    setActive("main");
-    const open = async (main: string, list: ManagerTab[]) => {
-      setMainId(main);
-      setTabs(list);
-      const last = rememberedTab(project.name);
-      const reopen = list.find((t) => t.id === last && !t.closedAt);
-      const target = reopen ? reopen.sessionId : main;
-      const opening = reopen ? show(reopen.id, target) : show("main", target);
-      if (chatStore.hasOpened(target)) setReady(true);
-      await opening;
-    };
-    void (async () => {
-      try {
-        await chatStore.connect();
-        if (!live) return;
-        const known = knownManagers.get(project.name);
-        const shown = known ? open(known.mainId, known.tabs) : null;
-        const [session, list] = await Promise.all([
-          bridge.getProjectManager(project.name),
-          bridge.listManagerTabs(project.name).catch(() => [] as ManagerTab[]),
-        ]);
-        if (!live) return;
-        if (shown && known?.mainId === session.id) {
-          setTabs(list);
-          await shown;
-        } else {
-          await open(session.id, list);
-        }
-        if (!live) return;
-        setReady(true);
-        // The list is the sidebar's; the conversation does not wait for it.
-        void chatStore.init().catch(() => undefined);
-      } catch (e) {
-        if (live) fail(e);
+    setReady(false);
+    void chatStore.connect().catch(() => undefined);
+    if (known && openCached) {
+      setMainId(known.mainId);
+      setTabs(known.tabs);
+      void show(previous?.id ?? "main", cached);
+    }
+    const initial = revision.current;
+    const { main, tabs: listing } = managerDetails(name);
+    void main.then(async ({ id }) => {
+      if (!live || initial !== revision.current) return;
+      setMainId(id);
+      void chatStore.init().catch(() => undefined);
+      // Only a remembered secondary manager needs the list to resolve its session.
+      if ((!last || last === "main") && (!openCached || id !== cached)) {
+        void show("main", id);
       }
-    })();
+      const expected = revision.current;
+      const list = await listing;
+      if (!live || expected !== revision.current) return;
+      const available = list ?? known?.tabs ?? [];
+      setTabs(available);
+      if (last && last !== "main") {
+        const target = available.find((t) => t.id === last && !t.closedAt);
+        const session = target?.sessionId ?? id;
+        if (!openCached || session !== cached) void show(target?.id ?? "main", session);
+      }
+    }).catch((e) => {
+      if (live && !openCached && initial === revision.current) fail(e);
+    });
     return () => {
       live = false;
+      revision.current++;
     };
   }, [project.name, show]);
 
@@ -824,7 +849,10 @@ const ManagerChat: React.FC<{
   );
 
   React.useEffect(() => {
-    if (ready && mainId) knownManagers.set(project.name, { mainId, tabs });
+    if (!ready || !mainId) return;
+    knownManagers.delete(project.name);
+    knownManagers.set(project.name, { mainId, tabs });
+    if (knownManagers.size > 20) knownManagers.delete(knownManagers.keys().next().value!);
   }, [ready, mainId, tabs, project.name]);
 
   const minimise = () => {
@@ -953,51 +981,35 @@ const ManagerChat: React.FC<{
                   <WorkingDot session={t.sessionId} /><span className="truncate">{t.title}</span>
                 </DropdownMenuItem>
               ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-        {activeTab && <>
-          <button type="button" aria-label="Rename conversation" onClick={() => setRenaming(activeTab.id)}
-            className="rounded-md p-1.5 text-muted-foreground hover:bg-muted"><Pencil className="size-3.5" /></button>
-          <button type="button" aria-label={`Close ${activeTab.title}`} onClick={() => void closeTab(activeTab)}
-            className="rounded-md p-1.5 text-muted-foreground hover:bg-muted"><X className="size-3.5" /></button>
-        </>}
-        <button
-          type="button"
-          aria-label="New manager"
-          title="New manager"
-          data-testid="manager-tab-new"
-          disabled={busy}
-          onClick={() => void addTab()}
-          className="mb-1 ml-0.5 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-        >
-          <Plus className="size-3.5" aria-hidden="true" />
-        </button>
-        <span className="ml-auto" />
-        {closedTabs.length > 0 && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                aria-label="Closed managers"
-                title="Reopen a closed manager"
-                className="mb-1 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <History className="size-3.5" aria-hidden="true" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {closedTabs.map((t) => (
-                <DropdownMenuItem key={t.id} onSelect={() => void reopenTab(t)}>
-                  <span className="truncate">{t.title}</span>
-                  <span className="ml-3 text-[11px] text-muted-foreground">
-                    {t.closedAt ? `closed ${ago(t.closedAt)} ago` : ""}
-                  </span>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={busy} data-testid="manager-tab-new" onSelect={() => void addTab()}>
+                <Plus className="mr-2 size-3.5"/>New conversation
+              </DropdownMenuItem>
+              {activeTab && <>
+                <DropdownMenuItem onSelect={() => setRenaming(activeTab.id)}>
+                  <Pencil className="mr-2 size-3.5"/>Rename conversation
                 </DropdownMenuItem>
-              ))}
+                <DropdownMenuItem onSelect={() => void closeTab(activeTab)}>
+                  <X className="mr-2 size-3.5"/>Close conversation
+                </DropdownMenuItem>
+              </>}
+              {closedTabs.length > 0 && (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger><History className="mr-2 size-3.5"/>Reopen conversation</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="max-h-72 max-w-[65vw] overflow-auto">
+                    {closedTabs.map(t => (
+                      <DropdownMenuItem key={t.id} onSelect={() => void reopenTab(t)}>
+                        <span className="truncate">{t.title}</span>
+                        <span className="ml-3 text-[11px] text-muted-foreground">{t.closedAt ? ago(t.closedAt)+" ago" : ""}</span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         )}
+        <span className="ml-auto" />
         <button
           type="button"
           aria-label="Minimise this manager"

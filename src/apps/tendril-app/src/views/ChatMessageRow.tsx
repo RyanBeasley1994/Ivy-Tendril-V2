@@ -1,3 +1,4 @@
+import { LiveActivity } from "../components/chat/LiveActivity";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ChatBubble, ChatBubbleMessage } from "@ivy-interactive/components/renderers";
 import {
@@ -437,11 +438,12 @@ export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(function
               <QuestionsDraftContext.Provider value={store.questionDraftStore(message.id)}>
                 <QuestionsSubmitContext.Provider value={handleQuestionSubmit}>
                   {onManagerDraft && !isSystem ? (
-                    <ManagerReply content={content} live={isLiveTurn} turn={parsedTurn} renderText={renderMarkdown} draft={onManagerDraft} />
+                    <ManagerReply timestamp={message.timestamp} content={content} live={isLiveTurn} turn={parsedTurn} renderText={renderMarkdown} draft={onManagerDraft} />
                   ) : <>
                   <TurnActivity segments={turnSegments} renderText={renderMarkdown} />
                   {!turnSegments.some((segment) => segment.kind === "text") &&
                     renderMarkdown(content, "body")}
+                  {isLiveTurn && <LiveActivity turn={parsedTurn} timestamp={message.timestamp} writing={!!content} />}
                   </>}
                 </QuestionsSubmitContext.Provider>
               </QuestionsDraftContext.Provider>

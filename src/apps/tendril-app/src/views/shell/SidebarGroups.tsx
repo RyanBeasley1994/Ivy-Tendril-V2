@@ -1,5 +1,18 @@
 import React from "react";
-import { ChevronRight, FolderPlus, MoreHorizontal, Plus, Search, X } from "lucide-react";
+import { ivyColorVar } from "@ivy-interactive/components";
+import {
+  ChevronRight,
+  FolderPlus,
+  MoreHorizontal,
+  Plus,
+  Search,
+  X,
+  ListFilter,
+  Check,
+  Folder,
+  FolderOpen,
+  Inbox,
+} from "lucide-react";
 import { cn } from "@ivy-interactive/components/ui";
 import {
   ContextMenu,
@@ -97,7 +110,14 @@ const load = async (): Promise<{ groups: Group[]; otherCollapsed: boolean }> => 
 
 const newId = () => Math.random().toString(36).slice(2, 10);
 
-type Activity = { busy: boolean; needsYou: number; unread: boolean };
+type Activity = { busy: boolean; needsYou: number; unread: boolean; detail?: string };
+const filters = {
+  all: "All projects",
+  needs: "Needs you",
+  busy: "Running",
+  unread: "Unread replies",
+};
+type Filter = keyof typeof filters;
 
 interface Props {
   projects: ProjectSummary[];
@@ -122,10 +142,19 @@ const parseTarget = (t: string): { groupId: string; before?: string } | null => 
   return kind === "r" ? { groupId, before: rest.join("|") } : { groupId };
 };
 
-export const SidebarGroups: React.FC<Props> = ({ projects, jobs, activeProject, onOpenProject, onSearch, onAddProject }) => {
+export const SidebarGroups: React.FC<Props> = ({
+  projects,
+  jobs,
+  activeProject,
+  onOpenProject,
+  onSearch,
+  onAddProject,
+}) => {
   const [groups, setGroups] = React.useState<Group[] | null>(null);
   const [otherCollapsed, setOtherCollapsed] = React.useState(true);
   const [editing, setEditing] = React.useState<string | null>(null);
+  const [query, setQuery] = React.useState("");
+  const [filter, setFilter] = React.useState<Filter>("all");
   const missions = useMissions(10_000);
   const activity = useManagerActivity();
   const unread = useManagerUnread(activity, activeProject);
@@ -140,19 +169,38 @@ export const SidebarGroups: React.FC<Props> = ({ projects, jobs, activeProject, 
   const save = (next: Group[], nextOther = otherCollapsed) => {
     setGroups(next);
     setOtherCollapsed(nextOther);
-    void bridge.saveUiState(STATE_KEY, JSON.stringify({ groups: next, otherCollapsed: nextOther })).catch(() => undefined);
+    void bridge
+      .saveUiState(STATE_KEY, JSON.stringify({ groups: next, otherCollapsed: nextOther }))
+      .catch(() => undefined);
   };
 
   const status = React.useMemo(() => {
-    const out: Record<string, Activity> = {};
+    const out: Record<string, Activity> = Object.create(null);
     for (const p of projects) {
       const a = activity[p.name];
       const s = projectStatus(p.name, missions, jobs, a?.working ?? false);
-      out[p.name] = {
-        busy: s.busy,
-        needsYou: (a?.needsYou ?? 0) + (s.attention.length > 0 && !a?.needsYou ? 1 : 0),
-        unread: unread.has(p.name),
-      };
+      const pending = s.live.filter((m) => ["Paused", "AwaitingApproval"].includes(m.state));
+      const needsYou = a?.needsYou ?? pending.length;
+      const busy =
+        !!a?.working ||
+        s.runningJobs.some((j) => j.status === "Running") ||
+        s.live.some((m) => !m.rateLimit && ["Planning", "Running", "Validating"].includes(m.state));
+      const detail = a?.asked
+        ? "Manager asked a question"
+        : pending.length
+          ? pending[0].state === "Paused"
+            ? "Paused · " + pending[0].title
+            : "Approval · " + pending[0].title
+          : unread.has(p.name)
+            ? "New manager reply"
+            : busy
+              ? s.currentTask || "Manager active"
+              : s.live.some((m) => m.rateLimit)
+                ? "Waiting for rate limit"
+                : s.runningJobs.length
+                  ? "Queued"
+                  : undefined;
+      out[p.name] = { busy, needsYou, unread: unread.has(p.name), detail };
     }
     return out;
   }, [projects, missions, jobs, activity, unread]);
@@ -169,7 +217,11 @@ export const SidebarGroups: React.FC<Props> = ({ projects, jobs, activeProject, 
       if (!moving) return;
       const rest = groups.filter((g) => g.id !== d.id);
       const at = t.groupId === OTHER_ID ? rest.length : rest.findIndex((g) => g.id === t.groupId);
-      save([...rest.slice(0, at < 0 ? rest.length : at), moving, ...rest.slice(at < 0 ? rest.length : at)]);
+      save([
+        ...rest.slice(0, at < 0 ? rest.length : at),
+        moving,
+        ...rest.slice(at < 0 ? rest.length : at),
+      ]);
       return;
     }
     if (t.before === d.project) return;
@@ -183,7 +235,11 @@ export const SidebarGroups: React.FC<Props> = ({ projects, jobs, activeProject, 
         if (g.id === d.from || g.id === t.groupId) list = list.filter((p) => p !== d.project);
         if (g.id !== t.groupId) return list === g.projects ? g : { ...g, projects: list };
         const at = t.before ? list.indexOf(t.before) : -1;
-        return { ...g, projects: at < 0 ? [...list, d.project] : [...list.slice(0, at), d.project, ...list.slice(at)] };
+        return {
+          ...g,
+          projects:
+            at < 0 ? [...list, d.project] : [...list.slice(0, at), d.project, ...list.slice(at)],
+        };
       }),
     );
   });
@@ -191,10 +247,25 @@ export const SidebarGroups: React.FC<Props> = ({ projects, jobs, activeProject, 
 
   if (groups === null) return null;
 
-  const names = new Set(projects.map((p) => p.name));
+  const colors = new Map(projects.map((p) => [p.name, p.color]));
+  const names = new Set(colors.keys());
   const grouped = new Set(groups.flatMap((g) => g.projects));
   const other = projects.map((p) => p.name).filter((n) => !grouped.has(n));
 
+  const term = query.trim().toLowerCase();
+  const filtering = !!term || filter !== "all";
+  const matches = (name: string, mode: Filter) => {
+    const s = status[name];
+    return (
+      name.toLowerCase().includes(term) &&
+      (mode === "all" || (mode === "needs" ? s.needsYou > 0 : s[mode]))
+    );
+  };
+  const visible = [...names].filter((n) => matches(n, filter));
+  const reset = () => {
+    setQuery("");
+    setFilter("all");
+  };
   const update = (id: string, f: (g: Group) => Group | null) =>
     save(groups.flatMap((g) => (g.id === id ? [f(g)].filter((x): x is Group => x !== null) : [g])));
   const addTo = (groupId: string, project: string) =>
@@ -208,56 +279,103 @@ export const SidebarGroups: React.FC<Props> = ({ projects, jobs, activeProject, 
   const removeFrom = (groupId: string, project: string) =>
     update(groupId, (g) => ({ ...g, projects: g.projects.filter((p) => p !== project) }));
   const createGroup = () => {
+    reset();
     const g: Group = { id: newId(), name: "New group", projects: [] };
-    save([...groups, g]);
+    save([...groups, g], false);
     setEditing(g.id);
   };
 
   const row = (project: string, groupId: string, color?: string) => {
+    const tint = colors.get(project);
     const s = status[project] ?? { busy: false, needsYou: 0, unread: false };
     return (
       <div
         key={project}
         {...dnd.target(rowTarget(groupId, project))}
         className={cn(
-          "group/row relative rounded-md",
+          "group/row relative rounded-lg",
           dropTarget === rowTarget(groupId, project) && "shadow-[inset_0_2px_0_var(--primary)]",
         )}
       >
         {color && (
-          <span className="absolute bottom-1 left-[13px] top-1 w-0.5 rounded-full opacity-50" style={{ background: color }} aria-hidden="true" />
+          <span
+            className="absolute bottom-1 left-[13px] top-1 w-0.5 rounded-full opacity-50"
+            style={{ background: color }}
+            aria-hidden="true"
+          />
         )}
         <button
           type="button"
-          {...dnd.source({ kind: "project", project, from: groupId }, project)}
+          {...(!filtering ? dnd.source({ kind: "project", project, from: groupId }, project) : {})}
           data-drawer-close
           onClick={() => onOpenProject(project)}
           aria-current={activeProject === project ? "page" : undefined}
           className={cn(
-            "flex h-8 w-full items-center gap-2 rounded-md pl-7 pr-2 text-left text-[13px] transition-colors",
+            "flex min-h-9 w-full items-center gap-2.5 rounded-lg py-1.5 text-left text-[13px] transition-colors",
+            filtering || !groups.length ? "pl-2.5" : "pl-6",
+            groupId !== OTHER_ID ? "pr-8" : "pr-2",
             activeProject === project
-              ? "bg-secondary text-foreground"
+              ? "bg-primary/10 font-medium text-foreground shadow-[inset_2px_0_var(--primary)]"
               : s.unread
                 ? "bg-primary/12 font-medium text-foreground shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--primary)_35%,transparent)] hover:bg-primary/18"
                 : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
           )}
           title={s.unread ? "The manager has replied" : undefined}
         >
-          <ActivityDot busy={s.busy} needsYou={s.needsYou} unread={s.unread} />
-          <span className="min-w-0 flex-1 truncate">{project}</span>
+          <span
+            aria-hidden="true"
+            style={
+              tint
+                ? {
+                    backgroundColor: `color-mix(in oklab, ${ivyColorVar(tint)} 18%, transparent)`,
+                    color: "var(--foreground)",
+                  }
+                : undefined
+            }
+            className={cn(
+              "grid size-6 shrink-0 place-items-center rounded-md text-[11px] font-semibold uppercase",
+              activeProject === project
+                ? "bg-primary/20 text-foreground"
+                : "bg-secondary text-muted-foreground",
+            )}
+          >
+            {Array.from(project)[0]}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{project}</span>
+            {s.detail && (
+              <span className="block truncate text-[11px] font-normal text-muted-foreground">
+                {s.detail}
+              </span>
+            )}
+          </span>
+          {!s.needsYou && <ActivityDot busy={s.busy} needsYou={0} unread={s.unread} />}
           {s.needsYou > 0 && (
-            <span className="rounded-full bg-warning/15 px-1.5 font-mono text-[10px] text-warning">{s.needsYou}</span>
+            <span
+              aria-label={s.needsYou + " need attention"}
+              className="rounded-md bg-warning/15 px-1.5 font-mono text-[11px] text-warning"
+            >
+              {s.needsYou}
+            </span>
           )}
         </button>
         {groupId !== OTHER_ID && (
-          <button
-            type="button"
-            onClick={() => removeFrom(groupId, project)}
-            aria-label={`Remove ${project} from group`}
-            className="absolute right-1.5 top-1/2 hidden size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground group-hover/row:inline-flex"
-          >
-            <X className="size-3" aria-hidden="true" />
-          </button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={project + " options"}
+                className="absolute right-1 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-md text-muted-foreground hover:bg-secondary focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(hover:hover)]:opacity-0 group-hover/row:opacity-100"
+              >
+                <MoreHorizontal className="size-4" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => removeFrom(groupId, project)}>
+                Remove from group
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
       </div>
     );
@@ -277,20 +395,39 @@ export const SidebarGroups: React.FC<Props> = ({ projects, jobs, activeProject, 
       className={cn(
         "group/head flex h-8 items-center gap-1 rounded-md px-1",
         dropTarget === groupTarget(id) &&
-          (dnd.dragging?.kind === "group" ? "shadow-[inset_0_2px_0_var(--primary)]" : "bg-primary/10 ring-1 ring-primary/40"),
+          (dnd.dragging?.kind === "group"
+            ? "shadow-[inset_0_2px_0_var(--primary)]"
+            : "bg-primary/10 ring-1 ring-primary/40"),
       )}
     >
       <button
         type="button"
-        {...(id !== OTHER_ID ? dnd.source({ kind: "group", id }, typeof label === "string" ? label : "Group") : {})}
+        {...(id !== OTHER_ID
+          ? dnd.source({ kind: "group", id }, typeof label === "string" ? label : "Group")
+          : {})}
+        aria-expanded={!collapsed}
         onClick={toggle}
         className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[12.5px] font-semibold text-muted-foreground hover:text-foreground"
       >
-        <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", !collapsed && "rotate-90")} aria-hidden="true" />
-        {color && <span className="size-2.5 shrink-0 rounded-[3px]" style={{ background: color }} aria-hidden="true" />}
-        <span className="min-w-0 truncate" style={color ? { color } : undefined}>{label}</span>
+        <ChevronRight
+          className={cn("size-3.5 shrink-0 transition-transform", !collapsed && "rotate-90")}
+          aria-hidden="true"
+        />
+        {collapsed ? (
+          <Folder className="size-3.5 shrink-0" style={{ color }} />
+        ) : (
+          <FolderOpen className="size-3.5 shrink-0" style={{ color }} />
+        )}
+        <span className="min-w-0 truncate" style={color ? { color } : undefined}>
+          {label}
+        </span>
         {collapsed && (count.busy > 0 || count.needs > 0 || count.unread > 0) && (
-          <ActivityDot busy={count.busy > 0} needsYou={count.needs} unread={count.unread > 0} className="ml-1" />
+          <ActivityDot
+            busy={count.busy > 0}
+            needsYou={count.needs}
+            unread={count.unread > 0}
+            className="ml-1"
+          />
         )}
       </button>
       {menu}
@@ -304,26 +441,38 @@ export const SidebarGroups: React.FC<Props> = ({ projects, jobs, activeProject, 
         <k.SubTrigger disabled={candidates.length === 0}>Add project</k.SubTrigger>
         <k.SubContent className="max-h-72 overflow-y-auto">
           {candidates.map((n) => (
-            <k.Item key={n} onSelect={() => addTo(g.id, n)}>{n}</k.Item>
+            <k.Item key={n} onSelect={() => addTo(g.id, n)}>
+              {n}
+            </k.Item>
           ))}
         </k.SubContent>
       </k.Sub>
       <k.Item onSelect={() => setEditing(g.id)}>Rename</k.Item>
       <k.Sub>
         <k.SubTrigger>
-          <span className="mr-2 size-2.5 rounded-[3px] border border-border" style={g.color ? { background: g.color, borderColor: g.color } : undefined} aria-hidden="true" />
+          <span
+            className="mr-2 size-2.5 rounded-[3px] border border-border"
+            style={g.color ? { background: g.color, borderColor: g.color } : undefined}
+            aria-hidden="true"
+          />
           Colour
         </k.SubTrigger>
         <k.SubContent>
           {GROUP_COLORS.map((c) => (
             <k.Item key={c.value} onSelect={() => update(g.id, (x) => ({ ...x, color: c.value }))}>
-              <span className="mr-2 size-3 rounded-[3px]" style={{ background: c.value }} aria-hidden="true" />
+              <span
+                className="mr-2 size-3 rounded-[3px]"
+                style={{ background: c.value }}
+                aria-hidden="true"
+              />
               {c.name}
               {g.color === c.value && <span className="ml-auto pl-3 text-muted-foreground">✓</span>}
             </k.Item>
           ))}
           <k.Separator />
-          <k.Item onSelect={() => update(g.id, (x) => ({ ...x, color: undefined }))}>No colour</k.Item>
+          <k.Item onSelect={() => update(g.id, (x) => ({ ...x, color: undefined }))}>
+            No colour
+          </k.Item>
         </k.SubContent>
       </k.Sub>
       <k.Separator />
@@ -338,151 +487,269 @@ export const SidebarGroups: React.FC<Props> = ({ projects, jobs, activeProject, 
   });
 
   return (
-    <div className="tcc-sidebar-groups mb-2 mt-2 flex min-h-0 shrink flex-col gap-0.5 overflow-y-auto" data-testid="sidebar-groups">
-      <div className="flex items-center px-2.5 pb-1">
-        <span className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-muted-foreground">Groups</span>
-        {onSearch && (
-          <button
-            type="button"
-            onClick={onSearch}
-            aria-label="Search"
-            title="Search (⌘K)"
-            className="ml-auto inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"
-          >
-            <Search className="size-3.5" aria-hidden="true" />
-          </button>
-        )}
-        {onAddProject && (
-          <button
-            type="button"
-            onClick={onAddProject}
-            aria-label="New project"
-            title="New project"
-            className={cn(
-              "inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground",
-              !onSearch && "ml-auto",
+    <div
+      className="tcc-sidebar-groups mt-3 flex min-h-0 flex-1 flex-col"
+      data-testid="sidebar-groups"
+    >
+      <div className="flex shrink-0 items-center gap-2 px-2 pb-2">
+        <span className="text-[13px] font-semibold text-foreground">Projects</span>
+        <span className="font-mono text-[11px] text-muted-foreground">{names.size}</span>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label="Project menu"
+              className="ml-auto grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-secondary"
+            >
+              <MoreHorizontal className="size-4" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {onAddProject && (
+              <DropdownMenuItem onSelect={onAddProject}>
+                <Plus className="mr-2 size-4" />
+                New project
+              </DropdownMenuItem>
             )}
-          >
-            <FolderPlus className="size-3.5" aria-hidden="true" />
+            <DropdownMenuItem onSelect={createGroup}>
+              <FolderPlus className="mr-2 size-4" />
+              New group
+            </DropdownMenuItem>
+            {onSearch && (
+              <DropdownMenuItem onSelect={onSearch}>
+                <Search className="mr-2 size-4" />
+                Search plans <span className="ml-auto pl-4 text-muted-foreground">⌘K</span>
+              </DropdownMenuItem>
+            )}
+            {!!groups.length && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onSelect={() => {
+                    reset();
+                    save(
+                      groups.map((g) => ({ ...g, collapsed: false })),
+                      false,
+                    );
+                  }}
+                >
+                  Expand all groups
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    reset();
+                    save(
+                      groups.map((g) => ({ ...g, collapsed: true })),
+                      true,
+                    );
+                  }}
+                >
+                  Collapse all groups
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      <div className="mx-1 mb-2 flex h-8 shrink-0 items-center gap-1 rounded-lg border border-border bg-background/60 pl-2 pr-1 focus-within:border-primary/70">
+        <Search className="size-3.5 shrink-0 text-muted-foreground" />
+        <input
+          value={query}
+          aria-label="Find a project"
+          placeholder="Find a project"
+          className="min-w-0 flex-1 bg-transparent px-1 text-xs outline-none placeholder:text-muted-foreground"
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") reset();
+            if (e.key === "Enter" && visible.length === 1) onOpenProject(visible[0]);
+          }}
+        />
+        {query && (
+          <button type="button" aria-label="Clear search" onClick={() => setQuery("")}>
+            <X className="size-3.5" />
           </button>
         )}
-        <button
-          type="button"
-          onClick={createGroup}
-          aria-label="New group"
-          title="New group"
-          className={cn(
-            "inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground",
-            !onSearch && !onAddProject && "ml-auto",
-          )}
-        >
-          <Plus className="size-3.5" aria-hidden="true" />
-        </button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label="Filter projects"
+              className={cn(
+                "grid size-6 place-items-center rounded-md hover:bg-secondary",
+                filter === "all" ? "text-muted-foreground" : "bg-primary/15 text-foreground",
+              )}
+            >
+              <ListFilter className="size-4" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {(Object.keys(filters) as Filter[]).map((mode) => (
+              <DropdownMenuItem key={mode} onSelect={() => setFilter(mode)}>
+                <Check className={cn("mr-2 size-3.5", mode !== filter && "invisible")} />
+                {filters[mode]}
+                <span className="ml-auto pl-4 font-mono text-xs text-muted-foreground">
+                  {[...names].filter((n) => matches(n, mode)).length}
+                </span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
-
-      {groups.length === 0 && (
+      {filter !== "all" && (
         <button
           type="button"
-          onClick={createGroup}
-          className="mx-1 rounded-md border border-dashed border-border px-2 py-2 text-left text-[11.5px] text-muted-foreground hover:text-foreground"
+          onClick={() => setFilter("all")}
+          className="mx-1 mb-1 inline-flex items-center gap-1.5 self-start rounded-md bg-secondary px-2 py-1 text-[11px]"
         >
-          Create a group, then drag projects into it.
+          {filters[filter]} · {visible.length}
+          <X className="size-3" />
         </button>
       )}
-
-      {groups.map((g) => {
-        const present = g.projects.filter((p) => names.has(p));
-        const candidates = projects.map((p) => p.name).filter((n) => !g.projects.includes(n));
-        return (
-          <div key={g.id} className="flex flex-col">
-            {editing === g.id ? (
-              <input
-                autoFocus
-                defaultValue={g.name}
-                onFocus={(e) => e.currentTarget.select()}
-                onBlur={(e) => {
-                  update(g.id, (x) => ({ ...x, name: e.currentTarget.value.trim() || x.name }));
-                  setEditing(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") e.currentTarget.blur();
-                  if (e.key === "Escape") setEditing(null);
-                }}
-                className="mx-1 h-8 rounded-md border border-primary/50 bg-muted px-2 text-[12.5px] text-foreground outline-none"
-              />
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {!visible.length && (
+          <div className="flex flex-col items-center gap-2 px-2 py-5 text-center text-xs text-muted-foreground">
+            <Inbox className="size-5" />
+            {filtering ? "No matching projects" : "No projects yet"}
+            {filtering ? (
+              <button type="button" onClick={reset} className="underline">
+                Show all projects
+              </button>
             ) : (
-              <ContextMenu>
-                <ContextMenuTrigger asChild>
-                  <div>
-                    {header(
-                      g.id,
-                      g.name,
-                      !!g.collapsed,
-                      () => update(g.id, (x) => ({ ...x, collapsed: !x.collapsed })),
-                      counts(present),
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <button
-                            type="button"
-                            aria-label={`${g.name} options`}
-                            className="inline-flex size-6 items-center justify-center rounded text-muted-foreground opacity-0 hover:bg-secondary hover:text-foreground focus:opacity-100 group-hover/head:opacity-100"
-                          >
-                            <MoreHorizontal className="size-4" aria-hidden="true" />
-                          </button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">{groupMenu(g, candidates, DROPDOWN)}</DropdownMenuContent>
-                      </DropdownMenu>,
-                      g.color,
-                    )}
-                  </div>
-                </ContextMenuTrigger>
-                <ContextMenuContent>{groupMenu(g, candidates, CONTEXT)}</ContextMenuContent>
-              </ContextMenu>
-            )}
-            {!g.collapsed && (
-              <div {...dnd.target(groupTarget(g.id))} className={cn("flex flex-col rounded-md", dropTarget === groupTarget(g.id) && "bg-primary/5")}>
-                {present.length === 0 && (
-                  <span className="pl-7 text-[11.5px] leading-8 text-muted-foreground/70">Drag projects here</span>
-                )}
-                {present.map((p) => row(p, g.id, g.color))}
-              </div>
+              onAddProject && (
+                <button type="button" onClick={onAddProject} className="underline">
+                  Add project
+                </button>
+              )
             )}
           </div>
-        );
-      })}
+        )}
+        {filtering || !groups.length ? (
+          visible.map((n) => row(n, OTHER_ID))
+        ) : (
+          <>
+            {groups.map((g) => {
+              const present = g.projects.filter((p) => names.has(p));
+              const candidates = projects.map((p) => p.name).filter((n) => !g.projects.includes(n));
+              return (
+                <div key={g.id} className="flex flex-col">
+                  {editing === g.id ? (
+                    <input
+                      autoFocus
+                      defaultValue={g.name}
+                      onFocus={(e) => e.currentTarget.select()}
+                      onBlur={(e) => {
+                        update(g.id, (x) => ({
+                          ...x,
+                          name: e.currentTarget.value.trim() || x.name,
+                        }));
+                        setEditing(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") e.currentTarget.blur();
+                        if (e.key === "Escape") setEditing(null);
+                      }}
+                      className="mx-1 h-8 rounded-md border border-primary/50 bg-muted px-2 text-[12.5px] text-foreground outline-none"
+                    />
+                  ) : (
+                    <ContextMenu>
+                      <ContextMenuTrigger asChild>
+                        <div>
+                          {header(
+                            g.id,
+                            g.name,
+                            !!g.collapsed,
+                            () => update(g.id, (x) => ({ ...x, collapsed: !x.collapsed })),
+                            counts(present),
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <button
+                                  type="button"
+                                  aria-label={`${g.name} options`}
+                                  className="inline-flex size-6 items-center justify-center rounded text-muted-foreground opacity-0 hover:bg-secondary hover:text-foreground focus:opacity-100 group-hover/head:opacity-100"
+                                >
+                                  <MoreHorizontal className="size-4" aria-hidden="true" />
+                                </button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end">
+                                {groupMenu(g, candidates, DROPDOWN)}
+                              </DropdownMenuContent>
+                            </DropdownMenu>,
+                            g.color,
+                          )}
+                        </div>
+                      </ContextMenuTrigger>
+                      <ContextMenuContent>{groupMenu(g, candidates, CONTEXT)}</ContextMenuContent>
+                    </ContextMenu>
+                  )}
+                  {!g.collapsed && (
+                    <div
+                      {...dnd.target(groupTarget(g.id))}
+                      className={cn(
+                        "flex flex-col rounded-md",
+                        dropTarget === groupTarget(g.id) && "bg-primary/5",
+                      )}
+                    >
+                      {present.length === 0 && (
+                        <span className="pl-7 text-[11.5px] leading-8 text-muted-foreground/70">
+                          Drag projects here
+                        </span>
+                      )}
+                      {present.map((p) => row(p, g.id, g.color))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
 
+            {other.length > 0 && (
+              <div className="flex flex-col">
+                {header(
+                  OTHER_ID,
+                  `Other projects · ${other.length}`,
+                  otherCollapsed,
+                  () => save(groups, !otherCollapsed),
+                  counts(other),
+                )}
+                {!otherCollapsed && (
+                  <div className="flex flex-col">{other.map((p) => row(p, OTHER_ID))}</div>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
       {dnd.ghost}
-      {other.length > 0 && (
-        <div className="flex flex-col">
-          {header(
-            OTHER_ID,
-            `Other projects · ${other.length}`,
-            otherCollapsed,
-            () => save(groups, !otherCollapsed),
-            counts(other),
-          )}
-          {!otherCollapsed && <div className="flex flex-col">{other.map((p) => row(p, OTHER_ID))}</div>}
-        </div>
-      )}
     </div>
   );
 };
 
 /** Green and pulsing while something runs; amber when the manager needs the operator; nothing when idle. */
-const ActivityDot: React.FC<{ busy: boolean; needsYou: number; unread?: boolean; className?: string }> = ({
-  busy,
-  needsYou,
-  unread,
-  className,
-}) => {
-  if (needsYou > 0) return <span className={cn("size-1.5 shrink-0 rounded-full bg-warning", className)} aria-label="Needs you" />;
+const ActivityDot: React.FC<{
+  busy: boolean;
+  needsYou: number;
+  unread?: boolean;
+  className?: string;
+}> = ({ busy, needsYou, unread, className }) => {
+  if (needsYou > 0)
+    return (
+      <span
+        className={cn("size-1.5 shrink-0 rounded-full bg-warning", className)}
+        aria-label="Needs you"
+      />
+    );
   if (busy)
     return (
       <span className={cn("relative size-1.5 shrink-0", className)} aria-label="Working">
-        <span className="absolute inset-0 animate-ping rounded-full bg-success/60" />
+        <span className="absolute inset-0 motion-safe:animate-ping rounded-full bg-success/60" />
         <span className="absolute inset-0 rounded-full bg-success" />
       </span>
     );
-  if (unread) return <span className={cn("size-1.5 shrink-0 rounded-full bg-primary", className)} aria-label="Unread reply" />;
+  if (unread)
+    return (
+      <span
+        className={cn("size-1.5 shrink-0 rounded-full bg-primary", className)}
+        aria-label="Unread reply"
+      />
+    );
   return <span className={cn("size-1.5 shrink-0", className)} aria-hidden="true" />;
 };
