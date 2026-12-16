@@ -391,6 +391,9 @@ export const App: React.FC = () => {
       );
       if (st === "disconnected" && everConnected) lostSince = true;
       if (st === "connected") {
+        // The header's service info is otherwise read once at mount; on a first launch that is
+        // before the daemon has written .master, so it stuck on "NotRunning" while the stream was up.
+        void serviceStore.refreshInfo().catch(() => {});
         // Back after the network dropped: the bridge asks the daemon to replay missed events, but an
         // outage longer than its buffer, or a turn that ended while away, is only caught by reading
         // again. Without this the open chat stayed as it was when the connection went.

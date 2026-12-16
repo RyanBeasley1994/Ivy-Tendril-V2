@@ -23,8 +23,17 @@ struct ServerCli {
     tls_key: Option<PathBuf>,
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    // Before the runtime starts any thread: this writes the process environment. A daemon started
+    // by launchd/systemd otherwise cannot find agent CLIs installed under the user's home.
+    tendril_core::user_path::extend_process_path();
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(async_main())
+}
+
+async fn async_main() -> anyhow::Result<()> {
     tracing_subscriber::fmt::init();
     let cli = ServerCli::parse();
     let tendril_home = cli.home.unwrap_or_else(get_default_tendril_home);
