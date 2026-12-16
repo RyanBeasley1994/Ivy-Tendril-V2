@@ -107,6 +107,7 @@ import type {
   ProjectLinkInput,
   ManagerTab,
   ManagerTask,
+  ManagerUsage,
   ProjectDocker,
   TelegramStatus,
   EngineChoice,
@@ -1344,13 +1345,16 @@ export const tauriClient = {
   },
 
   /** The tasks the project's manager handed straight to an agent: running, and finished but not cleaned up. */
-  async listManagerTasks(this: void, projectName: string): Promise<ManagerTask[]> {
-    const body = await invokeOrFetch<{ tasks?: ManagerTask[] }>(
+  async managerProgress(this: void, projectName: string) {
+    return invokeOrFetch<{tasks: ManagerTask[]; usage?: ManagerUsage}>(
       "cmd_list_manager_tasks",
       { projectName },
       `/api/projects/${encodeURIComponent(projectName)}/manager/tasks`,
     );
-    return body.tasks ?? [];
+  },
+
+  async listManagerTasks(this: void, projectName: string): Promise<ManagerTask[]> {
+    return (await bridge.managerProgress(projectName)).tasks ?? [];
   },
 
   /** What the manager did on the turns the daemon started (patrol, wake-ups, worker reports), newest first. */

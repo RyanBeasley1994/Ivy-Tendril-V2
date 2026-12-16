@@ -102,6 +102,8 @@ interface ChatViewProps {
   headline?: string | (() => string);
   /** `ContentView`'s `samplePrompts`. Absent means `SamplePrompts.ForChat` off the live plan list. */
   samplePrompts?: SamplePrompt[];
+  renderEmptyState?: (draft: (text: string) => void) => React.ReactNode;
+  composerPlaceholder?: string;
   /**
    * A line the host wants drafted into the composer, not sent — "Discuss with agent" on a plan page
    * is the one thing that asks for it. The token is what makes a repeat request work: an unchanged
@@ -155,6 +157,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   greeting: greetingOverride,
   headline: headlineOverride,
   samplePrompts: samplePromptsOverride,
+  renderEmptyState,
+  composerPlaceholder,
   draftPrompt,
   hideMessage,
   onCommand,
@@ -206,8 +210,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const syncMultiline = useCallback(() => {
     const el = textareaRef.current;
-    if (el) setMultiline(needsMultipleLines(el, inputRowRef.current));
-  }, []);
+    if (el && !embedded) setMultiline(needsMultipleLines(el, inputRowRef.current));
+  }, [embedded]);
 
   /** Grows the field with its content up to the ten-line ceiling the stylesheet caps it at. */
   const adjustTextareaHeight = useCallback(() => {
@@ -232,10 +236,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
   useEffect(() => {
     const row = inputRowRef.current;
     if (!row || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => syncMultiline());
+    let width = -1;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width === width) return;
+      width = entry.contentRect.width;
+      adjustTextareaHeight();
+    });
     observer.observe(row);
     return () => observer.disconnect();
-  }, [syncMultiline]);
+  }, [adjustTextareaHeight]);
 
   useEffect(() => () => recorderRef.current?.stop(), []);
 
@@ -801,32 +810,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const samplePrompts = samplePromptsOverride ?? chatSamplePrompts;
   const hasComposerContent = inputPrompt.trim().length > 0 || attachments.length > 0;
 
-  /**
-   * The composer's embedded measurements, from `chat-widget.css`'s embedded block: "the composer
-   * takes the prototype's tighter measurements (16px icons, 28px buttons)", a 12px radius rather than
-   * 16px, the paperclip flush rather than hung at -6px, 6px between the tools rather than 12px, and
-   * 0.9 opacity on the two ghost buttons rather than 0.6.
-   *
-   * The textarea's own metrics are deliberately left alone. V1 also shrinks it to 28px/14px there,
-   * but `needsMultipleLines` measures the live element against its own padding and line height, and
-   * that measurement is what decides whether the toolbar sits beside the prompt or above it. Four
-   * pixels of field height is not worth putting a second set of numbers under that.
-   */
-  /* The composer's controls are {@link IconButton}s, as V1's are
-     (`Ivy-Tendril/src/Ivy.Tendril.Widgets/frontend/src/ChatWidget/ChatWidget.tsx`), so `buttonSize`
-     names an IconButton step rather than a Tailwind box: "md" is its 28px square and "lg" its 32px
-     one, which is exactly what the two hand-rolled `size-7`/`size-8` targets used to be. The resting
-     dim and the hover surface come from `.tui-icon-btn` too, so there is no `ghost` entry left to
-     carry — only the embedded composer's tighter corner, which the base radius does not cover. */
+  // Embedded chat keeps its controls below the text, even for a one-line draft.
   const composerStyle = embedded
     ? {
-        box: "rounded-xl",
-        buttonSize: "md" as const,
-        buttonRadius: "rounded-field",
+        box: "rounded-2xl",
+        buttonSize: "lg" as const,
+        buttonRadius: "rounded-full",
         icon: "size-4",
         iconSpinnerSize: "md" as const,
         attachOffset: "",
-        tools: "gap-1.5",
+        tools: "min-w-0 flex-1 gap-2",
       }
     : {
         box: "rounded-bubble",
@@ -910,7 +903,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
         {/* Main Chat Thread Area. A file may be dropped anywhere in it, not only on the composer. */}
         <main
           ref={mainRef}
-          className="relative flex flex-1 flex-col overflow-hidden"
+          className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
+          style={embedded ? { containerType: "inline-size" } : undefined}
           onDragOver={handleDragOver}
           onDragEnter={handleDragEnter}
           onDragLeave={handleDragLeave}
@@ -943,7 +937,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             spawnedJobs.length > 0 && (
               <div
                 data-testid="embedded-chat-jobs"
-                className="flex shrink-0 items-center justify-end px-4 pb-2"
+                className="flex shrink-0 items-center justify-end px-4 py-2"
               >
                 <JobsMenu
                   jobs={spawnedJobs}
@@ -970,14 +964,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
           )}
 
           {managerThread && activeSession && (
-            <ManagerRecovery key={activeSession.id}
+            <ManagerRecovery key={activeSession.id} sessionId={activeSession.id}
               rows={recoveries} draft={prepareAction} />
           )}
 
           {/* Message Thread List */}
           <div className="flex-1 overflow-hidden relative">
             {!activeSession || messages.length === 0 ? (
-              <ChatEmptyState
+              renderEmptyState ? renderEmptyState(prepareAction) : <ChatEmptyState
                 embedded={embedded}
                 greeting={greeting}
                 headline={headline}
@@ -988,10 +982,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             ) : (
               <ChatMessageList
                 ref={scrollContainerRef}
-                /* `.chat-thread` embedded is `padding: 10px var(--tch-embedded-inset) 0` — the rows
-                 inset themselves 16px because `.pws-chat` adds no horizontal padding, so the list
-                 scrolls at the panel's full width and the scrollbar sits clear of the text. */
-                className={embedded ? "h-full px-4" : "h-full"}
+                className={embedded ? "h-full px-[clamp(12px,3cqw,20px)] [&>div]:px-1" : "h-full"}
                 style={{ paddingTop: PIN_TOP_PADDING }}
                 enableAutoScroll={false}
                 showScrollButton={false}
@@ -1127,27 +1118,23 @@ export const ChatView: React.FC<ChatViewProps> = ({
             </div>
           </div>
 
-          {/*
-          The composer, as V1 builds it: one rounded surface holding the attachment affordance, the
-          prompt, and the agent picker, mic and send button, with the queue that feeds it directly
-          above and the whole thing capped to the thread's width.
-        */}
-          {/* No divider above the composer: its own surface separates it from the thread.
-            `.chat-footer` embedded is `padding: 12px var(--tch-embedded-inset) 0` — no bottom
-            padding, because `.pws-chat` already ends in `padding: 0 0 14px`. */}
+          {/* The same side inset as the transcript, including in floating manager windows. */}
           <div
             data-testid="chat-composer-area"
-            className={embedded ? "shrink-0 px-4 pt-3" : "shrink-0 px-3 py-4"}
+            className={embedded ? "shrink-0 px-[clamp(12px,3cqw,20px)] pt-3 pb-[max(16px,env(safe-area-inset-bottom))]" : "shrink-0 px-3 py-4"}
           >
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-2.5">
               <ChatQueuedMessages queuedItems={queuedItems} store={store} />
 
               <div
-                className={`flex flex-col gap-2 ${composerStyle.box} border bg-muted py-2 pl-3.5 pr-2 transition-colors ${
-                  isDraggingOver
-                    ? "border-dashed border-foreground"
-                    : "border-transparent focus-within:border-input"
-                }`}
+                className={cn(
+                  "flex flex-col gap-2 border bg-muted transition-colors",
+                  composerStyle.box,
+                  embedded ? "p-2.5 shadow-sm" : "py-2 pl-3.5 pr-2",
+                  isDraggingOver ? "border-dashed border-foreground" : embedded
+                    ? "border-border focus-within:border-primary/65 focus-within:ring-2 focus-within:ring-primary/10"
+                    : "border-transparent focus-within:border-input",
+                )}
               >
                 {voiceError && (
                   <ErrorBanner
@@ -1164,7 +1151,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 {attachments.length > 0 && (
                   <div
                     data-testid="composer-attachment-chips"
-                    className="flex flex-wrap items-center gap-1.5"
+                    className="flex max-h-28 flex-wrap items-center gap-2 overflow-auto"
                   >
                     {attachments.map((att, index) => (
                       <ComposerAttachment
@@ -1208,12 +1195,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   </div>
                 )}
 
-                {/* One line: buttons sit beside the text. More than one: the buttons line up as a
-                  toolbar above it and the text takes the whole width. */}
                 <div
                   ref={inputRowRef}
                   data-multiline={multiline}
-                  className={`flex min-h-8 items-center gap-3 ${multiline ? "flex-wrap" : ""}`}
+                  className={cn("flex min-h-8 items-center", embedded ? "flex-wrap gap-x-2 gap-y-2" : "gap-3", multiline && "flex-wrap")}
                 >
                   <input
                     ref={fileInputRef}
@@ -1225,7 +1210,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   />
                   <DropdownMenu>
                     <DropdownMenuTrigger aria-label="Add to message" title="Add to message"
-                      className={cn("grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent", composerStyle.attachOffset)}>
+                      className={cn("grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent", embedded && "border border-border bg-background/40 text-foreground", composerStyle.attachOffset)}>
                       <Plus className="size-4" />
                     </DropdownMenuTrigger>
                     <DropdownMenuContent side="top" align="start" className="min-w-48">
@@ -1251,19 +1236,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     ref={textareaRef}
                     id="chat-composer"
                     aria-label={t("composer.promptLabel")}
-                    placeholder={t("composer.placeholder")}
+                    placeholder={composerPlaceholder ?? t("composer.placeholder")}
                     value={inputPrompt}
                     onChange={handleComposerChange}
                     onKeyDown={handleComposerKeyDown}
                     onPaste={handleComposerPaste}
-                    className={multiline ? "order-2 basis-full" : ""}
+                    className={embedded ? "order-first basis-full px-1.5 text-[15px] placeholder:text-muted-foreground placeholder:opacity-100" : multiline ? "order-2 basis-full" : ""}
                   />
 
                   <div
                     className={`flex shrink-0 items-center ${composerStyle.tools} ${multiline ? "order-1 ml-auto" : ""}`}
                   >
-                    {/* `compact={embedded}` in `ChatWidget.tsx`: icon-only beside a plan. */}
                     {renderAgentPicker(embedded)}
+                    {embedded && <span aria-hidden="true" className="flex-1" />}
 
                     {voiceStatus !== "idle" && (
                       <IconButton
@@ -1279,20 +1264,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                     {isGenerating ? (
                       <>
-                        {hasComposerContent && (
-                          <IconButton
-                            data-testid="composer-steer-button"
-                            label="Steer now"
-                            tooltip="Interrupt the current reply and send now · ⌘/Ctrl + Enter to queue"
-                            disabled={steering || isCancelling}
-                            size={composerStyle.buttonSize}
-                            variant="solid"
-                            onClick={() => void handleSendMessage()}
-                            className={composerStyle.buttonRadius}
-                          >
-                            {steering ? <Spinner size={composerStyle.iconSpinnerSize}/> : <SendHorizontal className="size-4" />}
-                          </IconButton>
-                        )}
                         {/* Stopping is a round trip: `cancel_session` signals the cancellation
                           token and the agent process then takes its own time to die, so between
                           the press and the turn ending there is a window in which nothing had
@@ -1323,6 +1294,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             <Square className="size-3 fill-current" />
                           )}
                         </IconButton>
+                        {hasComposerContent && (
+                          <IconButton
+                            data-testid="composer-steer-button"
+                            label="Steer now"
+                            tooltip="Interrupt the current reply and send now · ⌘/Ctrl + Enter to queue"
+                            disabled={steering || isCancelling}
+                            size={composerStyle.buttonSize}
+                            variant="solid"
+                            onClick={() => void handleSendMessage()}
+                            className={composerStyle.buttonRadius}
+                          >
+                            {steering ? <Spinner size={composerStyle.iconSpinnerSize}/> : <SendHorizontal className="size-4" />}
+                          </IconButton>
+                        )}
                       </>
                     ) : (
                       <IconButton

@@ -163,13 +163,13 @@ const AgentCard: React.FC<{
      * this card's `#ffffff` surface -- 1.06:1 before the 50% alpha halves it again -- so the old
      * hover was invisible in light mode. `bg-secondary/60` matches what the sidebar rows now use.
      */
-    className={`flex cursor-pointer items-center gap-3 rounded-box border p-6 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
+    className={`flex min-h-14 min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
       selected ? "border-primary bg-primary/10" : "border-border bg-card hover:bg-secondary/60"
     }`}
   >
-    <BrandIcon name={icon} size={32} className="shrink-0 text-foreground" />
-    <span className="min-w-0 truncate text-base font-medium text-foreground">{label}</span>
-    {selected && <Check className="ml-auto size-5 shrink-0 text-primary" aria-hidden="true" />}
+    <BrandIcon name={icon} size={24} className="shrink-0 text-foreground" />
+    <span className="min-w-0 text-sm font-medium text-foreground">{label}</span>
+    {selected && <Check className="ml-auto size-4 shrink-0 text-primary" aria-hidden="true" />}
   </button>
 );
 
@@ -746,7 +746,7 @@ export const CodingAgentSection: React.FC<{
           </Callout.Error>
         )}
 
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,max(10rem,30%)),1fr))] gap-2">
           {CODING_AGENTS.map((agent) => (
             <AgentCard
               key={agent.id}
@@ -762,7 +762,7 @@ export const CodingAgentSection: React.FC<{
         {/* `Text.Block("Bring your own LLM").Bold()` and its own three-card grid. These are not agent
             ids: all three drive the `openaiproxy` agent, and the Ivy proxy resolves to `ivy`. */}
         <SubSection title={t("byo.title")} testId="byo-llm-block">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,max(10rem,30%)),1fr))] gap-2">
             {BYO_CARDS.map((byo) => (
               <AgentCard
                 key={byo.key}

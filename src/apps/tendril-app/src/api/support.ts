@@ -134,6 +134,8 @@ export interface DataSourceInput {
 }
 
 export interface TicketMessage {
+  canManage?: boolean;
+  editedAt?: string | null;
   id: string;
   authorType: string;
   authorName: string;
@@ -243,6 +245,10 @@ export const supportApi = {
       ticket(id, `/attachments/${encodeURIComponent(messageId)}/${index}`),
     ),
   markRead: (id: string) => call<unknown>("POST", ticket(id, "/read")),
+  editMessage: (id: string, message: string, content: string) =>
+    call<unknown>("PUT", ticket(id, `/messages/${encodeURIComponent(message)}`), { content }),
+  deleteMessage: (id: string, message: string) =>
+    call<unknown>("DELETE", ticket(id, `/messages/${encodeURIComponent(message)}`)),
   reply: (id: string, content: string, internal: boolean) =>
     call<unknown>("POST", ticket(id, "/reply"), { content, internal }),
   setStatus: (id: string, status: TicketStatus) => call<unknown>("POST", ticket(id, "/status"), { status }),

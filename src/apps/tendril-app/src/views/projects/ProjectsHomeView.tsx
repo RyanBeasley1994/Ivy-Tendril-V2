@@ -1,3 +1,4 @@
+import { projectUsage } from "../../utils/projectUsage";
 import { Chief } from "./Chief";
 import React from "react";
 import { FolderGit2, History, Plus, Search, Trash2 } from "lucide-react";
@@ -168,7 +169,7 @@ const ProjectCard = React.forwardRef<
         ) : status.busy ? (
           <Pill tone="ok" dot live>Working</Pill>
         ) : (
-          <Pill tone="mute">Idle</Pill>
+          <Pill tone="mute">{status.followUp ? "Waiting" : "Idle"}</Pill>
         )}
       </div>
 
@@ -179,18 +180,18 @@ const ProjectCard = React.forwardRef<
         </span>
       </div>
 
-      <div className="flex flex-col gap-1.5">
+      {status.milestonesTotal > 0 && <div className="flex flex-col gap-1.5">
         <ProgressStrip status={status} />
         <div className="flex justify-between font-mono text-[10.5px] text-muted-foreground">
           <span>{live ? `${livePct}% in progress` : status.milestonesTotal ? `${status.milestonesPassed}/${status.milestonesTotal} milestones done` : "no goals yet"}</span>
           <span>{status.milestonesPassed}/{status.milestonesTotal}</span>
         </div>
-      </div>
+      </div>}
 
       <div className="grid grid-cols-4 gap-3 border-t border-border/60 pt-3">
         <Stat label="Missions" value={status.live.length} />
-        <Stat label="Tasks" value={status.taskCount} />
-        <Stat label="Spend" value={`$${status.cost.toFixed(2)}`} />
+        <Stat label="Jobs" value={status.runningJobs.length} />
+        <Stat label="Run cost" value={projectUsage(status.missions,status.jobs).amount || "—"} />
         <Stat label="Active" value={ago(status.updated)} />
       </div>
     </button>
@@ -224,11 +225,10 @@ export const ProjectsHomeView: React.FC<Props> = ({ projects, jobs, onGlobalChat
 
   const rows = React.useMemo(
     () =>
-      projects.map((project) => ({
-        project,
-        status: projectStatus(project.name, missions, jobs, activity[project.name]?.working ?? false),
-        owner: owners[project.name] ?? null,
-      })),
+      projects.map((project) => {
+        const status = projectStatus(project.name, missions, jobs, activity[project.name]?.working ?? false, activity[project.name]);
+        return {project, status, owner: owners[project.name] ?? null, spend: projectUsage(status.missions,status.jobs).cost};
+      }),
     [projects, missions, jobs, owners, activity],
   );
 
@@ -244,7 +244,7 @@ export const ProjectsHomeView: React.FC<Props> = ({ projects, jobs, onGlobalChat
         a.project.name.localeCompare(b.project.name),
       recent: (a, b) => (b.status.updated ?? "").localeCompare(a.status.updated ?? "") || a.project.name.localeCompare(b.project.name),
       name: (a, b) => a.project.name.localeCompare(b.project.name),
-      spend: (a, b) => b.status.cost - a.status.cost || a.project.name.localeCompare(b.project.name),
+      spend: (a, b) => b.spend - a.spend || a.project.name.localeCompare(b.project.name),
     };
     return [...matched].sort(by[sort]);
   }, [rows, query, sort]);

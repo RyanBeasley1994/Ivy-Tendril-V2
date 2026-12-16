@@ -26,6 +26,8 @@
     "system": "システム"
   },
   "nav": {
+    "search": "設定を検索",
+    "noResults": "一致するセクションやプロジェクトはありません",
     "ariaLabel": "構成のセクション",
     "mobilePickerLabel": "構成のセクション",
     "addProject": "プロジェクトを追加",

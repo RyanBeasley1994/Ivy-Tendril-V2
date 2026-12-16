@@ -129,6 +129,26 @@ pub struct ReplyRequest {
     pub internal: bool,
 }
 
+#[derive(Deserialize)]
+pub struct EditMessage {
+    content: String,
+}
+
+pub async fn edit_message(
+    State(state): State<Arc<AppState>>,
+    Path((id, message)): Path<(String, String)>,
+    Json(req): Json<EditMessage>,
+) -> Response {
+    answer(support::change_message(&state.tendril_home, &id, &message, Some(&req.content)).await)
+}
+
+pub async fn delete_message(
+    State(state): State<Arc<AppState>>,
+    Path((id, message)): Path<(String, String)>,
+) -> Response {
+    answer(support::change_message(&state.tendril_home, &id, &message, None).await)
+}
+
 pub async fn reply(State(state): State<Arc<AppState>>, Path(id): Path<String>, Json(req): Json<ReplyRequest>) -> Response {
     answer(support::reply(&state.tendril_home, &id, &req.content, req.internal).await)
 }

@@ -5,7 +5,6 @@ import {
   Cog,
   Cpu,
   Feather,
-  FileText,
   Folder,
   FolderGit2,
   GitBranch,
@@ -120,24 +119,4 @@ export function settingsSections(isBeta: boolean, t: TFunction<"settings">): Set
     { label: t("sections.advanced"), tag: SettingsTag.Advanced, icon: Cog, group: app },
     { label: t("sections.system"), tag: SettingsTag.System, icon: Activity, group: app },
   ];
-}
-
-/** The icon on the "Open config.yaml" action row (`Icons.FileText`). */
-export const OpenConfigIcon = FileText;
-
-/**
- * `SettingsApp.Build`'s `currentLabel`, used for the mobile picker's trigger. A `project:<n>` tag is
- * not in `sections`, so V1 falls back to "Configuration"; that fallback is kept, but a selected
- * project supplies its own name because otherwise the mobile header would read "Configuration" for
- * every project.
- */
-export function sectionLabel(
-  tag: string,
-  sections: SettingsSection[],
-  projectNames: string[],
-  t: TFunction<"settings">,
-): string {
-  const index = projectIndexOf(tag);
-  if (index !== null) return projectNames[index] ?? t("sections.fallback");
-  return sections.find((section) => section.tag === tag)?.label ?? t("sections.fallback");
 }

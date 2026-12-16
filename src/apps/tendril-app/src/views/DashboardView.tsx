@@ -122,7 +122,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, []);
 
   const statuses = React.useMemo(
-    () => projects.map((project) => projectStatus(project.name, missions, jobs, managers[project.name]?.working ?? false)),
+    () => projects.map((project) => projectStatus(project.name, missions, jobs, managers[project.name]?.working ?? false, managers[project.name])),
     [projects, missions, jobs, managers],
   );
   const working = statuses.filter((st) => st.busy).length;

@@ -178,122 +178,125 @@ export const AppearanceSection: React.FC<{
       hint={t("appearance.hint")}
       testId="appearance-card"
     >
-      <div className="space-y-4">
-        <SubSection
-          title={t("appearance.theme.title")}
-          hint={t("appearance.theme.hint")}
-          testId="theme-preset-block"
-        >
-          <div className="max-w-120 space-y-2">
-            <NativeSelectField
-              id="theme-preset-select"
-              label={t("appearance.theme.label")}
-              value={theme}
-              options={THEME_PRESETS.map((preset) => ({
-                value: preset.id,
-                // V1 suffixes a vault theme with `(Vault: <name>)`; the shape is kept so a vault
-                // theme reads the same the moment vault themes exist in this build.
-                label: preset.isVaultTheme
-                  ? t("appearance.theme.vaultOption", {
-                      name: preset.name,
-                      vault: preset.vaultName || t("appearance.theme.vaultFallback"),
-                    })
-                  : preset.name,
-              }))}
-              onChange={chooseTheme}
-            />
-            <div className="flex items-center gap-2">
-              <Swatches colors={active.previewColors} />
-              {active.isVaultTheme && (
-                <Badge variant="secondary" className="text-xs">
-                  {t("appearance.theme.vaultBadge")}
-                </Badge>
-              )}
+      <div className="@container space-y-4">
+        <div className="divide-y divide-border border-y border-border [&>section]:grid [&>section]:gap-3 [&>section]:space-y-0 [&>section]:py-5 @xl:[&>section]:grid-cols-2 @xl:[&>section]:items-center @xl:[&>section]:gap-6">
+          <SubSection
+            title={t("appearance.theme.title")}
+            hint={t("appearance.theme.hint")}
+            testId="theme-preset-block"
+          >
+            <div className="max-w-120 space-y-2">
+              <NativeSelectField
+                hideLabel
+                id="theme-preset-select"
+                label={t("appearance.theme.label")}
+                value={theme}
+                options={THEME_PRESETS.map((preset) => ({
+                  value: preset.id,
+                  // V1 suffixes a vault theme with `(Vault: <name>)`; the shape is kept so a vault
+                  // theme reads the same the moment vault themes exist in this build.
+                  label: preset.isVaultTheme
+                    ? t("appearance.theme.vaultOption", {
+                        name: preset.name,
+                        vault: preset.vaultName || t("appearance.theme.vaultFallback"),
+                      })
+                    : preset.name,
+                }))}
+                onChange={chooseTheme}
+              />
+              <div className="flex items-center gap-2">
+                <Swatches colors={active.previewColors} />
+                {active.isVaultTheme && (
+                  <Badge variant="secondary" className="text-xs">
+                    {t("appearance.theme.vaultBadge")}
+                  </Badge>
+                )}
+              </div>
             </div>
-          </div>
-        </SubSection>
+          </SubSection>
 
-        <SubSection
-          title={t("appearance.sidebar.title")}
-          hint={t("appearance.sidebar.hint")}
-          testId="sidebar-default-block"
-        >
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant={sidebarOpen ? "default" : "outline"}
-              aria-pressed={sidebarOpen}
-              onClick={() => chooseSidebar(true)}
-            >
-              <PanelLeftOpen className="size-4" aria-hidden="true" />
-              {t("appearance.sidebar.expanded")}
-            </Button>
-            <Button
-              type="button"
-              variant={!sidebarOpen ? "default" : "outline"}
-              aria-pressed={!sidebarOpen}
-              onClick={() => chooseSidebar(false)}
-            >
-              <PanelLeftClose className="size-4" aria-hidden="true" />
-              {t("appearance.sidebar.collapsed")}
-            </Button>
-          </div>
-        </SubSection>
+          <SubSection
+            title={t("appearance.sidebar.title")}
+            hint={t("appearance.sidebar.hint")}
+            testId="sidebar-default-block"
+          >
+            <div className="flex flex-wrap gap-1 rounded-xl border border-border bg-muted/40 p-1 [&>button]:flex-1 [&>button]:border-transparent [&>button]:shadow-none [&>button[aria-pressed=false]]:bg-transparent">
+              <Button
+                type="button"
+                variant={sidebarOpen ? "default" : "outline"}
+                aria-pressed={sidebarOpen}
+                onClick={() => chooseSidebar(true)}
+              >
+                <PanelLeftOpen className="size-4" aria-hidden="true" />
+                {t("appearance.sidebar.expanded")}
+              </Button>
+              <Button
+                type="button"
+                variant={!sidebarOpen ? "default" : "outline"}
+                aria-pressed={!sidebarOpen}
+                onClick={() => chooseSidebar(false)}
+              >
+                <PanelLeftClose className="size-4" aria-hidden="true" />
+                {t("appearance.sidebar.collapsed")}
+              </Button>
+            </div>
+          </SubSection>
 
-        <SubSection
-          title={t("appearance.chatMode.title")}
-          hint={t("appearance.chatMode.hint")}
-          testId="chat-mode-block"
-        >
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant={chatMode === "chat" ? "default" : "outline"}
-              aria-pressed={chatMode === "chat"}
-              onClick={() => chooseChatMode("chat")}
-              data-testid="chat-mode-chat"
-            >
-              <MessageCircle className="size-4" aria-hidden="true" />
-              {t("appearance.chatMode.chat")}
-            </Button>
-            <Button
-              type="button"
-              variant={chatMode === "terminal" ? "default" : "outline"}
-              aria-pressed={chatMode === "terminal"}
-              onClick={() => chooseChatMode("terminal")}
-              data-testid="chat-mode-terminal"
-            >
-              <Terminal className="size-4" aria-hidden="true" />
-              {t("appearance.chatMode.terminal")}
-            </Button>
-          </div>
-        </SubSection>
+          <SubSection
+            title={t("appearance.chatMode.title")}
+            hint={t("appearance.chatMode.hint")}
+            testId="chat-mode-block"
+          >
+            <div className="flex flex-wrap gap-1 rounded-xl border border-border bg-muted/40 p-1 [&>button]:flex-1 [&>button]:border-transparent [&>button]:shadow-none [&>button[aria-pressed=false]]:bg-transparent">
+              <Button
+                type="button"
+                variant={chatMode === "chat" ? "default" : "outline"}
+                aria-pressed={chatMode === "chat"}
+                onClick={() => chooseChatMode("chat")}
+                data-testid="chat-mode-chat"
+              >
+                <MessageCircle className="size-4" aria-hidden="true" />
+                {t("appearance.chatMode.chat")}
+              </Button>
+              <Button
+                type="button"
+                variant={chatMode === "terminal" ? "default" : "outline"}
+                aria-pressed={chatMode === "terminal"}
+                onClick={() => chooseChatMode("terminal")}
+                data-testid="chat-mode-terminal"
+              >
+                <Terminal className="size-4" aria-hidden="true" />
+                {t("appearance.chatMode.terminal")}
+              </Button>
+            </div>
+          </SubSection>
 
-        <SubSection
-          title={t("appearance.language.title")}
-          hint={t("appearance.language.hint")}
-          testId="language-block"
-        >
-          <div className="max-w-120">
-            <NativeSelectField
-              id="language-select"
-              label={t("appearance.language.label")}
-              value={language}
-              options={[
-                { value: "system", label: languageLabel("system") },
-                // Each language by its own name, and marked as such, so a reader who cannot read the
-                // current UI can still find theirs.
-                ...SITE_LOCALES.map((locale) => ({
-                  value: locale.code,
-                  label: locale.label,
-                  lang: locale.hreflang,
-                })),
-              ]}
-              onChange={chooseLanguage}
-            />
-          </div>
-        </SubSection>
-
+          <SubSection
+            title={t("appearance.language.title")}
+            hint={t("appearance.language.hint")}
+            testId="language-block"
+          >
+            <div className="max-w-120">
+              <NativeSelectField
+                hideLabel
+                id="language-select"
+                label={t("appearance.language.label")}
+                value={language}
+                options={[
+                  { value: "system", label: languageLabel("system") },
+                  // Each language by its own name, and marked as such, so a reader who cannot read the
+                  // current UI can still find theirs.
+                  ...SITE_LOCALES.map((locale) => ({
+                    value: locale.code,
+                    label: locale.label,
+                    lang: locale.hreflang,
+                  })),
+                ]}
+                onChange={chooseLanguage}
+              />
+            </div>
+          </SubSection>
+        </div>
         <SaveError message={error} />
 
         {/* The vault half of `VaultThemesDialog` (reading `themes/*.json`, committing one, applying a

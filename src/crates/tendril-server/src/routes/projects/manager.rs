@@ -354,9 +354,16 @@ pub async fn managers_status(State(state): State<Arc<AppState>>) -> impl IntoRes
         counts
     }).await.unwrap_or_default();
     let mut out = serde_json::Map::new();
+    let generating = state.chat_manager.generating_ids().await;
+    let next = crate::manager_scheduler::next_wakes(&state.tendril_home);
+    let watches = crate::pr_watch::watched_projects(&state.tendril_home);
+    let workers = crate::manager_tasks::active_projects(&state.tendril_home);
     for project in &settings.projects {
         let id = manager_session_id(&project.name);
-        let working = state.chat_manager.is_generating(&id).await;
+        let working = generating.contains(&id);
+        let other_chats = generating.iter().filter(|key| **key != id &&
+            tendril_core::chat::manager_brief::base_manager_session_id(key) == id).count();
+        let key = project.name.to_ascii_lowercase();
         let activity = state.chat_manager.inspect_session(&id, |s| {
             // Briefing refreshes and quiet patrols change the session without posting news.
             let reply = s.messages.iter().rev().find(|m| {
@@ -376,6 +383,10 @@ pub async fn managers_status(State(state): State<Arc<AppState>>) -> impl IntoRes
             project.name.clone(),
             json!({
                 "working": working,
+                "otherChats": other_chats,
+                "nextWakeAt": next.get(&key),
+                "watchingPr": watches.contains(&key),
+                "hasWorkers": workers.contains(&key),
                 "updatedAt": updated,
                 "lastReplyAt": reply_at,
                 // What waits on the operator: missions to approve or resume, and a question asked.
@@ -513,7 +524,10 @@ pub async fn list_manager_tasks(
         Ok(p) => p,
         Err(response) => return response,
     };
-    Json(json!({ "tasks": crate::manager_tasks::list(&state.tendril_home, &project.name) })).into_response()
+    match tokio::task::spawn_blocking(move || crate::manager_tasks::progress::snapshot(&state.tendril_home, &project.name)).await {
+        Ok(snapshot) => Json(snapshot).into_response(),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "Could not read worker progress"),
+    }
 }
 
 /// `POST /api/projects/:name/manager/tasks/:id/stop` — stops a running task's worker.

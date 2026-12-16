@@ -46,6 +46,7 @@ pub struct SupportConnection {
     pub token: Option<String>,
     /// Who that sign-in was, as Operations reported it.
     pub user_name: Option<String>,
+    pub user_id: Option<String>,
 }
 
 /// What the UI is told about the connection: never the password or the token.
@@ -117,6 +118,7 @@ pub async fn connect(home: &Path, base_url: &str, email: &str, password: &str) -
         password: password.to_string(),
         token: None,
         user_name: None,
+        user_id: None,
     };
     login(&mut conn).await?;
     save_connection(home, &conn)?;
@@ -146,6 +148,7 @@ pub(crate) async fn login(conn: &mut SupportConnection) -> Result<()> {
         )));
     }
     conn.token = Some(token.to_string());
+    conn.user_id = body["user"]["id"].as_str().map(str::to_string);
     conn.user_name = body["user"]["name"].as_str().map(str::to_string);
     Ok(())
 }
@@ -163,7 +166,8 @@ pub async fn request(home: &Path, method: Method, path: &str, body: Option<Value
     }
     let mut conn = load_connection(home)
         .ok_or_else(|| TendrilError::Validation("Support is not connected. Sign in to Operations on the Support page first.".into()))?;
-    if conn.token.is_none() {
+    // Refresh older saved sessions once to obtain the operator ID for message ownership.
+    if conn.token.is_none() || conn.user_id.is_none() {
         login(&mut conn).await?;
         save_connection(home, &conn)?;
     }
@@ -251,7 +255,39 @@ pub async fn get_ticket(home: &Path, id: &str) -> Result<Value> {
     if let Some(h) = load_handoffs(home).into_iter().find(|h| h.ticket_id == id) {
         value["handoff"] = json!(h);
     }
+    let operator = load_connection(home).and_then(|c| c.user_id);
+    let dry = support_cases::is_dry(home, id);
+    if let Some(messages) = value["messages"].as_array_mut() {
+        for message in messages {
+            message["canManage"] = json!(!dry && owns_message(message, operator.as_deref()));
+        }
+    }
     Ok(value)
+}
+
+fn owns_message(message: &Value, operator: Option<&str>) -> bool {
+    matches!(message["authorType"].as_str(), Some("ADMIN" | "SUPPORT"))
+        && operator.is_some_and(|id| !id.is_empty() && Some(id) == message["authorId"].as_str())
+}
+
+/// Operations allows admins to moderate other staff. This UI only manages the operator's own posts.
+pub async fn change_message(home: &Path, id: &str, message: &str, content: Option<&str>) -> Result<Value> {
+    let (method, body) = match content.map(str::trim) {
+        Some("") => return Err(TendrilError::Validation("A message needs some text".into())),
+        Some(text) => (Method::PATCH, Some(json!({ "content": text }))),
+        None => (Method::DELETE, None),
+    };
+    if [id, message].iter().any(|v| v.is_empty() || *v == "." || *v == "..") || support_cases::is_dry(home, id) {
+        return Err(TendrilError::Validation("This message cannot be changed".into()));
+    }
+    let ticket = get_ticket(home, id).await?;
+    if !ticket["messages"].as_array().is_some_and(|items| {
+        items.iter().any(|m| m["id"] == message && m["canManage"] == true)
+    }) {
+        return Err(TendrilError::Validation("You can only change your own sent messages".into()));
+    }
+    let path = format!("/api/team/tickets/{}/messages/{}", enc(id), enc(message));
+    request(home, method, &path, body).await
 }
 
 /// What the Operations ticket page does when it opens: a read receipt for this operator, and their
@@ -781,6 +817,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_own_team_posts_can_be_changed() {
+        for kind in ["ADMIN", "SUPPORT", "PARTNER", "SYSTEM"] {
+            let message = json!({"authorType": kind, "authorId": "me"});
+            assert_eq!(owns_message(&message, Some("me")), matches!(kind, "ADMIN" | "SUPPORT"));
+            assert!(!owns_message(&message, Some("other")));
+            assert!(!owns_message(&message, None));
+        }
+        assert!(!owns_message(&json!({"authorType":"SUPPORT"}), None));
+    }
+
+    #[test]
     fn the_password_never_reaches_the_status() {
         let home = tempfile::tempdir().unwrap();
         assert!(!status(home.path()).configured);
@@ -792,6 +839,7 @@ mod tests {
                 password: "secret".into(),
                 token: Some("tok".into()),
                 user_name: Some("Me".into()),
+                user_id: Some("operator".into()),
             },
         )
         .unwrap();

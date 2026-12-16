@@ -16,6 +16,7 @@
 //! for tasks and for missions alike.
 
 pub(crate) mod captures;
+pub(crate) mod progress;
 
 use crate::patrol::Finding;
 use crate::state::AppState;
@@ -83,11 +84,23 @@ impl Task {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct TaskFile {
     tasks: Vec<Task>,
+    #[serde(default)]
+    archived_usage: std::collections::HashMap<String, progress::Usage>,
 }
 
 // Serialize checkout claims and cleanup only. Workers run independently after launch.
 static CHECKOUT_LOCK: Mutex<()> = Mutex::const_new(());
 static FILE_LOCK: Mutex<()> = Mutex::const_new(());
+
+// Roll the worker cost forward in the same atomic write that removes the task.
+fn forget_task(home: &Path, file: &mut TaskFile, task: &Task) {
+    if let Some(index) = file.tasks.iter().position(|t| t.session_id == task.session_id) {
+        file.tasks.remove(index);
+        file.archived_usage.entry(task.project.to_ascii_lowercase()).or_default()
+            .add(progress::usage(home, &task.session_id));
+        let _ = std::fs::remove_file(progress::checklist(home, task));
+    }
+}
 
 fn path(tendril_home: &Path) -> PathBuf {
     tendril_home.join("manager-tasks.json")
@@ -313,9 +326,13 @@ pub async fn start(
 async fn run_turn(state: &AppState, task: &Task, prompt: &str) -> Result<(), String> {
     let captures = tendril_core::config::get_project_root_dir(&state.tendril_home, &task.project)
         .join("TaskEvidence").join(&task.id).join("Artifacts");
+    let checklist = progress::checklist(&state.tendril_home, task);
+    let _ = std::fs::create_dir_all(checklist.parent().unwrap());
+    // A continuation has a fresh scope. Do not show completion from its previous turn.
+    let _ = std::fs::remove_file(&checklist);
     let prompt = format!(
-        "{prompt}\n\nIdentify the observable success condition before editing. If the same step fails twice with the same cause, inspect the failure and change approach or report the blocker. Include the exact check and observed result in your report. Distinguish what you verified from what remains uncertain.\n\nWhen you test in a browser, capture the rendered page at each important checkpoint, including any failure and the result after a fix. Use test data and mask secrets and personal information before capture. Save PNGs under `{}` (create it as needed, outside the repository). For a visual change capture matching before and after PNGs at the same viewport. For multi-step flows also save a short WebM recording when supported, using only masked test data. Use unique descriptive names including the step and outcome. Inspect the images and report what they show or why capture was unavailable. Never commit screenshots.",
-        captures.display()
+        "{prompt}\n\nKeep a live checklist in `{}` outside the repo. Replace it at the start with 2-5 concrete, short Markdown steps including verification, one per line as - [ ] title. Change each to - [x] title only after doing it. Leave blocked checks open. No secrets, user data, commands or logs in titles. If the file is unavailable continue the task.\n\nIdentify the observable success condition before editing. If the same step fails twice with the same cause, inspect the failure and change approach or report the blocker. Include the exact check and observed result in your report. Distinguish what you verified from what remains uncertain.\n\nWhen you test in a browser, capture the rendered page at each important checkpoint, including any failure and the result after a fix. Use test data and mask secrets and personal information before capture. Save PNGs under `{}` (create it as needed, outside the repository). For a visual change capture matching before and after PNGs at the same viewport. For multi-step flows also save a short WebM recording when supported, using only masked test data. Use unique descriptive names including the step and outcome. Inspect the images and report what they show or why capture was unavailable. Never commit screenshots.",
+        checklist.display(), captures.display()
     );
     state
         .chat_manager
@@ -369,6 +386,7 @@ pub(crate) async fn resume_task(
         if !owned_by(&task, manager) {
             return Err("Worker belongs to another manager".into());
         }
+        let _ = std::fs::remove_file(progress::checklist(&state.tendril_home, &task));
         state.chat_manager.start_private_worker_turn(
             &task.session_id, instruction, value, PathBuf::from(&task.dir)
         ).await.map_err(|_| "Private worker request failed".to_string())?;
@@ -642,7 +660,7 @@ pub async fn report_finished(state: &AppState) {
             let _guard = FILE_LOCK.lock().await;
             let mut file = read(&state.tendril_home);
             if removed {
-                file.tasks.retain(|t| t.id != task.id);
+                forget_task(&state.tendril_home, &mut file, &task);
             } else if let Some(t) = file.tasks.iter_mut().find(|t| t.id == task.id) {
                 t.finished_at = Some(chrono::Utc::now().to_rfc3339());
             }
@@ -723,7 +741,7 @@ pub async fn clean(state: &AppState, project: &str, id: &str, force: bool) -> Re
     .map_err(|e| e.to_string())??;
     let _guard = FILE_LOCK.lock().await;
     let mut file = read(&state.tendril_home);
-    file.tasks.retain(|t| t.id != id);
+    forget_task(&state.tendril_home, &mut file, &task);
     write(&state.tendril_home, &file);
     Ok(outcome)
 }
@@ -898,7 +916,7 @@ mod tests {
         std::os::unix::fs::symlink(root.join("aaaaaaaa/Artifacts"), root.join("dddddddd/Artifacts/screenshots")).unwrap();
         std::fs::write(path(home), b"invalid").unwrap();
         assert!(captures::prune(home, cutoff).is_err());
-        write(home, &TaskFile { tasks: vec![task("aaaaaaaa", true), recent, expired] });
+        write(home, &TaskFile { tasks: vec![task("aaaaaaaa", true), recent, expired], ..Default::default() });
         assert_eq!(captures::prune(home, cutoff).unwrap(), 2);
         assert_eq!(captures::prune(home, cutoff).unwrap(), 0);
         for file in keep { assert!(root.join(file).exists(), "{file}"); }

@@ -1,3 +1,6 @@
+import { ProjectSummaryStrip } from "./ProjectSummaryStrip";
+import { TaskChecklist, StagePath, jobStages } from "./TaskProgress";
+import { projectUsage } from "../../utils/projectUsage";
 import { Operations } from "./Operations";
 import { MemoryEditor, PreviewPane, Splitter, usePreview, forgetPreview } from "./Workspace";
 import { describeBridgeError } from "../../types/api";
@@ -77,10 +80,19 @@ const useAsync = <T,>(load: () => Promise<T>, deps: React.DependencyList, interv
   const [value, setValue] = React.useState<T | null>(null);
   React.useEffect(() => {
     let live = true;
-    const run = () =>
-      load()
-        .then((v) => live && setValue(v))
-        .catch(() => undefined);
+    let pending = false;
+    const run = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const v = await load();
+        if (live) setValue(v);
+      } catch {
+        // Retain the last successful snapshot during a transient disconnect.
+      } finally {
+        pending = false;
+      }
+    };
     void run();
     const timer = window.setInterval(run, intervalMs);
     return () => {
@@ -113,13 +125,16 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
   const activity = useManagerActivity();
   const managerWorking = activity[project.name]?.working ?? false;
   const status = React.useMemo(
-    () => projectStatus(project.name, missions, jobs, managerWorking),
-    [project.name, missions, jobs, managerWorking],
+    () => projectStatus(project.name, missions, jobs, managerWorking, activity[project.name]),
+    [project.name, missions, jobs, managerWorking, activity],
   );
 
   // What the manager handed straight to an agent. These are not jobs, so nothing else lists them.
-  const managerTasks = useAsync(() => bridge.listManagerTasks(project.name), [project.name], 8_000) ?? [];
-  const runningTasks = managerTasks.filter((t) => !t.finishedAt).length;
+  const snapshot = useAsync(async () => ({project:project.name, ...await bridge.managerProgress(project.name)}), [project.name], 8_000);
+  const progress = snapshot?.project === project.name ? snapshot : null;
+  const managerTasks = progress?.tasks ?? [];
+  const workers = managerTasks.filter(t=>!t.finishedAt);
+  const runningTasks = workers.length;
 
   React.useEffect(() => recordRecentProject(project.name), [project.name]);
 
@@ -154,7 +169,7 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
   const tabs: { value: Tab; label: string; count?: number }[] = [
     { value: "overview", label: "Overview" },
     { value: "missions", label: "Missions", count: status.live.length },
-    { value: "tasks", label: "Tasks", count: status.taskCount + runningTasks },
+    { value: "tasks", label: "Tasks", count: status.runningJobs.length + runningTasks },
     { value: "artifacts", label: "Artifacts" },
     { value: "models", label: "Models" },
     { value: "runtime", label: "Runtime" },
@@ -164,18 +179,18 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="project-view">
-      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border/70 px-3 py-2.5 lg:flex-nowrap lg:px-5 lg:py-3">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2 border-b border-border/70 px-3 py-2.5 lg:flex-nowrap lg:gap-x-3 lg:px-4 lg:py-3">
         <button type="button" onClick={onBack} aria-label="Back to projects" title="Back to projects"
-          className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground">
+          className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground">
           <ArrowLeft className="size-4" aria-hidden="true" />
         </button>
         <h1 className="m-0 min-w-0 truncate text-[18px] font-semibold tracking-[-0.02em] text-foreground">{project.name}</h1>
         <Pill tone={status.busy || runningTasks > 0 ? "ok" : "mute"} dot live={status.busy || runningTasks > 0}>
-          {status.busy || runningTasks > 0 ? "Working" : "Idle"}
+          {status.busy || runningTasks > 0 ? "Working" : status.followUp ? "Waiting" : status.attention.length ? "Paused" : "Idle"}
         </Pill>
         <DropdownMenu>
           <DropdownMenuTrigger aria-label="Project tools"
-            className="ml-auto flex h-8 shrink-0 items-center gap-2 rounded-lg px-2.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground">
+            className="ml-auto flex h-8 shrink-0 items-center gap-2 rounded-lg border border-border/80 bg-card px-3 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground">
             <Wrench className="size-3.5" />
             <span className="hidden sm:inline">Project tools</span>
             {prs?.pullRequests.some((pr) => pr.why === "review") && (
@@ -215,7 +230,7 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
           className={cn("min-w-0 flex-col lg:flex lg:flex-1", side === "panels" ? "flex flex-1" : "hidden")}
           aria-label="Project panels"
         >
-          <SummaryStrip status={status} runningTasks={runningTasks} />
+          <ProjectSummaryStrip status={status} tasks={managerTasks} usage={progress?.usage} />
           <nav className="flex shrink-0 items-center gap-2 border-b border-border/70 px-4 py-2" aria-label="Project panels">
             {tab !== "overview" && (
               <button type="button" aria-label="Back to overview" onClick={() => pickTab("overview")}
@@ -225,7 +240,7 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
             )}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button type="button" className="flex items-center gap-2 rounded-md px-2 py-1 text-[13px] font-medium hover:bg-muted">
+                <button type="button" className="flex h-8 items-center gap-2 rounded-lg px-2.5 text-[13px] font-medium hover:bg-muted">
                   {tabs.find(t => t.value === tab)?.label}
                   <ChevronDown className="size-3.5 text-muted-foreground" />
                 </button>
@@ -247,6 +262,8 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
                 status={status}
                 onOpenMission={openRun}
                 onOpenFull={onOpenMission}
+                workers={workers}
+                onTasks={() => pickTab("tasks")}
                 onAskManager={() => setSide("chat")}
               />
             )}
@@ -273,7 +290,7 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
             )}
             {tab === "models" && <ModelsPanel project={project} missions={missions} />}
             {tab === "runtime" && <RuntimePanel project={project} />}
-            {tab === "operations" && <Operations key={project.name} project={project.name} status={status} tasks={managerTasks} missions={missions} onJob={onOpenJob} onWorker={onOpenChat} onMission={openRun}/>}
+            {tab === "operations" && <Operations usage={progress?.usage} key={project.name} project={project.name} status={status} tasks={managerTasks} missions={missions} onJob={onOpenJob} onWorker={onOpenChat} onMission={openRun}/>}
             {tab === "memory" && <MemoryPanel key={project.name} project={project} />}
           </div>
         </section>
@@ -324,7 +341,7 @@ const ProjectGitItem: React.FC<{
 /* ------------------------------------------------------------------ shared bits */
 
 const PanelBody: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <div className="flex flex-col gap-4 px-4 pb-6 pt-4">{children}</div>
+  <div className="flex flex-col gap-4 px-4 pb-6 pt-4 [&>*]:shrink-0">{children}</div>
 );
 
 const Stat: React.FC<{ label: string; value: React.ReactNode }> = ({ label, value }) => (
@@ -390,33 +407,11 @@ const MissionCard: React.FC<{ mission: Mission; onOpen: () => void }> = ({ missi
         <span>{passed}/{mission.milestones.length} milestones</span>
         {current && <span className="max-w-[200px] truncate text-info">{current.title}</span>}
         {mission.replans > 0 && <span className="text-warning">{mission.replans} re-plans</span>}
-        <span className="ml-auto">${mission.cost.toFixed(2)} · {ago(mission.updated)}</span>
+        <span className="ml-auto">{mission.cost > 0 && `$${mission.cost.toFixed(2)} · `}{ago(mission.updated)}</span>
       </div>
     </button>
   );
 };
-
-/** The numbers that matter, always in view above project details. */
-const SummaryStrip: React.FC<{ status: Status; runningTasks: number }> = ({ status, runningTasks }) => (
-  <div className="flex shrink-0 flex-col gap-2.5 border-b border-border/70 px-4 py-3">
-    <div className="flex items-center gap-3">
-      <span className="min-w-0 flex-1 truncate text-[13px] text-foreground">{status.headline}</span>
-      <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{status.progress}%</span>
-    </div>
-    <div className="h-1 overflow-hidden rounded-full bg-muted">
-      <div
-        className="h-full rounded-full bg-gradient-to-r from-[#4fb0ff] to-[#1b78e6] transition-[width]"
-        style={{ width: `${status.progress}%` }}
-      />
-    </div>
-    <div className="flex gap-5 font-mono text-[11px] text-muted-foreground">
-      <span><b className="font-medium text-foreground">{status.live.length}</b> missions</span>
-      <span><b className="font-medium text-foreground">{status.taskCount + runningTasks}</b> tasks</span>
-      <span><b className="font-medium text-foreground">{status.milestonesPassed}/{status.milestonesTotal}</b> milestones</span>
-      <span className="ml-auto"><b className="font-medium text-foreground">${status.cost.toFixed(2)}</b> spent</span>
-    </div>
-  </div>
-);
 
 /* ------------------------------------------------------------------ tabs */
 
@@ -425,8 +420,10 @@ const OverviewPanel: React.FC<{
   status: Status;
   onOpenMission: (id: string) => void;
   onOpenFull: (id: string) => void;
+  workers: ManagerTask[];
+  onTasks: () => void;
   onAskManager: () => void;
-}> = ({ project, status, onOpenMission, onOpenFull, onAskManager }) => {
+}> = ({ project, status, workers, onTasks, onOpenMission, onOpenFull, onAskManager }) => {
   const passedMs = status.missions.flatMap((m) => m.milestones).filter((m) => m.state === "Passed");
   const firstTry = passedMs.length
     ? Math.round((passedMs.filter((m) => m.attempts <= 1).length / passedMs.length) * 100)
@@ -465,6 +462,28 @@ const OverviewPanel: React.FC<{
         </Card>
       )}
 
+      {(status.followUp || !!status.otherChats) && (
+        <Card title="Follow-up" bodyClassName="space-y-2 px-4 py-3 text-xs text-muted-foreground">
+          {status.followUp && <div>{status.followUp}</div>}
+          {!!status.otherChats && <div>{status.otherChats} other manager {status.otherChats === 1 ? "conversation is" : "conversations are"} running</div>}
+        </Card>
+      )}
+      {(workers.length > 0 || status.runningJobs.some(job=>!status.live.some(m=>m.currentJob?.jobId===job.id))) && (
+        <Card title="In progress" actions={<GhostButton size="sm" onClick={onTasks}>View tasks</GhostButton>} bodyClassName="divide-y divide-border/60">
+          {workers.map(task => (
+            <div key={task.id} className="flex min-w-0 flex-col gap-2 px-4 py-3">
+              <span className="text-[13px] font-medium">{task.title}</span>
+              <TaskChecklist task={task}/>
+            </div>
+          ))}
+          {status.runningJobs.filter(job=>!status.live.some(m=>m.currentJob?.jobId===job.id)).map(job=>(
+            <div key={job.id} className="px-4 py-3 text-[13px]">
+              {job.planTitle || job.type}
+              <StagePath stages={jobStages(job)} label="stages"/>
+            </div>
+          ))}
+        </Card>
+      )}
       <HostedCard project={project} />
 
       {status.attention.length > 0 && approvals.length === 0 && (
@@ -478,7 +497,7 @@ const OverviewPanel: React.FC<{
         </ul>
       )}
 
-      {status.live.length === 0 && approvals.length === 0 && (
+      {!status.busy && !status.followUp && !workers.length && status.live.length === 0 && approvals.length === 0 && (
         <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border px-6 py-10 text-center">
           <span className="text-[13px] text-muted-foreground">Nothing is running. Tell the manager what you want built.</span>
           <GhostButton size="sm" className="lg:hidden" onClick={onAskManager}>Talk to manager</GhostButton>
@@ -497,13 +516,13 @@ const OverviewPanel: React.FC<{
         </Card>
       ))}
 
-      <div className="flex flex-wrap gap-2">
+      {status.missions.length > 0 && <div className="flex flex-wrap gap-2">
         {firstTry !== null && <Stat label="First-try pass" value={`${firstTry}%`} />}
-        {status.missions.length > 0 && (
+        {status.cost > 0 && (
           <Stat label="Avg mission" value={`$${(status.cost / status.missions.length).toFixed(2)}`} />
         )}
         <Stat label="Missions done" value={status.missions.filter((m) => m.state === "Completed").length} />
-      </div>
+      </div>}
 
       {activity.length > 0 && (
         <Card title="Activity" bodyClassName="px-4 py-2">
@@ -601,39 +620,36 @@ const TasksPanel: React.FC<{
   return (
   <PanelBody>
     <Card
-      title="Handed to a worker by the manager"
+      title="Worker tasks"
       meta={<Pill tone={running.length > 0 ? "ok" : undefined}>{running.length} running</Pill>}
       bodyClassName="divide-y divide-border/60"
     >
       {managerTasks.length === 0 && <Empty>No tasks. Small jobs the manager hands straight to an agent show up here.</Empty>}
       {shown.map((task) => {
         const isRunning = !task.finishedAt;
+        const recorded = projectUsage([],[],task.usage);
         const since = Date.now() - new Date(task.finishedAt ?? task.createdAt).getTime();
         return (
-          <button
-            key={task.id}
-            type="button"
-            onClick={() => onOpenChat?.(task.sessionId)}
-            disabled={!onOpenChat}
-            data-testid={`manager-task-${task.id}`}
-            className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left hover:bg-secondary/50"
-          >
-            <span className={isRunning ? "text-success" : "text-muted-foreground"}><Dot live={isRunning} /></span>
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-[12.5px] text-foreground">{task.title}</span>
-              {task.branch && (
-                <span className="truncate font-mono text-[10.5px] text-muted-foreground">{task.branch}</span>
-              )}
-            </span>
-            <span className="hidden shrink-0 font-mono text-[10.5px] text-muted-foreground sm:inline">
-              {isRunning ? `started ${formatAge(since)} ago` : `finished ${formatAge(since)} ago`}
-            </span>
-            {isRunning ? (
-              <Pill tone="ok" dot live>Running</Pill>
-            ) : (
-              <Pill tone={task.ownWorktree ? "warn" : "mute"}>{task.ownWorktree ? "Finished · not cleaned up" : "Finished"}</Pill>
-            )}
-          </button>
+          <div key={task.id} className="flex min-w-0 flex-col gap-2.5 px-4 py-3">
+            <button type="button" onClick={() => onOpenChat?.(task.sessionId)} disabled={!onOpenChat}
+              data-testid={`manager-task-${task.id}`} className="flex w-full items-start gap-3 text-left enabled:hover:text-primary">
+              <span className="min-w-0 flex-1 text-[13px] font-medium">{task.title}</span>
+              <Pill tone={task.stopped ? "warn" : isRunning ? "ok" : "mute"} dot live={isRunning}>
+                {task.stopped ? "Stopped" : isRunning ? "Running" : "Finished"}
+              </Pill>
+            </button>
+            {isRunning ? <TaskChecklist task={task}/> : <details>
+              <summary className="cursor-pointer text-xs text-muted-foreground">Task details</summary>
+              <TaskChecklist task={task}/>
+              {task.stopped && <p className="text-xs text-warning">{task.stopped}</p>}
+            </details>}
+            <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+              <span className="min-w-0 flex-1 truncate" title={task.branch}>{task.branch || "Existing checkout"}</span>
+              {task.usage && <span>{recorded.amount || recorded.tokenText}</span>}
+              <span>{isRunning ? "Started" : "Finished"} {formatAge(since)} ago</span>
+            </div>
+            {!isRunning && task.ownWorktree && <span className="text-[11px] text-warning">Worktree pending cleanup</span>}
+          </div>
         );
       })}
       {hidden > 0 && (
@@ -642,7 +658,7 @@ const TasksPanel: React.FC<{
         </div>
       )}
     </Card>
-    <Card title="Running jobs" meta={<Pill>{status.taskCount}</Pill>} bodyClassName="divide-y divide-border/60">
+    <Card title="Manager and jobs" meta={<Pill>{status.taskCount}</Pill>} bodyClassName="divide-y divide-border/60">
       {status.taskCount === 0 && <Empty>Nothing running.</Empty>}
       {status.managerWorking && (
         <div className="flex items-center gap-2.5 px-4 py-2.5">
@@ -661,9 +677,10 @@ const TasksPanel: React.FC<{
           <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate text-[12.5px] text-foreground">
             {job.planTitle ?? job.prompt ?? job.type}
+            <StagePath stages={jobStages(job)} label="stages"/>
           </span>
           {job.provider && (
-            <span className="hidden shrink-0 font-mono text-[10.5px] text-muted-foreground sm:inline">
+            <span className="max-w-[28%] truncate font-mono text-[10.5px] text-muted-foreground">
               {[job.provider, job.model].filter(Boolean).join(" · ")}
             </span>
           )}
@@ -1016,7 +1033,7 @@ export const ManagerChat: React.FC<{
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-1 border-b border-border/70 px-3 py-1.5">
+      <div className="flex shrink-0 items-center gap-2 border-b border-border/70 px-3 py-2">
         {activeTab && renaming === activeTab.id ? (
           <input
             key={activeTab.id}
@@ -1089,7 +1106,7 @@ export const ManagerChat: React.FC<{
           data-testid="manager-minimise"
           disabled={!ready}
           onClick={minimise}
-          className="mb-1 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
         >
           <Minus className="size-3.5" aria-hidden="true" />
         </button>

@@ -48,3 +48,17 @@ it("does not let an older request repopulate the cache after disconnect", async 
   await old;
   expect(supportApi.cachedTicket("1")).toBeNull();
 });
+
+it.each(["PUT", "DELETE"])("invalidates the ticket and board on message %s", async (method) => {
+  send.mockResolvedValue({ id: "1", tickets: [] });
+  await Promise.all([supportApi.get("1"), supportApi.list(false)]);
+  if (method === "PUT") await supportApi.editMessage("1", "m1", "New text");
+  else await supportApi.deleteMessage("1", "m1");
+  expect(send).toHaveBeenLastCalledWith("cmd_support", {
+    method,
+    path: "/api/support/tickets/1/messages/m1",
+    body: method === "PUT" ? { content: "New text" } : null,
+  });
+  expect(supportApi.cachedBoard()).toBeNull();
+  expect(supportApi.cachedTicket("1")).toBeNull();
+});

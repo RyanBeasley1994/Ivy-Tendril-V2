@@ -1,3 +1,5 @@
+import { projectUsage } from "../../utils/projectUsage";
+import type { ManagerUsage } from "../../types/projectAssets";
 import React from "react";
 import { Activity, GitBranch, History, Wallet } from "lucide-react";
 import { bridge } from "../../api/bridge";
@@ -190,6 +192,7 @@ function Snapshot({ repo, busy }: { repo: string; busy: boolean }) {
 }
 
 export function Operations({
+  usage,
   project,
   status,
   tasks,
@@ -200,6 +203,7 @@ export function Operations({
 }: {
   project: string;
   status: ProjectStatus;
+  usage?: ManagerUsage;
   tasks: ManagerTask[];
   missions: Mission[];
   onJob: (id: string) => void;
@@ -238,15 +242,7 @@ export function Operations({
   const spend = missions
     .filter((m) => m.project === project)
     .reduce((total, m) => total + m.cost, 0);
-  const tokens = status.jobs.reduce(
-    (sum, j) =>
-      sum +
-      (j.tokens ?? (j.inputTokens ?? 0) + (j.outputTokens ?? 0)) +
-      (j.cacheReadTokens ?? 0) +
-      (j.cacheWriteTokens ?? 0),
-    0,
-  );
-  const cost = status.jobs.reduce((sum, j) => sum + (j.cost ?? 0), 0);
+  const recorded = projectUsage(status.missions,status.jobs,usage);
   const log = useData(
     React.useCallback(() => bridge.getManagerActivity(project), [project]),
     15000,
@@ -347,16 +343,17 @@ export function Operations({
       </Card>
       <Card title="Usage and budget" meta={<Wallet className="size-4" />} bodyClassName={body}>
         <div className="flex flex-wrap gap-4 text-sm font-medium">
-          <span>{tokens.toLocaleString()} tokens incl. cache</span>
-          <span>${cost.toFixed(2)} recorded job cost</span>
+          <span>{recorded.tokens ? recorded.tokens.toLocaleString() + " tokens incl. cache" : "Tokens unavailable"}</span>
+          <span>{recorded.amount ? recorded.amount + " recorded" : "Cost unavailable"}</span>
         </div>
         <p className="text-muted-foreground">
+          {usage ? "Includes retained manager conversations, worker tasks, missions and " : "Includes missions and "}
           {status.jobs.length} loaded {status.jobs.length === 1 ? "job" : "jobs"} ·{" "}
           {status.jobs.filter((j) => j.costSource === "estimated").length} estimated ·{" "}
           {status.jobs.filter((j) => j.cost == null).length} unpriced
         </p>
         <p>
-          Mission spend · ${spend.toFixed(2)} {limit > 0 ? "of $" + limit : "· no ceiling set"}
+          Mission spend · {spend ? "$" + spend.toFixed(2) : "—"} {limit > 0 ? "of $" + limit : "· no ceiling set"}
         </p>
         {limit > 0 && (
           <progress className="w-full accent-primary" max={limit} value={Math.min(spend, limit)} />

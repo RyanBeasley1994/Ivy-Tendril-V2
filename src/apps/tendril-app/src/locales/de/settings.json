@@ -26,6 +26,8 @@
     "system": "System"
   },
   "nav": {
+    "search": "Einstellungen suchen",
+    "noResults": "Keine passenden Bereiche oder Projekte",
     "ariaLabel": "Konfigurationsabschnitte",
     "mobilePickerLabel": "Konfigurationsabschnitt",
     "addProject": "Projekt hinzufügen",

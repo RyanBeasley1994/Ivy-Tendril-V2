@@ -1,18 +1,5 @@
 import React, { useState, useEffect } from "react";
-import {
-  Button,
-  Input,
-  Label,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Switch,
-  Textarea,
-  Callout,
-} from "@ivy-interactive/components/ui";
-import { Plus } from "lucide-react";
+import { Button, Input, Label, Switch, Textarea, Callout } from "@ivy-interactive/components/ui";
 import { PlanMarkdown } from "@ivy-interactive/components/tendril";
 import { bridge } from "../api/bridge";
 import { i18n, useTranslation, type TFunction } from "../i18n";
@@ -24,14 +11,12 @@ import { describeBridgeError, type ServiceInfo, type TendrilConfig } from "../ty
 import { ModelCatalogCard } from "../components/ModelCatalogCard";
 import { ServiceSettingsView } from "../components/service";
 import { VaultSettingsView } from "./VaultSettingsView";
-import { SidebarExpandableRow, SidebarRow, SidebarSubItem } from "./settings/SidebarListRow";
+import { ADD_PROJECT, EDIT_CONFIG, SettingsNavigation } from "./settings/SettingsNavigation";
 import {
-  OpenConfigIcon,
   PROJECT_TAG_PREFIX,
   SettingsTag,
   projectIndexOf,
   projectTag,
-  sectionLabel,
   settingsSections,
 } from "./settings/sections";
 import {
@@ -633,29 +618,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const isBeta = saved.beta;
   const sections = React.useMemo(() => settingsSections(isBeta, t), [isBeta, t]);
 
-  /**
-   * `SettingsApp.Build`'s expandable-row handler: expanding jumps to the first project when the
-   * current selection is not already a project, so opening the group lands somewhere rather than
-   * leaving the content area showing an unrelated section.
-   */
-  const toggleProjects = () => {
-    const willExpand = !isProjectsExpanded;
-    setIsProjectsExpanded(willExpand);
-    if (
-      willExpand &&
-      selected !== SettingsTag.Projects &&
-      !selected.startsWith(PROJECT_TAG_PREFIX) &&
-      projects.length > 0
-    ) {
-      setIsAddingProject(false);
-      setSelected(projectTag(0));
-    }
-  };
-
   const selectSection = (tag: string) => {
-    setIsAddingProject(false);
-    setIsEditingConfig(false);
-    setSelected(tag);
+    setIsAddingProject(tag === ADD_PROJECT);
+    setIsEditingConfig(tag === EDIT_CONFIG);
+    if (tag !== ADD_PROJECT && tag !== EDIT_CONFIG) setSelected(tag);
   };
 
   /**
@@ -763,24 +729,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const selectAfterDelete = (name: string) =>
     selectAfterGone(name, t("projectToasts.deletedTitle"), t("projectToasts.deleted", { name }));
 
-  /**
-   * `ConfigYamlUiHelper.OpenOrNavigate`, now taking its *navigate* arm.
-   *
-   * V1's helper has two: hand the file to the operator's editor, or navigate to `ConfigEditorApp`.
-   * V2 took only the first, on the reasoning that V2 is always the desktop shell — which is true and
-   * still gave the wrong answer, because it made "Open config.yaml" leave the app for TextEdit. The
-   * second arm now exists ({@link ConfigEditorView}), so this navigates to it, and the daemon is
-   * edited through the daemon rather than behind its back: the editor writes over the config route,
-   * which validates the document before it lands and masks every secret on the way out.
-   *
-   * Like Add Project this is a branch of the content pane rather than a section, so the row it is
-   * fired from never becomes the selection.
-   */
-  const openConfigYaml = () => {
-    setIsAddingProject(false);
-    setIsEditingConfig(true);
-  };
-
   const isProjectTag = selected === SettingsTag.Projects || selected.startsWith(PROJECT_TAG_PREFIX);
   /** `TagSecurity` and `TagTunnel` select the same row and the same view. */
   const securitySelected = selected === SettingsTag.Security || selected === SettingsTag.Tunnel;
@@ -802,174 +750,50 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const showCodingAgent = on(SettingsTag.CodingAgent) || fallsBackToCodingAgent;
 
   const projectNames = projects.map((project) => project.name);
-  const currentLabel = isEditingConfig
-    ? "config.yaml"
-    : isAddingProject
-      ? t("nav.addProject")
-      : sectionLabel(selected, sections, projectNames, t);
+  function activeDestination() {
+    if (isEditingConfig) return EDIT_CONFIG;
+    if (isAddingProject) return ADD_PROJECT;
+    if (showCodingAgent) return SettingsTag.CodingAgent;
+    if (securitySelected) return SettingsTag.Security;
+    if (plansSelected) return SettingsTag.Plans;
+    if (selectedProject) return projectTag(projects.indexOf(selectedProject));
+    return selected;
+  }
+  const active = activeDestination();
 
   return (
-    <div className="flex h-full min-h-0" data-testid="settings-view">
-      {/* `new SidebarLayout(content, sidebar)`: the nested sidebar, hidden at the breakpoints where
-          `sections.ShowOn(Breakpoint.Mobile, Breakpoint.Tablet)` swaps in the picker instead. */}
-      <nav
-        aria-label={t("nav.ariaLabel")}
-        role="tablist"
-        data-testid="settings-sidebar"
-        className="hidden w-56 shrink-0 gap-1 overflow-y-auto border-r border-border p-2 md:flex md:flex-col"
-      >
-        {sections.map((section, sectionIndex) => (
-          <React.Fragment key={section.tag}>
-            {section.group !== sections[sectionIndex - 1]?.group && (
-              <div
-                className="px-2.5 pb-1 pt-3 font-mono text-[10.5px] uppercase tracking-[0.08em] text-muted-foreground first:pt-1"
-                data-testid="settings-group"
-              >
-                {section.group}
-              </div>
-            )}
-          {section.expandable ? (
-            <React.Fragment>
-              <SidebarExpandableRow
-                icon={section.icon}
-                label={section.label}
-                expanded={isProjectsExpanded}
-                selected={selected === SettingsTag.Projects && !isAddingProject}
-                onClick={toggleProjects}
-                testId="settings-row-projects"
-              />
-              {isProjectsExpanded && (
-                <>
-                  {projects.map((project, index) => (
-                    <SidebarSubItem
-                      key={project.name}
-                      label={project.name}
-                      /*
-                       * `SettingsApp.cs:120-121`, exactly: `Enum.TryParse<Colors>(proj.Color, out var
-                       * parsed) ? parsed : (config.GetProjectColor(proj.Name) ?? Colors.Slate)`. The
-                       * second arm re-parses the same field, so it reduces to "the configured colour,
-                       * else Slate" — a project with none gets V1's neutral marker rather than a
-                       * colour implying a choice nobody made.
-                       */
-                      color={project.color.trim() === "" ? "Slate" : project.color.trim()}
-                      selected={
-                        !isAddingProject &&
-                        (selected === projectTag(index) ||
-                          (selected === SettingsTag.Projects && index === 0))
-                      }
-                      onClick={() => selectSection(projectTag(index))}
-                      testId={`settings-row-project-${index}`}
-                    />
-                  ))}
-                  {/* `SidebarListRow.BuildSubItem("Add Project", Icons.Plus, ...)`. */}
-                  <SidebarSubItem
-                    label={t("nav.addProject")}
-                    icon={Plus}
-                    selected={isAddingProject}
-                    onClick={() => setIsAddingProject(true)}
-                    testId="settings-row-add-project"
-                  />
-                </>
-              )}
-            </React.Fragment>
-          ) : (
-            <SidebarRow
-              icon={section.icon}
-              label={section.label}
-              selected={
-                section.tag === SettingsTag.Security
-                  ? securitySelected && !isEditingConfig && !isAddingProject
-                  : section.tag === SettingsTag.Plans
-                    ? plansSelected && !isEditingConfig && !isAddingProject
-                    : on(section.tag)
-              }
-              onClick={() => selectSection(section.tag)}
-              testId={`settings-row-${section.tag}`}
-            />
-          )}
-          </React.Fragment>
-        ))}
-        {/* An action, not a page: it never becomes the selection. It belongs with the daemon's own
-            settings, so it closes the last group. */}
-        <SidebarRow
-          icon={OpenConfigIcon}
-          label={t("nav.openConfig")}
-          selected={false}
-          onClick={openConfigYaml}
-          testId="settings-row-open-config"
+    <div className="@container h-full min-h-0" data-testid="settings-view">
+      <div className="flex h-full min-h-0 flex-col @3xl:flex-row">
+        <SettingsNavigation
+          sections={sections}
+          projects={projects}
+          active={active}
+          expanded={isProjectsExpanded}
+          onExpand={setIsProjectsExpanded}
+          onSelect={selectSection}
         />
-      </nav>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* `MobileItemPicker.Build(currentLabel, sections, ...)`, which V1 shows only on Mobile and
-            Tablet. A `Select` stands in for its `DropDownMenu`; the trigger reads the same. */}
-        <div className="border-b border-border p-2 md:hidden">
-          {/* `sections` has no row for a single project or for `tunnel`, so both resolve to the row
-              that owns them - Projects, and Security & Tunneling. */}
-          {(() => {
-            const pickerValue =
-              isProjectTag || isAddingProject
-                ? SettingsTag.Projects
-                : securitySelected
-                  ? SettingsTag.Security
-                  : plansSelected
-                    ? SettingsTag.Plans
-                    : selected;
-            const CurrentIcon = sections.find((section) => section.tag === pickerValue)?.icon;
-            return (
-              <Select value={pickerValue} onValueChange={selectSection}>
-                <SelectTrigger
-                  aria-label={t("nav.mobilePickerLabel")}
-                  data-testid="settings-mobile-picker"
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    {CurrentIcon && <CurrentIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden={true} />}
-                    <SelectValue placeholder={currentLabel} />
-                  </span>
-                </SelectTrigger>
-                <SelectContent>
-                  {sections.map((section) => (
-                    <SelectItem key={section.tag} value={section.tag}>
-                      <span className="flex items-center gap-2">
-                        <section.icon className="size-4 shrink-0 text-muted-foreground" aria-hidden={true} />
-                        {section.label}
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            );
-          })()}
-        </div>
-
         {isEditingConfig ? (
           // No scroller and no inset, unlike the two branches below: the editor is a
           // `PlanWorkspace`, which owns its own chrome and expects the whole pane. Wrapping it in
           // `overflow-auto py-4 pl-4` would give the split pane a height of its content and collapse
           // the CodeMirror host, which sizes itself from the box it is given.
-          <React.Suspense fallback={null}>
-            <ConfigEditorView
-              tendrilHome={serviceInfo?.tendrilHome}
-              // `App.handleSelectPlan`'s navigation, minus its detail prefetch: a plan is
-              // `PlansApp` plus args, so the app id carries the number and the args carry it again
-              // for the page that reads them.
-              onOpenPlan={(planId) => {
-                uiStore.setSelectedPlanId(planId);
-                uiStore.navigate({ appId: `plan-${planId}`, args: { planId } });
-              }}
-            />
-          </React.Suspense>
+          <div className="min-h-0 min-w-0 flex-1">
+            <React.Suspense fallback={null}>
+              <ConfigEditorView
+                tendrilHome={serviceInfo?.tendrilHome}
+                // `App.handleSelectPlan`'s navigation, minus its detail prefetch: a plan is
+                // `PlansApp` plus args, so the app id carries the number and the args carry it again
+                // for the page that reads them.
+                onOpenPlan={(planId) => {
+                  uiStore.setSelectedPlanId(planId);
+                  uiStore.navigate({ appId: `plan-${planId}`, args: { planId } });
+                }}
+              />
+            </React.Suspense>
+          </div>
         ) : showsProject && selectedProject ? (
-          // The same inset and the same scroll owner as the section branch below. Settings is a
-          // full-bleed page (V1's `SidebarLayout`), so the content pane is what supplies both;
-          // leaving this branch bare made it the one settings section that took its padding from the
-          // shell and scrolled the whole page instead of itself.
-          //
-          // The right padding is on the inner wrapper rather than here: a scrollbar is painted on
-          // the padding edge, so `p-4` on the scroller pushed it 16px in from the pane and it read
-          // as floating rather than riding the edge.
-          <div className="min-h-0 flex-1 overflow-auto py-4 pl-4">
-            <div className="pr-4">
+          <div key={active} className="min-h-0 min-w-0 flex-1 overflow-auto">
+            <div className="mx-auto max-w-5xl p-4 @3xl:p-8">
               <ProjectSettingsView
                 key={selectedProject.name}
                 project={selectedProject}
@@ -985,8 +809,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
         ) : (
-          <div className="min-h-0 flex-1 overflow-auto py-4 pl-4">
-            <div className="divide-y divide-border pr-4 [&>*]:py-10 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">
+          <div key={active} className="min-h-0 min-w-0 flex-1 overflow-auto">
+            <div className="mx-auto max-w-200 divide-y divide-border px-4 @3xl:px-8 [&>*]:py-6 @3xl:[&>*]:py-8">
               {isAddingProject && (
                 <AddProjectView
                   existingNames={projectNames}
@@ -1112,7 +936,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onSave={saveRawKey}
                 />
               )}
-
 
               {on(SettingsTag.Git) && <GitBranchSection config={config} onSaveRaw={saveRawKey} />}
 
@@ -1272,7 +1095,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       </Button>
                     </form>
                   </SettingsSection>
-
                 </>
               )}
 
@@ -1299,7 +1121,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       </div>
                     )}
 
-                    <dl className="space-y-3 text-sm">
+                    <dl className="divide-y divide-border rounded-xl border border-border bg-muted/20 px-4 text-sm [&>div]:flex-wrap [&>div]:gap-2 [&>div]:py-3 [&_dd]:break-all">
                       <div className="flex justify-between">
                         <dt className="text-foreground">{t("diagnostics.connectionState")}</dt>
                         <dd className="font-semibold text-foreground">

@@ -22,7 +22,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@ivy-interactive/components/ui";
-import { Construction, GitPullRequest, Snowflake, Info } from "lucide-react";
+import { Settings, Info } from "lucide-react";
 import type { Job, ProjectSummary, ServiceInfo } from "../types/api";
 import { SidebarGroups } from "./shell/SidebarGroups";
 import { SidebarQuickRow } from "./shell/SidebarQuickRow";
@@ -144,16 +144,6 @@ export interface ShellNavBadges {
   support?: number;
 }
 
-/**
- * V1 `TendrilAppShell.BuildNavItems`: the sidebar nav is the visible `[App(group: ["Apps"])]` set
- * in `Constants` order - Dashboard 10, Plans 20, Review 30, Recommendations 40, Jobs 50 - minus the
- * entries it drops. Chat (75) and Agent (80) are dropped because the dedicated Chat row above the
- * nav reaches them; Inbox (65) is dropped into the footer by `footerAppIds`; Pull Requests (60),
- * Icebox (70) and Configuration are `isVisible: false` and live in the footer's settings menu. So
- * these five, in this order, are the whole nav.
- *
- * A count of zero shows no badge, as V1's `ShouldShowBadge` requires (`count > 0`).
- */
 export const buildNavItems = (
   activeNav: string,
   _badges: ShellNavBadges = {},
@@ -193,35 +183,20 @@ export const buildSettingsMenuItems = ({
   onSelectNav: (navId: string) => void;
   t?: TFunction<"common">;
 }): ShellMenuItemDto[] => {
-  const items: ShellMenuItemDto[] = [
+  return [
     {
       id: "configuration",
       label: t("sidebar.settingsMenu.configuration"),
-      icon: <Construction aria-hidden="true" />,
+      icon: <Settings aria-hidden="true" />,
       onSelect: () => onSelectNav("settings"),
     },
     {
-      id: "pull-requests",
-      label: t("sidebar.settingsMenu.pullRequests"),
-      icon: <GitPullRequest aria-hidden="true" />,
-      onSelect: () => onSelectNav("pull-requests"),
-    },
-    {
-      id: "icebox",
-      label: t("sidebar.settingsMenu.icebox"),
-      icon: <Snowflake aria-hidden="true" />,
-      onSelect: () => onSelectNav("icebox"),
+      id: "about",
+      label: t("sidebar.settingsMenu.about"),
+      icon: <Info aria-hidden="true" />,
+      onSelect: () => onSelectNav("about"),
     },
   ];
-
-  items.push({
-    id: "about",
-    label: t("sidebar.settingsMenu.about"),
-    icon: <Info aria-hidden="true" />,
-    onSelect: () => onSelectNav("about"),
-  });
-
-  return items;
 };
 
 /** Renders {@link buildSettingsMenuItems} the way V1's `DropDownMenu.Items(...)` renders `MenuItem`s. */
@@ -326,17 +301,6 @@ interface ShellLayoutProps {
   children: React.ReactNode;
 }
 
-/**
- * The app chrome, mirroring V1's `TendrilAppShell.Build()`.
- *
- * The sidebar body is New Plan, then the Chat row, then the nav (V1's
- * `sidebarBody: [newPlanButton, chatButton, nav, section]`). Chat and Inbox are
- * deliberately absent from the nav: V1's `BuildNavItems` drops the agent and chat
- * entries because the dedicated Chat row above the nav reaches them, and drops
- * `footerAppIds` because the Inbox gets its own icon-only footer button
- * (`ShowInboxInFooter`). Settings, Pull Requests, and Icebox are `isVisible: false` apps in
- * V1, reached from the footer's settings menu (`settingsMenuItems`), not the nav.
- */
 export const ShellLayout: React.FC<ShellLayoutProps> = ({
   activeNav,
   sessionTabs,
@@ -641,42 +605,22 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({
                 </React.Suspense>
               </>
             ),
-            /* V1's footer is `[settingsMenu, inboxButton]`: the settings cog is a
-               DropDownMenu trigger and the Inbox its own button, both icon-only
-               (`ShowLabel(!inboxInFooter)` is false whenever the Inbox is in the footer). */
             SidebarFooter: (
-              <>
-                {/* Inbox before Settings, which is a deliberate divergence from V1: V1's footer is
-                    `inboxInFooter ? [settingsMenu, inboxButton] : [settingsMenu]`
-                    (`TendrilAppShell.cs:1188`), putting Settings first. The footer is a row while the
-                    sidebar is expanded and a column once collapsed (`.tsh-sidebar-footer`, identical
-                    CSS in both versions), so this order is what puts Inbox above Settings on the
-                    rail. Requested explicitly; not drift. */}
-                <ShellSettingsButton
-                  id="shell-inbox-btn"
-                  label={t("sidebar.inbox")}
-                  icon="Inbox"
-                  showLabel={false}
-                  isActive={activeNav === "inbox"}
-                  events={["OnClick"]}
-                  eventHandler={() => onSelectNav("inbox")}
-                />
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <ShellSettingsButton
-                      id="shell-settings-btn"
-                      label={t("sidebar.settings")}
-                      icon="Settings"
-                      showLabel={false}
-                      isActive={activeNav === "settings"}
-                      eventHandler={noop}
-                    />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent side="top" align="start" data-drawer-close className="z-[100]">
-                    {renderMenuItems(settingsMenuItems)}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <ShellSettingsButton
+                    id="shell-settings-btn"
+                    label={t("sidebar.settings")}
+                    icon="Settings"
+                    showLabel={false}
+                    isActive={activeNav === "settings" || activeNav.startsWith("settings:")}
+                    eventHandler={noop}
+                  />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent side="top" align="start" data-drawer-close className="z-[100]">
+                  {renderMenuItems(settingsMenuItems)}
+                </DropdownMenuContent>
+              </DropdownMenu>
             ),
             /* The 16px default, or nothing at all for a full-bleed app. Deciding it here - once,
                from the registry - is what keeps it checkable; a view that wants the frame's edges

@@ -17,6 +17,7 @@ import { useManagerChat } from "./useManagerChat";
 import type { ChatMessage } from "../../types/chat";
 import { ChatView } from "../ChatView";
 import { TriageCaseBlock, TriagePills, TriageSettingsDialog } from "./Triage";
+import { TicketMessageBody } from "./TicketMessageBody";
 import { TicketAttachments } from "./TicketAttachments";
 import { formatAge } from "../../utils/commandCenter";
 import { Page, PageHeader } from "../../components/page/Page";
@@ -536,7 +537,11 @@ export const TicketPanel: React.FC<{
   }, [id]);
 
   const count = ticket?.messages.length ?? 0;
-  React.useEffect(() => bottom.current?.scrollIntoView({ block: "end" }), [count]);
+  const previousCount = React.useRef(0);
+  React.useEffect(() => {
+    if (count > previousCount.current) bottom.current?.scrollIntoView({ block: "end" });
+    previousCount.current = count;
+  }, [count]);
 
   const act = async (run: () => Promise<unknown>) => {
     setError(null);
@@ -691,9 +696,10 @@ export const TicketPanel: React.FC<{
                 {m.isInternal && <Lock className="size-3 text-warning" aria-hidden="true" />}
                 <span className="font-medium text-foreground">{m.authorName}</span>
                 {m.isInternal && <span className="text-warning">internal</span>}
+                {m.editedAt && <span title={new Date(m.editedAt).toLocaleString()}>edited</span>}
                 <span className="ml-auto font-mono">{ago(m.createdAt)}</span>
               </div>
-              <div className="whitespace-pre-wrap break-words text-[12.5px] text-foreground">{m.content}</div>
+              <TicketMessageBody ticketId={ticket.id} message={m} act={act} />
               {ticket && m.attachments && m.attachments.length > 0 && (
                 <TicketAttachments ticketId={ticket.id} messageId={m.id} attachments={m.attachments} />
               )}

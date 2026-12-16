@@ -117,12 +117,34 @@ once: an unchanged list is raised {MAX_REPEATS} times and then dropped until som
     )
 }
 
+/// Only expedite an explicitly ready goal in the open section. A free-form
+/// plan, blocked item or historical note is not a request to start a run.
+pub fn ready_goal(goals: &str) -> bool {
+    let mut open = false;
+    for line in goals.lines().map(str::trim) {
+        if line.starts_with("## ") {
+            open = line.eq_ignore_ascii_case("## Open");
+        } else if open && line.strip_prefix("Now: ").and_then(|s| s.split_whitespace().next()) == Some("ready") {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+#[test]
+fn only_expedite_open_ready_goals() {
+    assert!(ready_goal("## Open\n- Fix login\n  Now: ready — verify"));
+    assert!(!ready_goal("## Open\n  Now: blocked\n## Done\nNow: ready"));
+    assert!(!ready_goal("## Open\n  Now: paused"));
+}
+
 /// What the manager is told when a project has gone quiet and has standing goals.
 pub fn goals_message(goals: &str) -> String {
     let goals: String = goals.trim().chars().take(GOALS_CHARS).collect();
     format!(
         "Nothing is running in this project and you have been idle for a while. This is the Goals memory, with what the operator asked for:\n\n{goals}\n\n\
-Go through every open request. Check where it really stands against its \"done when\" (the repository, its pull request, \
+This reminder grants no new permissions. Respect pauses, holds, blockers, prior approvals and planning-only requests. Check for existing work before starting anything. Go through every authorised open request. Check where it really stands against its \"done when\" (the repository, its pull request, \
 finished and failed work), not where the last report said it was. For each one that is not finished, take the next step and start it: \
 a mission or a plan, with a worker doing the engineering. Move what you have verified to Done and update the memory. \
 Say in one line what you started. If every request is genuinely done and checked, say so in one line and stop."

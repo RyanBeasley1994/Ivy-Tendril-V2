@@ -159,7 +159,6 @@ export const SidebarGroups: React.FC<Props> = ({
   const [groups, setGroups] = React.useState<Group[] | null>(null);
   const [otherCollapsed, setOtherCollapsed] = React.useState(true);
   const [editing, setEditing] = React.useState<string | null>(null);
-  const [query, setQuery] = React.useState("");
   const [filter, setFilter] = React.useState<Filter>("all");
   const missions = useMissions(10_000);
   const activity = useManagerActivity();
@@ -184,11 +183,11 @@ export const SidebarGroups: React.FC<Props> = ({
     const out: Record<string, Activity> = Object.create(null);
     for (const p of projects) {
       const a = activity[p.name];
-      const s = projectStatus(p.name, missions, jobs, a?.working ?? false);
+      const s = projectStatus(p.name, missions, jobs, a?.working ?? false, a);
       const pending = s.live.filter((m) => ["Paused", "AwaitingApproval"].includes(m.state));
       const needsYou = a?.needsYou ?? pending.length;
       const busy =
-        !!a?.working ||
+        !!a?.working || !!a?.otherChats || !!a?.hasWorkers ||
         s.runningJobs.some((j) => j.status === "Running") ||
         s.live.some((m) => !m.rateLimit && ["Planning", "Running", "Validating"].includes(m.state));
       const detail = a?.asked
@@ -205,7 +204,7 @@ export const SidebarGroups: React.FC<Props> = ({
                 ? "Waiting for rate limit"
                 : s.runningJobs.length
                   ? "Queued"
-                  : undefined;
+                  : s.followUp || undefined;
       out[p.name] = { busy, needsYou, unread: unread.has(p.name), detail };
     }
     return out;
@@ -259,20 +258,13 @@ export const SidebarGroups: React.FC<Props> = ({
   const grouped = new Set(groups.flatMap((g) => g.projects));
   const other = projects.map((p) => p.name).filter((n) => !grouped.has(n));
 
-  const term = query.trim().toLowerCase();
-  const filtering = !!term || filter !== "all";
+  const filtering = filter !== "all";
   const matches = (name: string, mode: Filter) => {
     const s = status[name];
-    return (
-      name.toLowerCase().includes(term) &&
-      (mode === "all" || (mode === "needs" ? s.needsYou > 0 : s[mode]))
-    );
+    return mode === "all" || (mode === "needs" ? s.needsYou > 0 : s[mode]);
   };
   const visible = [...names].filter((n) => matches(n, filter));
-  const reset = () => {
-    setQuery("");
-    setFilter("all");
-  };
+  const reset = () => setFilter("all");
   const update = (id: string, f: (g: Group) => Group | null) =>
     save(groups.flatMap((g) => (g.id === id ? [f(g)].filter((x): x is Group => x !== null) : [g])));
   const addTo = (groupId: string, project: string) =>
@@ -518,8 +510,33 @@ export const SidebarGroups: React.FC<Props> = ({
           <DropdownMenuTrigger asChild>
             <button
               type="button"
+              aria-label="Filter projects"
+              className={cn(
+                "ml-auto grid size-6 place-items-center rounded-md hover:bg-secondary",
+                filter === "all" ? "text-muted-foreground" : "bg-primary/15 text-foreground",
+              )}
+            >
+              <ListFilter className="size-4" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {(Object.keys(filters) as Filter[]).map((mode) => (
+              <DropdownMenuItem key={mode} onSelect={() => setFilter(mode)}>
+                <Check className={cn("mr-2 size-3.5", mode !== filter && "invisible")} />
+                {filters[mode]}
+                <span className="ml-auto pl-4 font-mono text-xs text-muted-foreground">
+                  {[...names].filter((n) => matches(n, mode)).length}
+                </span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
               aria-label="Project menu"
-              className="ml-auto grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-secondary"
+              className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-secondary"
             >
               <MoreHorizontal className="size-4" />
             </button>
@@ -571,50 +588,6 @@ export const SidebarGroups: React.FC<Props> = ({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <div className="mx-1 mb-2 flex h-8 shrink-0 items-center gap-1 rounded-lg border border-border bg-background/60 pl-2 pr-1 focus-within:border-primary/70">
-        <Search className="size-3.5 shrink-0 text-muted-foreground" />
-        <input
-          value={query}
-          aria-label="Find a project"
-          placeholder="Find a project"
-          className="min-w-0 flex-1 bg-transparent px-1 text-xs outline-none placeholder:text-muted-foreground"
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") reset();
-            if (e.key === "Enter" && visible.length === 1) onOpenProject(visible[0]);
-          }}
-        />
-        {query && (
-          <button type="button" aria-label="Clear search" onClick={() => setQuery("")}>
-            <X className="size-3.5" />
-          </button>
-        )}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-label="Filter projects"
-              className={cn(
-                "grid size-6 place-items-center rounded-md hover:bg-secondary",
-                filter === "all" ? "text-muted-foreground" : "bg-primary/15 text-foreground",
-              )}
-            >
-              <ListFilter className="size-4" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {(Object.keys(filters) as Filter[]).map((mode) => (
-              <DropdownMenuItem key={mode} onSelect={() => setFilter(mode)}>
-                <Check className={cn("mr-2 size-3.5", mode !== filter && "invisible")} />
-                {filters[mode]}
-                <span className="ml-auto pl-4 font-mono text-xs text-muted-foreground">
-                  {[...names].filter((n) => matches(n, mode)).length}
-                </span>
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
       {filter !== "all" && (
         <button
           type="button"
@@ -648,7 +621,7 @@ export const SidebarGroups: React.FC<Props> = ({
         ) : (
           <>
             {groups.map((g) => {
-              const present = g.projects.filter((p) => names.has(p));
+              const present = [...new Set(g.projects)].filter((p) => names.has(p));
               const candidates = projects.map((p) => p.name).filter((n) => !g.projects.includes(n));
               return (
                 <div key={g.id} className="flex flex-col">

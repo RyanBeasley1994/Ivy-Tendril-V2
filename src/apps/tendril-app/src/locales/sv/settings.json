@@ -26,6 +26,8 @@
     "system": "System"
   },
   "nav": {
+    "search": "Sök inställningar",
+    "noResults": "Inga matchande avsnitt eller projekt",
     "ariaLabel": "Konfigurationsavsnitt",
     "mobilePickerLabel": "Konfigurationsavsnitt",
     "addProject": "Lägg till projekt",

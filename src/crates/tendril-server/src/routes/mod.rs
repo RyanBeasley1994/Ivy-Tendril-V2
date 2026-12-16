@@ -443,6 +443,10 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/api/support/tickets/:id/read", post(support::mark_read))
         .route("/api/support/tickets/:id/attachments/:message/:index", get(support::get_attachment))
         .route("/api/support/tickets/:id/reply", post(support::reply))
+        .route(
+            "/api/support/tickets/:id/messages/:message",
+            put(support::edit_message).delete(support::delete_message),
+        )
         .route("/api/support/tickets/:id/status", post(support::set_status))
         .route("/api/support/tickets/:id/type", post(support::set_type))
         .route("/api/support/tickets/:id/close", post(support::close))

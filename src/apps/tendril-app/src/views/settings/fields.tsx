@@ -24,36 +24,8 @@ import { IVY_COLOR_NAMES, levelBadgeColor, type IvyColorName } from "../../utils
  * the editor blades compose the same ones.
  */
 
-/**
- * The one width every settings screen is laid out against - V1's `Size.Auto().Max(Size.Units(120))`,
- * the cap `AppearanceSetupView`, `CodingAgentSetupView` and the account and tunnel views all open
- * with. `170` rather than `120` because V2's controls are wider, but the point is the same: one
- * column, applied in one place.
- *
- * `min-w-0` travels with it. Without it the cap still holds but the element cannot shrink below its
- * content as a flex item, which is how a wide table pushes rows past the pane edge with no way to
- * scroll to them.
- */
-export const SETTINGS_CONTAINER = "min-w-0 max-w-170";
+export const SETTINGS_CONTAINER = "min-w-0 w-full max-w-184";
 
-/**
- * Section heading and hint, the `Text.Block(...).Bold()` / `Text.Muted(...).Small()` pair V1 opens
- * every setup view with.
- *
- * It applies {@link SETTINGS_CONTAINER} itself, so a section is bounded by being a section rather
- * than by each call site remembering to repeat the cap. Three of them had not - Team Vault, Daemon
- * Diagnostics and Newsletter ran the full width of the pane while everything around them stopped at
- * the same column.
- *
- * It draws no box or rule of its own, because V1 draws none: every one of its setup views returns a
- * bare `Layout.Vertical()` whose first two children are that heading pair, and the only
- * `new Card(...)` anywhere in `Apps/Settings` is the agent tile in `CodingAgentSetupView` - a card
- * because it is a selectable thing, not because it is a section. This used to render
- * `rounded-box border border-border bg-card/60 p-6` plus a rule under the header, which boxed every
- * section inside the pane that already frames them. The rule between sections now on screen is the
- * container's, not this component's: `SettingsView`'s `divide-y` draws it between whichever sections
- * render together, not this component drawing one under its own header.
- */
 export const SettingsSection: React.FC<{
   title: string;
   hint?: string;
@@ -64,14 +36,14 @@ export const SettingsSection: React.FC<{
   children: React.ReactNode;
 }> = ({ title, hint, testId, action, unbounded, children }) => (
   <section className={unbounded ? undefined : SETTINGS_CONTAINER} data-testid={testId}>
-    <div className="flex items-start justify-between gap-3">
-      <div className="space-y-1.5">
-        <h2 className="text-base font-semibold text-foreground">{title}</h2>
-        {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0 flex-1 basis-64 space-y-1.5">
+        <h2 className="text-xl font-semibold tracking-tight text-foreground">{title}</h2>
+        {hint && <p className="text-sm leading-relaxed text-muted-foreground">{hint}</p>}
       </div>
       {action}
     </div>
-    <div className="mt-4">{children}</div>
+    <div className="mt-5">{children}</div>
   </section>
 );
 
@@ -91,7 +63,7 @@ export const SubSection: React.FC<{
   testId?: string;
   children: React.ReactNode;
 }> = ({ title, hint, count, action, testId, children }) => (
-  <section className="space-y-2" data-testid={testId}>
+  <section className="min-w-0 space-y-3" data-testid={testId}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="space-y-1.5">
         <h3 className="text-sm font-semibold text-foreground">
@@ -110,7 +82,7 @@ export const SubSection: React.FC<{
 
 /** V1 reports a failed save as destructive body text under the fields, not as a toast. */
 export const SaveError: React.FC<{ message: string | null }> = ({ message }) =>
-  message ? <p className="text-xs text-destructive">{message}</p> : null;
+  message ? <p role="alert" className="text-sm text-destructive">{message}</p> : null;
 
 /** A number field with V1's `Min`/`Max` bounds and its `Suffix` unit. */
 export const NumberField: React.FC<{
@@ -226,16 +198,17 @@ export const SelectField: React.FC<{
 export const NativeSelectField: React.FC<{
   id: string;
   label: string;
+  hideLabel?: boolean;
   value: string;
   options: { value: string; label: string; lang?: string }[];
   hint?: string;
   disabled?: boolean;
   onChange: (value: string) => void;
-}> = ({ id, label, value, options, hint, disabled, onChange }) => {
+}> = ({ id, label, hideLabel, value, options, hint, disabled, onChange }) => {
   const { t } = useTranslation("settings");
   return (
     <div className="space-y-1">
-      <Label htmlFor={id} className="text-xs font-medium text-foreground">
+      <Label htmlFor={id} className={hideLabel ? "sr-only" : "text-xs font-medium text-foreground"}>
         {label}
       </Label>
       <NativeSelect

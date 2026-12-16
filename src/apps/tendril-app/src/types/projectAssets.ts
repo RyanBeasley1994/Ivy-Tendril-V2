@@ -72,7 +72,17 @@ export interface ManagerTab {
 }
 
 /** A small job the project's manager handed straight to one agent (`tendril manager task`). */
+export interface ManagerUsage {
+  tokens: number;
+  cost: number;
+  estimated: boolean;
+  unpriced: boolean;
+}
+
 export interface ManagerTask {
+  todos?: { title: string; done: boolean }[];
+  stopped?: string;
+  usage?: ManagerUsage;
   id: string;
   project: string;
   title: string;

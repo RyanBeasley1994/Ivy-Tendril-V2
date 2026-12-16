@@ -45,6 +45,10 @@ fn path(tendril_home: &Path) -> PathBuf {
     tendril_home.join("manager-pr-watches.json")
 }
 
+pub(crate) fn watched_projects(home: &Path) -> std::collections::HashSet<String> {
+    read(home).watches.into_iter().map(|w| w.project.to_ascii_lowercase()).collect()
+}
+
 fn read(tendril_home: &Path) -> WatchFile {
     std::fs::read_to_string(path(tendril_home))
         .ok()

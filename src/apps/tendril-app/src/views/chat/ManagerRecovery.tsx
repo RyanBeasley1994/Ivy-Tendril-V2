@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { AlertCircle, CheckCircle2, ChevronDown, History, LoaderCircle } from "lucide-react";
 import type { ChatMessage } from "../../types/chat";
 import type { Job } from "../../types/api";
@@ -60,7 +61,23 @@ export function recoveryRows(history: ChatMessage[], jobs: Job[], generating: bo
   return Array.from(rows.values()).sort((a,b) => Number(b.id) - Number(a.id));
 }
 
-export function ManagerRecovery({ rows, draft }: { rows: Incident[]; draft: (text: string) => void }) {
+export function ManagerRecovery({ rows: incidents, draft, sessionId }: { rows: Incident[]; draft: (text: string) => void; sessionId?: string }) {
+  const storageKey = "forge.dismissed-jobs." + sessionId;
+  const [dismissed, setDismissed] = useState<string[]>(() => {
+    if (!sessionId) return [];
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
+      return Array.isArray(saved) ? saved.filter(id => typeof id === "string") : [];
+    } catch { return []; }
+  });
+  const dismiss = (id: string) => {
+    const next = [...dismissed, id].slice(-200);
+    setDismissed(next);
+    try {
+      if (sessionId) localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch { /* Still hidden for this visit. */ }
+  };
+  const rows = incidents.filter(row => !dismissed.includes(row.id));
   if (!rows.length) return null;
   const [latest] = rows;
   const olderBlocked = rows.slice(1).filter(r => r.phase === "Needs attention").length;
@@ -69,7 +86,7 @@ export function ManagerRecovery({ rows, draft }: { rows: Incident[]; draft: (tex
   const color = latest.phase === "Needs attention" ? "text-destructive" :
     latest.phase === "Recovered" ? "text-emerald-500" : "text-primary";
   return (
-    <details className="group mx-4 mb-2 shrink-0 overflow-hidden rounded-xl border border-border bg-card text-xs">
+    <details className="group mx-4 my-2 shrink-0 overflow-hidden rounded-xl border border-border bg-card text-xs">
       <summary className="flex cursor-pointer list-none items-center gap-2.5 px-3 py-2.5">
         <Icon aria-hidden className={`size-4 shrink-0 ${color} ${latest.live ? "animate-spin" : ""}`} />
         <span className="min-w-0 flex-1">
@@ -87,10 +104,15 @@ export function ManagerRecovery({ rows, draft }: { rows: Incident[]; draft: (tex
           {row !== latest && <strong>{row.type} #{row.id} · {row.phase}</strong>}
           <p className="text-muted-foreground">{row.reason}</p>
           <p className="whitespace-pre-wrap leading-relaxed">{row.update}</p>
-          {!row.live && row.phase !== "Recovered" && <button type="button" className="font-medium text-primary hover:underline"
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+          {!row.live && row.phase !== "Recovered" && <button type="button" className="rounded-lg border border-primary/30 bg-primary/10 px-3 py-1.5 font-medium text-primary hover:bg-primary/20"
             onClick={() => draft(`Check job ${row.id} and any replacement work. Report what is verified and take the next safe step without duplicating work.`)}>
             Draft follow-up
           </button>}
+          <button type="button" className="ml-auto rounded-lg px-3 py-1.5 font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+            aria-label={`Dismiss job ${row.id}`} title="Hide this alert on this device. The job and recovery are unchanged."
+            onClick={() => dismiss(row.id)}>Dismiss</button>
+          </div>
         </section>)}
       </div>
     </details>

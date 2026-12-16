@@ -146,6 +146,9 @@ pub fn build_chat_agent_prompt_with_state(
     // the agent copies, and it is also what `promptware_contract_test` can hand to clap — the split
     // form named a flag the CLI did not have for as long as it took someone to notice the chat's jobs
     // menu was always empty, because neither half was a command anything could check.
+    if manager && session_id != crate::chat::manager_brief::GLOBAL_MANAGER && !session_id.contains("--ticket-") {
+        out.push_str("Scope rule for authorised implementation: large features, migrations, redesigns, dependent stages or three related tasks require a mission. Reuse a matching mission or run `tendril mission create` for the remaining goal now. Do not substitute a task chain or a planning reply. Report the real ID or blocker. Keep single bounded fixes as tasks. Respect existing approvals and explicit operator scope. Never start work for status or advice alone. For every open authorised request act now, confirm a live owner or register a watch/wake before ending. A promise is not a follow-up. Preserve prior scope across topic changes. Verify the actual state after cancellation before retrying.\n");
+    }
     if session_id == crate::chat::manager_brief::GLOBAL_MANAGER {
         out.push_str("Prefer Forge manager_consult for evidence, support_search and support_ticket for read-only Support access, support_handoff for explicit ticket assignments, and manager route for other authorized assignments.\n");
     } else {
@@ -548,5 +551,13 @@ mod tests {
             1,
             "an empty message must not be replayed"
         );
+    }
+}
+
+#[test]
+fn mission_routing_reaches_resumed_project_managers_only() {
+    for (session, expected) in [("manager-shop",true),("manager-shop--tab-a",true),("manager-_global",false),("manager-shop--ticket-1",false),("worker",false)] {
+        let text = build_chat_agent_prompt(&[], "redesign checkout", session, "user", &[]);
+        assert_eq!(text.contains("require a mission"), expected);
     }
 }

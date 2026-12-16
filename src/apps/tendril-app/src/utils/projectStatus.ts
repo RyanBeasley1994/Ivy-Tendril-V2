@@ -1,3 +1,4 @@
+import type { ManagerActivity } from "../state/managerActivity";
 import type { Job, Mission } from "../types/api";
 
 const LIVE_STATES = new Set(["Planning", "AwaitingApproval", "Running", "Validating", "Review", "Paused"]);
@@ -25,6 +26,9 @@ export interface ProjectStatus {
   busy: boolean;
   /** The manager is in the middle of a chat turn (it may be doing nothing a mission or job shows). */
   managerWorking: boolean;
+  followUp?: string;
+  otherChats?: number;
+  hasWorkers?: boolean;
   /** Running jobs, plus the manager's own turn. */
   taskCount: number;
 }
@@ -34,6 +38,7 @@ export const projectStatus = (
   allMissions: Mission[],
   allJobs: Job[],
   managerWorking = false,
+  activity?: ManagerActivity[string],
 ): ProjectStatus => {
   const missions = allMissions.filter((m) => m.project === project && m.state !== "Cancelled");
   const live = missions.filter(isLiveMission);
@@ -65,17 +70,31 @@ export const projectStatus = (
   else headline = `${live.length} mission${live.length === 1 ? "" : "s"} running. No action required.`;
 
   const running = live.flatMap((m) => m.milestones.map((ms) => ({ m, ms }))).find(({ ms }) => ms.state === "Executing" || ms.state === "Judging");
+  const otherChats = activity?.otherChats ?? 0;
+  const hasWorkers = activity?.hasWorkers ?? false;
+  const wake = activity?.nextWakeAt ? new Date(activity.nextWakeAt) : null;
+  const followUp = [
+    wake && Number.isFinite(wake.getTime()) ? "Next check " + wake.toLocaleString(undefined, {weekday:"short",hour:"2-digit",minute:"2-digit"}) : "",
+    activity?.watchingPr ? "Watching PR checks" : "",
+  ].filter(Boolean).join(" · ");
+  if (!live.length && !runningJobs.length && !managerWorking) {
+    if (hasWorkers) headline = "Worker active";
+    else if (otherChats) headline = "Another manager conversation is active";
+    else if (followUp) headline = followUp;
+  }
   const currentTask =
     running?.ms.title ??
     (runningJobs[0] ? (runningJobs[0].planTitle ?? runningJobs[0].prompt ?? runningJobs[0].type) : null) ??
     (managerWorking ? "Manager is working in chat" : null) ??
-    (live[0] ? live[0].title : null);
+    (live[0] ? live[0].title : null) ??
+    (hasWorkers || otherChats || followUp ? headline : null);
   const updated = missions.map((m) => m.updated).sort().at(-1) ?? null;
 
   return {
     currentTask,
     updated,
-    busy: managerWorking || live.some((m) => m.state !== "Paused" && m.state !== "AwaitingApproval") || runningJobs.length > 0,
+    followUp, otherChats, hasWorkers,
+    busy: hasWorkers || otherChats > 0 || managerWorking || live.some((m) => m.state !== "Paused" && m.state !== "AwaitingApproval") || runningJobs.length > 0,
     managerWorking,
     taskCount: runningJobs.length + (managerWorking ? 1 : 0),
     missions,

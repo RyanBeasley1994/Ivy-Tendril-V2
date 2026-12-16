@@ -9,7 +9,7 @@ vi.mock("../../api/bridge", () => ({
       JSON.stringify({
         groups: [{ id: "one", name: "Clients", projects: ["Atlas", "Atlas"], collapsed: true }],
       }),
-    saveUiState: vi.fn(),
+    saveUiState: vi.fn(async () => {}),
   },
 }));
 vi.mock("../projects/ProjectsHomeView", () => ({ useMissions: () => [] }));
@@ -21,17 +21,15 @@ const projects = ["Atlas", "Shop"].map((name) => ({
   repos: [],
   verifications: [],
 })) as ProjectSummary[];
-test("search reaches collapsed groups, selects a single match, and preserves the saved layout", async () => {
+test("the compact sidebar keeps saved project groups without a search field", async () => {
   const open = vi.fn();
   render(<SidebarGroups projects={projects} jobs={[]} activeProject={null} onOpenProject={open} />);
-  const input = await screen.findByLabelText("Find a project");
+  const clients = await screen.findByText("Clients");
+  expect(screen.queryByLabelText("Find a project")).toBeNull();
   expect(screen.queryByText("Atlas")).toBeNull();
-  fireEvent.change(input, { target: { value: "atl" } });
-  expect(screen.getAllByText("Atlas")).toHaveLength(1);
-  fireEvent.keyDown(input, { key: "Enter" });
+  fireEvent.click(clients);
+  fireEvent.click(screen.getByText("Atlas"));
   expect(open).toHaveBeenCalledWith("Atlas");
-  fireEvent.keyDown(input, { key: "Escape" });
-  expect(screen.queryByText("Atlas")).toBeNull();
 });
 test("focus filter surfaces questions even in collapsed groups", async () => {
   render(
@@ -46,7 +44,8 @@ test("focus filter surfaces questions even in collapsed groups", async () => {
 test("global chat and the overview stay accessible above filtered projects", async () => {
   const navigate = vi.fn();
   render(<SidebarGroups projects={projects} jobs={[]} activeProject="Shop" onOpenProject={vi.fn()} onNavigate={navigate} />);
-  fireEvent.change(await screen.findByLabelText("Find a project"), { target: {value:"missing"} });
+  fireEvent.keyDown(await screen.findByLabelText("Filter projects"), { key: "Enter" });
+  fireEvent.click(await screen.findByText("Needs you"));
   fireEvent.click(screen.getByRole("button", {name:"Global chat"}));
   expect(navigate).toHaveBeenCalledWith("global-chat");
   fireEvent.click(screen.getByRole("button", {name:"Projects"}));

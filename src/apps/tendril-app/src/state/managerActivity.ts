@@ -9,6 +9,10 @@ export type ManagerActivity = Record<
   string,
   {
     working: boolean;
+    otherChats?: number;
+    nextWakeAt?: string | null;
+    watchingPr?: boolean;
+    hasWorkers?: boolean;
     updatedAt: string | null;
     /** Latest visible assistant message. Older servers only return the session timestamp. */
     lastReplyAt?: string | null;
@@ -32,6 +36,10 @@ const same = (a: ManagerActivity, b: ManagerActivity): boolean => {
   return keys.every(
     (k) =>
       a[k]?.working === b[k].working &&
+      a[k]?.otherChats === b[k].otherChats &&
+      a[k]?.nextWakeAt === b[k].nextWakeAt &&
+      a[k]?.watchingPr === b[k].watchingPr &&
+      a[k]?.hasWorkers === b[k].hasWorkers &&
       a[k]?.updatedAt === b[k].updatedAt &&
       a[k]?.lastReplyAt === b[k].lastReplyAt &&
       a[k]?.needsYou === b[k].needsYou &&
@@ -39,15 +47,20 @@ const same = (a: ManagerActivity, b: ManagerActivity): boolean => {
   );
 };
 
-const poll = () =>
-  bridge
+let pending = false;
+const poll = () => {
+  if (pending) return;
+  pending = true;
+  void bridge
     .getManagersStatus()
     .then((next) => {
       if (same(snapshot, next)) return;
       snapshot = next;
       listeners.forEach((l) => l());
     })
-    .catch(() => undefined);
+    .catch(() => undefined)
+    .finally(() => {pending = false;});
+};
 
 const subscribe = (listener: () => void): (() => void) => {
   listeners.add(listener);

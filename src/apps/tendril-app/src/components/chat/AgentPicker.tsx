@@ -52,7 +52,7 @@ export interface AgentPickerProps {
   /** A model or effort is chosen for one agent, selected or not, and remembered for it. */
   onModelChange: (agentId: string, modelId: string) => void;
   onEffortChange: (agentId: string, effort: string) => void;
-  /** Icon-only trigger, for the narrow composer of an embedded chat. */
+  /** Condensed trigger for the toolbar below an embedded draft. */
   compact?: boolean;
   /**
    * The model and effort remembered for an agent, which is what V1 puts on the row itself
@@ -399,10 +399,13 @@ export const AgentPicker: React.FC<AgentPickerProps> = ({
           aria-expanded={open}
           aria-label={t("agentPicker.triggerLabel", { agent: label })}
           onClick={toggleMenu}
-          className="inline-flex h-7.5 max-w-46 items-center gap-2 rounded-selector border-0 bg-transparent p-1.5 text-sm text-foreground opacity-60 transition-[background-color] hover:bg-secondary/60 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[open=true]:bg-secondary data-[open=true]:opacity-100"
+          className={`inline-flex items-center gap-2 border-0 transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[open=true]:bg-secondary data-[open=true]:text-foreground ${compact
+            ? "h-8 min-w-0 max-w-[min(42cqw,180px)] rounded-lg px-2 text-[12.5px] font-medium text-muted-foreground"
+            : "h-7.5 max-w-46 rounded-selector p-1.5 text-sm text-muted-foreground"}`}
         >
           <BrandIcon name={agentBrandIcon(selectedAgentId)} size={16} className="shrink-0" />
-          {!compact && <span className="truncate whitespace-nowrap">{label}</span>}
+          <span className="truncate whitespace-nowrap">{label}</span>
+          {compact && <ChevronDown aria-hidden="true" className="size-3 shrink-0" />}
         </button>
       </ShellTooltip>
 

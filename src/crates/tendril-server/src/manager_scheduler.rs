@@ -57,6 +57,15 @@ fn read_wakes(tendril_home: &Path) -> WakeFile {
         .unwrap_or_default()
 }
 
+pub(crate) fn next_wakes(home: &Path) -> HashMap<String, String> {
+    let mut next = HashMap::<String, String>::new();
+    for wake in read_wakes(home).wakes {
+        let due = next.entry(wake.project.to_ascii_lowercase()).or_insert_with(|| wake.due_at.clone());
+        if wake.due_at < *due { *due = wake.due_at; }
+    }
+    next
+}
+
 fn write_wakes(tendril_home: &Path, file: &WakeFile) -> std::io::Result<()> {
     std::fs::write(wakes_path(tendril_home), serde_json::to_vec_pretty(file).unwrap_or_default())
 }
@@ -295,7 +304,10 @@ async fn patrol(state: &AppState, patrol_state: &mut crate::patrol::PatrolState)
             failed.extend(jobs.into_iter().filter(|j| j.completed_at.is_some_and(|at| now - at <= chrono::Duration::hours(1))));
         }
     }
-    let running = state.job_manager.list_non_terminal_jobs().await.unwrap_or_default();
+    let Ok(running) = state.job_manager.list_non_terminal_jobs().await else { return };
+    let mut tracked = crate::manager_tasks::active_projects(&state.tendril_home);
+    tracked.extend(crate::pr_watch::watched_projects(&state.tendril_home));
+    tracked.extend(read_wakes(&state.tendril_home).wakes.into_iter().map(|w| w.project.to_ascii_lowercase()));
     let all_missions = list_missions(&state.mission_driver.paths().missions_dir);
 
     for project in settings.projects.iter().map(|p| p.name.clone()) {
@@ -305,13 +317,26 @@ async fn patrol(state: &AppState, patrol_state: &mut crate::patrol::PatrolState)
             continue;
         }
         let idle_for = now - updated;
-        if idle_for.to_std().unwrap_or_default() < patrol::RECENTLY_ACTIVE {
-            continue;
-        }
-        if !patrol_state.due(&project, std::time::Instant::now()) {
-            continue;
-        }
+        if idle_for < chrono::Duration::minutes(5) { continue; }
         let missions: Vec<_> = all_missions.iter().filter(|f| f.mission.project.eq_ignore_ascii_case(&project)).cloned().collect();
+        let live = tracked.contains(&project.to_ascii_lowercase()) || patrol::has_live_work(
+            &missions, running.iter().filter(|j| j.project.eq_ignore_ascii_case(&project)).count(),
+        );
+        let goals = if live { String::new() } else {
+            std::fs::read_to_string(tendril_core::config::get_project_root_dir(&state.tendril_home, &project)
+                .join("Memory").join("goals.md")).unwrap_or_default()
+        };
+        let ready = patrol::ready_goal(&goals);
+        let regular = idle_for.to_std().unwrap_or_default() >= patrol::RECENTLY_ACTIVE
+            && patrol_state.due(&project, std::time::Instant::now());
+        if !regular && !ready { continue; }
+        if !regular {
+            if patrol_state.goals_due(&project, missions.len(), std::time::Instant::now()) {
+                crate::routes::projects::refresh_briefing(state, &project).await;
+                let _ = state.chat_manager.notify_event(&id, &patrol::goals_message(&goals)).await;
+            }
+            continue;
+        }
         let project_failed: Vec<_> = failed.iter().filter(|j| j.project.eq_ignore_ascii_case(&project)).cloned().collect();
         let mut found = patrol::findings(&missions, &project_failed, now);
         // What the manager itself has left untidy: tasks not cleaned up, finished missions not shipped.
@@ -322,17 +347,8 @@ async fn patrol(state: &AppState, patrol_state: &mut crate::patrol::PatrolState)
             patrol_state.should_raise(&project, &found).then(|| patrol::patrol_message(&found))
         } else {
             patrol_state.should_raise(&project, &found);
-            let live = patrol::has_live_work(
-                &missions,
-                running.iter().filter(|j| j.project.eq_ignore_ascii_case(&project)).count(),
-            );
-            let goals = std::fs::read_to_string(
-                tendril_core::config::get_project_root_dir(&state.tendril_home, &project).join("Memory").join("goals.md"),
-            )
-            .unwrap_or_default();
-            (!live
-                && !goals.trim().is_empty()
-                && idle_for >= patrol::GOALS_AFTER_IDLE
+            (!goals.trim().is_empty()
+                && (ready || idle_for >= patrol::GOALS_AFTER_IDLE)
                 && patrol_state.goals_due(&project, missions.len(), std::time::Instant::now()))
             .then(|| patrol::goals_message(&goals))
         };

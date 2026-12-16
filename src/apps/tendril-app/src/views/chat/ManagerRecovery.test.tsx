@@ -31,3 +31,20 @@ test("updates each failed job in a batch by exact ID", () => {
   expect(recoveryRows([batch,start,done],[],false).map(r=>[r.id,r.phase])).toEqual([["00947","Needs attention"],["00946","Recovered"]]);
   expect(recoveryRows([failed], [{id:"00946",type:"CreatePlan",project:"Demo",status:"Completed"}],false)).toEqual([]);
 });
+
+test("dismissal persists for a single manager and never sends a recovery request", () => {
+  const draft = vi.fn();
+  const rows = recoveryRows([failed], [], false);
+  const first = render(<ManagerRecovery sessionId="manager-one" rows={rows} draft={draft}/>);
+  fireEvent.click(screen.getByText("Needs attention"));
+  fireEvent.click(screen.getByRole("button", {name:"Dismiss job 00946"}));
+  expect(first.container).toBeEmptyDOMElement();
+  first.unmount();
+  const second = render(<ManagerRecovery sessionId="manager-one" rows={rows} draft={draft}/>);
+  expect(second.container).toBeEmptyDOMElement();
+  second.unmount();
+  render(<ManagerRecovery sessionId="manager-two" rows={rows} draft={draft}/>);
+  screen.getByText("Needs attention");
+  expect(draft).not.toHaveBeenCalled();
+  localStorage.removeItem("forge.dismissed-jobs.manager-one");
+});

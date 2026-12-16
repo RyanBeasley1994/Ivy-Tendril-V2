@@ -106,7 +106,7 @@ export const ProjectPalette: React.FC<Props> = ({ projects, jobs, currentProject
   const items = React.useMemo<Item[]>(() => {
     const byName = new Map(projects.map((p) => [p.name, p]));
     const mkProject = (p: ProjectSummary, section: string, icon: React.ReactNode): Item => {
-      const s = projectStatus(p.name, missions, jobs, activity[p.name]?.working ?? false);
+      const s = projectStatus(p.name, missions, jobs, activity[p.name]?.working ?? false, activity[p.name]);
       return {
         id: `project:${section}:${p.name}`,
         section,

@@ -1,3 +1,4 @@
+import { StagePath, TaskPath, jobStages } from "./TaskProgress";
 import React from "react";
 import { Camera, ChevronDown, GitFork, LoaderCircle, Clock3, X } from "lucide-react";
 import { cn } from "@ivy-interactive/components/ui";
@@ -37,37 +38,6 @@ function missionDetail(m: Mission) {
   return [actor, work].filter(Boolean).join(" · ") || m.state;
 }
 
-function MilestonePath({ mission }: { mission: Mission }) {
-  const stages = mission.milestones;
-  if (!stages.length) return null;
-  const done = stages.filter((s) => s.state === "Passed" || s.state === "Skipped").length;
-  return (
-    <span className="mt-1 flex items-center gap-2">
-      <span className="flex min-w-0 max-w-56 flex-1 items-center" aria-hidden="true">
-        {stages.map((s, i) => (
-          <React.Fragment key={s.id}>
-            {i > 0 && <span className="h-px flex-1 bg-border" />}
-            <span
-              title={s.title + " · " + s.state}
-              className={cn(
-                "size-2 min-w-0 rounded-full border",
-                s.state === "Passed"
-                  ? "border-emerald-500 bg-emerald-500"
-                  : s.state === "Pending" || s.state === "Skipped"
-                    ? "border-muted-foreground/60"
-                    : "border-primary bg-primary/30 ring-2 ring-primary/15",
-              )}
-            />
-          </React.Fragment>
-        ))}
-      </span>
-      <span className="font-mono text-[10px] text-muted-foreground">
-        {done}/{stages.length} settled
-      </span>
-    </span>
-  );
-}
-
 export function ManagerMap({ project, status, tasks, onMission, onJob, onWorker }: Props) {
   const [expanded, setExpanded] = React.useState(true);
   const [gallery, setGallery] = React.useState(false);
@@ -86,17 +56,23 @@ export function ManagerMap({ project, status, tasks, onMission, onJob, onWorker 
       time: m.updated,
       state: missionState(m, m.currentJob && byId.get(m.currentJob.jobId)),
       open: () => onMission(m.id),
-      path: <MilestonePath mission={m} />,
+      path: <StagePath stages={m.milestones} />,
     })),
     ...workers.map((t) => ({
       key: "w" + t.id,
       title: t.title,
-      detail: t.branch || "Working in existing checkout",
+      detail: t.stopped || t.todos?.find(todo => !todo.done)?.title || (t.todos?.length ? "Finishing worker report" : "Working in checkout"),
       time: t.createdAt,
       state: "Worker",
       open: onWorker && (() => onWorker(t.sessionId)),
-      path: null,
+      path: <TaskPath task={t}/>,
     })),
+    ...(status.followUp ? [{
+      key:"follow-up", title:status.followUp, state:"Scheduled", detail:"", time:null, open:undefined, path:null,
+    }] : []),
+    ...(status.otherChats ? [{
+      key:"other-chats", title:"Other manager conversations", state:"Running", detail:`${status.otherChats} active`, time:null, open:undefined, path:null,
+    }] : []),
     ...jobs.map((j) => ({
       key: "j" + j.id,
       title: j.planTitle || j.type,
@@ -104,16 +80,16 @@ export function ManagerMap({ project, status, tasks, onMission, onJob, onWorker 
       time: j.lastOutputAt ?? j.startedAt,
       state: j.status,
       open: () => onJob(j.id),
-      path: null,
+      path: <StagePath stages={jobStages(j)} label="stages"/>,
     })),
   ];
   const waiting = (state: string) => ["Approval", "Paused", "Blocked", "Waiting"].includes(state);
   rows.sort((a, b) => Number(waiting(b.state)) - Number(waiting(a.state)));
-  const count = rows.filter((r) => waiting(r.state)).length;
+  const count = rows.filter((r) => waiting(r.state) && r.key !== "follow-up").length;
   const busy = status.busy || workers.length > 0;
   return (
     <div className="shrink-0 border-b border-border/70 bg-muted/20 text-xs">
-      <div className="flex items-center gap-2 px-3 py-1.5">
+      <div className="flex items-center gap-2 px-4 py-2">
         <button
           type="button"
           aria-expanded={expanded && !!rows.length}
@@ -152,7 +128,7 @@ export function ManagerMap({ project, status, tasks, onMission, onJob, onWorker 
         </button>
       </div>
       {expanded && rows.length > 0 && (
-        <ol aria-label="Project work" className="max-h-[24vh] overflow-auto px-3 pb-1.5">
+        <ol aria-label="Project work" className="max-h-[25vh] overflow-auto px-4 pb-2">
           {rows.map((r, i) => (
             <li key={r.key} className="relative pl-6">
               <svg
@@ -175,7 +151,7 @@ export function ManagerMap({ project, status, tasks, onMission, onJob, onWorker 
                 disabled={!r.open}
                 onClick={r.open}
                 title={r.detail}
-                className="block w-full rounded-md px-2 py-1.5 text-left enabled:hover:bg-muted"
+                className="block w-full rounded-lg px-2.5 py-2 text-left enabled:hover:bg-muted"
               >
                 <span className="flex items-center gap-2">
                   {["Worker", "Running", "Planning", "Validating"].includes(r.state) && (
@@ -184,7 +160,7 @@ export function ManagerMap({ project, status, tasks, onMission, onJob, onWorker 
                       className="size-3.5 shrink-0 text-emerald-600 motion-safe:animate-spin"
                     />
                   )}
-                  {["Pending", "Queued"].includes(r.state) && (
+                  {["Pending", "Queued", "Scheduled"].includes(r.state) && (
                     <Clock3
                       aria-hidden="true"
                       className="size-3.5 shrink-0 text-muted-foreground"

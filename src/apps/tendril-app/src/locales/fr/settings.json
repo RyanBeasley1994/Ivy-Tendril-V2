@@ -26,6 +26,8 @@
     "system": "Système"
   },
   "nav": {
+    "search": "Rechercher un réglage",
+    "noResults": "Aucune section ni aucun projet trouvé",
     "ariaLabel": "Sections de configuration",
     "mobilePickerLabel": "Section de configuration",
     "addProject": "Ajouter un projet",

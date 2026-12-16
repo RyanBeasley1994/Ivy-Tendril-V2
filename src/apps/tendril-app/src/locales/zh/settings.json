@@ -26,6 +26,8 @@
     "system": "系统"
   },
   "nav": {
+    "search": "搜索设置",
+    "noResults": "未找到匹配的分区或项目",
     "ariaLabel": "配置分区",
     "mobilePickerLabel": "配置分区",
     "addProject": "添加项目",
