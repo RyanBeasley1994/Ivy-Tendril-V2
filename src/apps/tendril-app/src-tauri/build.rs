@@ -63,7 +63,16 @@ fn main() {
         // The macOS 11 deployment target weak-links @rpath/libswift_Concurrency.
         // Rust's linker driver doesn't add the system Swift runtime path.
         println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
-        println!("cargo:rustc-link-arg=-Wl,-weak_framework,FoundationModels");
+        // FoundationModels ships only in the macOS 26+ SDK; VoiceReply.swift guards it with
+        // canImport, so link it only when the active SDK actually has it.
+        let sdk = xcrun(&["--show-sdk-path"]);
+        if std::path::Path::new(&format!(
+            "{sdk}/System/Library/Frameworks/FoundationModels.framework"
+        ))
+        .exists()
+        {
+            println!("cargo:rustc-link-arg=-Wl,-weak_framework,FoundationModels");
+        }
         assert!(Command::new("xcrun")
             .args([
                 "ar",
