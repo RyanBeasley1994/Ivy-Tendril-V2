@@ -284,9 +284,21 @@ fn init_logging() {
         .try_init();
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    // Only the daemon: launchd/systemd start it with a bare PATH, so it cannot otherwise find agent
+    // CLIs installed under the user's home. Every other command runs from a shell that already has
+    // them. Before the runtime starts any thread, because this writes the process environment.
+    if matches!(cli.command, Commands::Serve { .. } | Commands::Run { .. }) {
+        tendril_core::user_path::extend_process_path();
+    }
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(async_main(cli))
+}
+
+async fn async_main(cli: Cli) -> anyhow::Result<()> {
     // `service install` bakes a `--home` into the unit it writes only when the operator actually
     // named one: the daemon's own resolution honours the `.tendril_location` pointer file, so
     // pinning a defaulted `~/.tendril` would quietly override a home they relocate later.

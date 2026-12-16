@@ -35,6 +35,7 @@ pub mod skills;
 pub mod stack;
 pub mod telemetry;
 pub mod tunnel;
+pub mod user_path;
 pub mod vault;
 pub mod version_check;
 pub mod watcher;
