@@ -225,7 +225,7 @@ pub(super) fn spawn_runner(
             values.insert("Handoff".to_string(), reason.clone());
         }
         let skills = resolve_project_skills(&settings, &job.project, &tendril_home);
-        let compiled_prompt =
+        let mut compiled_prompt =
             match compile_firmware_with_skills(&promptware_folder, &values, &skills) {
                 Ok(p) => p + &project_memory_section(&tendril_home, &job),
                 Err(e) => {
@@ -253,6 +253,11 @@ pub(super) fn spawn_runner(
                     return;
                 }
             };
+
+        // Keep the phase constraint after project memory and any implementation-oriented task text.
+        if job.job_type == "CreatePlan" {
+            compiled_prompt.push_str("\n\n# Current phase: planning only\nTreat implementation requests above as acceptance criteria for the future executor. Do not edit repository files, commit, push or open a PR. Follow the CreatePlan program. When producing a plan, save its revision through the plan CLI and verify it is readable before reporting success. A folder, implementation or test report alone does not complete planning.\n");
+        }
 
         if let Err(e) = write_prompt(&tendril_home, &job_id, &compiled_prompt) {
             tracing::warn!("Failed to persist prompt for job {}: {}", job_id, e);

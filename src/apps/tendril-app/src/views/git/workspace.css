@@ -1,0 +1,273 @@
+.git-desk {
+  container: workspace / inline-size;
+  color: var(--foreground);
+  background: var(--background);
+  --rail: var(--card);
+  --bar: var(--muted);
+}
+.dark .git-desk {
+  --background: #1b1d22;
+  --rail: #272930;
+  --bar: #32353d;
+  --card: #23252c;
+  --secondary: #393f4b;
+  --muted: #2d3038;
+  --border: #40434c;
+  --input: #505460;
+  --foreground: #e5e7ed;
+  --muted-foreground: #b1b5c0;
+}
+.git-toolbar,
+.git-tools,
+.git-pr,
+.git-modes,
+.git-modes button {
+  display: flex;
+  align-items: center;
+}
+.git-toolbar {
+  background: var(--bar);
+  border-bottom: 1px solid var(--border);
+  gap: 12px;
+  padding: 0 14px;
+  min-height: 54px;
+  flex-wrap: wrap;
+}
+.git-picker {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16px;
+  align-items: center;
+  column-gap: 8px;
+  max-width: 18cqw;
+  text-align: left;
+  font-size: 15px;
+}
+.git-picker small {
+  grid-column: span 2;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.git-picker svg {
+  width: 16px;
+  height: 16px;
+}
+.git-picker select,
+.git-pull {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.git-picker:focus-within,
+.git-toolbar label:focus-within {
+  outline: 2px solid var(--primary);
+}
+.git-pr {
+  font-size: 12px;
+  gap: 5px;
+  border: 1px solid var(--muted-foreground);
+  border-radius: 4px;
+  padding: 2px 6px;
+}
+.git-tools {
+  flex: 1;
+  justify-content: center;
+  gap: 4px;
+}
+.git-tool {
+  display: grid;
+  justify-items: center;
+  font-size: 11px;
+  color: var(--muted-foreground);
+  min-width: 46px;
+  padding: 4px;
+  gap: 2px;
+}
+.git-tool svg {
+  width: 18px;
+  height: 18px;
+  color: var(--foreground);
+}
+.git-tool:hover:enabled,
+.git-pr:hover {
+  background: var(--secondary);
+  color: var(--foreground);
+}
+.git-tool:disabled {
+  opacity: 0.42;
+}
+.git-tool:nth-last-child(2) {
+  margin-left: auto;
+}
+.git-details,
+.git-desk aside[aria-label="Branches"] {
+  background: var(--rail);
+}
+.git-desk aside[aria-label="Branches"] section {
+  border-top: 1px solid var(--border);
+}
+.git-desk aside[aria-label="Branches"] section > button {
+  font: 600 11.5px/22px var(--font-sans);
+  letter-spacing: 0.025em;
+}
+.git-desk aside[aria-label="Branches"] section > button span:last-child {
+  background: none;
+  font-size: 12px;
+}
+.git-log {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+  container-type: inline-size;
+}
+.git-columns {
+  display: flex;
+  background: var(--rail);
+  color: var(--muted-foreground);
+  font: 10.5px/24px var(--font-mono);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.git-columns > span {
+  padding-left: 8px;
+  border-right: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.git-refs {
+  width: clamp(100px, 20cqw, 180px);
+  padding: 0 6px;
+  flex-shrink: 0;
+}
+.git-line {
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 32%, transparent);
+}
+.git-line > svg {
+  background: color-mix(in srgb, var(--lane) 10%, transparent);
+  border-right: 2px solid var(--lane);
+  margin-right: 8px;
+}
+.git-working,
+.git-group,
+.git-compose {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.git-working {
+  flex: 1;
+  overflow: auto;
+}
+.git-group {
+  flex: 1 0 72px;
+  border-bottom: 1px solid var(--border);
+}
+.git-modes {
+  align-self: center;
+  margin: 10px 0 4px;
+  border: 1px solid var(--border);
+}
+.git-modes button {
+  padding: 2px 16px;
+  font-size: 12px;
+  gap: 6px;
+}
+.git-modes [aria-pressed="true"] {
+  background: var(--secondary);
+  font-weight: 600;
+}
+.git-action {
+  color: var(--success);
+  border: 1px solid currentColor;
+  background: color-mix(in srgb, var(--success) 9%, transparent);
+  padding: 2px 6px;
+  font-size: 11.5px;
+  border-radius: 3px;
+}
+.git-action:hover:enabled {
+  background: color-mix(in srgb, var(--success) 20%, transparent);
+}
+.git-action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.git-compose {
+  flex-shrink: 0;
+  padding: 12px;
+  gap: 7px;
+  font-size: 12px;
+}
+.git-compose > input,
+.git-compose textarea {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 7px;
+  font-size: 13px;
+}
+.git-compose textarea {
+  height: clamp(54px, 9vh, 95px);
+  resize: vertical;
+}
+.git-compose label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.git-compose button {
+  height: 36px;
+  font-weight: 600;
+  font-size: 13px;
+}
+@container workspace (width < 900px) {
+  .git-toolbar {
+    gap: 6px;
+    padding: 4px 8px;
+  }
+  .git-tool {
+    min-width: 36px;
+    font-size: 10px;
+  }
+  .git-picker {
+    max-width: 24cqw;
+    font-size: 13px;
+  }
+}
+@container workspace (width < 680px) {
+  .git-tools {
+    flex-basis: 100%;
+    overflow-x: auto;
+    justify-content: start;
+  }
+  .git-picker {
+    max-width: 35cqw;
+  }
+}
+@container workspace (min-width: 900px) {
+  .git-pane-picker {
+    display: none;
+  }
+  .git-branches,
+  .git-center,
+  .git-details {
+    display: flex;
+  }
+  .git-branches {
+    width: min(19%, 218px);
+    flex-shrink: 0;
+  }
+  .git-details {
+    width: clamp(300px, 30%, 390px);
+    flex-shrink: 0;
+  }
+}
+@container (max-width: 560px) {
+  .git-line > svg,
+  .git-columns > span:nth-child(2),
+  [data-testid="commit-graph"] > button > svg {
+    max-width: 32cqw;
+  }
+}

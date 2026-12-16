@@ -150,7 +150,56 @@ export interface TicketDetail extends TicketSummary {
   slaResolveBreached?: boolean;
 }
 
+// Keep only recent inbox reads in this webview. A request may finish after
+// disconnect or an edit, so only the current promise may publish a snapshot.
+type BoardPage = { tickets: TicketSummary[]; total: number };
+const snapshots = new Map<string, { at: number; data: unknown }>();
+const pending = new Map<string, Promise<unknown>>();
+const boardPath = (done: boolean) => `/api/support/tickets?includeDone=${done}`;
+
+function recent<T>(path: string, age = 30_000): T | null {
+  const entry = snapshots.get(path);
+  return entry && Date.now() - entry.at < age ? entry.data as T : null;
+}
+
+function read<T>(path: string): Promise<T> {
+  const cached = recent<T>(path, 3000);
+  if (cached) return Promise.resolve(cached);
+  const existing = pending.get(path);
+  if (existing) return existing as Promise<T>;
+  const request = call<T>("GET", path).then(data => {
+    if (pending.get(path) === request) {
+      snapshots.delete(path);
+      snapshots.set(path, { at: Date.now(), data });
+      if (snapshots.size > 16) snapshots.delete(snapshots.keys().next().value!);
+    }
+    return data;
+  }).finally(() => {
+    if (pending.get(path) === request) pending.delete(path);
+  });
+  pending.set(path, request);
+  return request;
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const result = await send<T>(method, path, body);
+  if (method !== "GET") {
+    if (path.endsWith("/connection")) {
+      snapshots.clear();
+      pending.clear();
+    } else {
+      const detail = path.match(/^\/api\/support\/tickets\/[^/]+/)?.[0];
+      for (const key of [boardPath(true), boardPath(false), detail]) {
+        if (!key || (key === detail && path.endsWith("/read"))) continue;
+        snapshots.delete(key);
+        pending.delete(key);
+      }
+    }
+  }
+  return result;
+}
+
+async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
   if (isTauri()) return invoke<T>("cmd_support", { method, path, body: body ?? null });
   const res = await fetch(path, {
     method,
@@ -174,14 +223,20 @@ export interface TicketAttachmentData {
 }
 
 export const supportApi = {
-  status: () => call<SupportStatus>("GET", "/api/support/status"),
+  status: () => read<SupportStatus>("/api/support/status"),
+  cachedBoard: () => recent<BoardPage>(boardPath(false)),
+  cachedTicket: (id: string) => recent<TicketDetail>(ticket(id)),
+  warmInbox() {
+    void supportApi.status().catch(() => undefined);
+    void supportApi.list(false).catch(() => undefined);
+  },
   connect: (baseUrl: string, email: string, password: string) =>
     call<SupportStatus>("PUT", "/api/support/connection", { baseUrl, email, password }),
   disconnect: () => call<SupportStatus>("DELETE", "/api/support/connection"),
   count: () => call<{ count: number; configured: boolean }>("GET", "/api/support/count"),
   list: (includeDone: boolean) =>
-    call<{ tickets: TicketSummary[]; total: number }>("GET", `/api/support/tickets?includeDone=${includeDone}`),
-  get: (id: string) => call<TicketDetail>("GET", ticket(id)),
+    read<BoardPage>(boardPath(includeDone)),
+  get: (id: string) => read<TicketDetail>(ticket(id)),
   attachment: (id: string, messageId: string, index: number) =>
     call<TicketAttachmentData>(
       "GET",

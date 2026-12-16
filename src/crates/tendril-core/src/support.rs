@@ -104,7 +104,8 @@ fn normalize_base(url: &str) -> String {
 }
 
 fn http() -> reqwest::Client {
-    reqwest::Client::builder().timeout(TIMEOUT).build().unwrap_or_default()
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| reqwest::Client::builder().timeout(TIMEOUT).build().unwrap_or_default()).clone()
 }
 
 /// Signs in and, when it works, saves the connection. A wrong password is refused here rather than

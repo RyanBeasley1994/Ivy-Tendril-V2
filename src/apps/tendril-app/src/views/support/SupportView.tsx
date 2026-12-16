@@ -83,6 +83,8 @@ const errorText = (e: unknown) =>
 export const SupportView: React.FC<{ projects: ProjectSummary[]; initialTicket?: string }> = ({ projects, initialTicket }) => {
   const [status, setStatus] = React.useState<SupportStatus | null>(null);
   React.useEffect(() => {
+    void supportApi.list(false).catch(() => undefined);
+    if (initialTicket) void supportApi.get(initialTicket).catch(() => undefined);
     supportApi.status().then(setStatus).catch(() => setStatus({ configured: false, baseUrl: "", email: "" }));
   }, []);
 
@@ -164,7 +166,7 @@ const Board: React.FC<{
   initialTicket?: string;
   onDisconnected: (s: SupportStatus) => void;
 }> = ({ status, projects, initialTicket, onDisconnected }) => {
-  const [tickets, setTickets] = React.useState<TicketSummary[] | null>(null);
+  const [tickets, setTickets] = React.useState<TicketSummary[] | null>(() => supportApi.cachedBoard()?.tickets ?? null);
   const [showDone, setShowDone] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [openId, setOpenId] = React.useState<string | null>(initialTicket ?? null);
@@ -184,13 +186,16 @@ const Board: React.FC<{
   };
   const dragging = React.useRef<string | null>(null);
 
+  const boardVersion = React.useRef(0);
   const load = React.useCallback(async () => {
+    const version = ++boardVersion.current;
     try {
       const res = await supportApi.list(showDone && boardView === "status");
+      if (version !== boardVersion.current) return;
       setTickets(res.tickets);
       setError(null);
     } catch (e) {
-      setError(errorText(e));
+      if (version === boardVersion.current) setError(errorText(e));
     }
   }, [showDone, boardView]);
 
@@ -402,10 +407,18 @@ const TicketCard: React.FC<{
   active,
   onOpen,
   onDragStart,
-}) => (
+}) => {
+  const hover = React.useRef<number | undefined>(undefined);
+  const cancel = () => window.clearTimeout(hover.current);
+  React.useEffect(() => cancel, [t.id]);
+  const prefetch = () => void supportApi.get(t.id).catch(() => undefined);
+  return (
   <button
     type="button"
     draggable
+    onPointerEnter={() => { hover.current = window.setTimeout(prefetch, 100); }}
+    onPointerLeave={cancel}
+    onFocus={prefetch}
     onDragStart={onDragStart}
     onClick={onOpen}
     data-testid={`support-ticket-${t.id}`}
@@ -444,7 +457,8 @@ const TicketCard: React.FC<{
       </span>
     )}
   </button>
-);
+  );
+};
 
 /* ------------------------------------------------------------------ ticket */
 
@@ -476,7 +490,7 @@ export const TicketPanel: React.FC<{
   initialView?: "ticket" | "manager";
   onViewChange?: (view: "ticket" | "manager") => void;
 }> = ({ id, summary, projects, onClose, onChanged, variant = "side", onMinimize, onExpand, initialView, onViewChange }) => {
-  const [ticket, setTicket] = React.useState<TicketDetail | null>(null);
+  const [ticket, setTicket] = React.useState<TicketDetail | null>(() => supportApi.cachedTicket(id));
   const [error, setError] = React.useState<string | null>(null);
   const [mode, setMode] = React.useState<"reply" | "close">("reply");
   const [view, setViewState] = React.useState<"ticket" | "manager">(initialView ?? "ticket");
@@ -500,7 +514,7 @@ export const TicketPanel: React.FC<{
       if (version < appliedVersion.current) return;
       appliedVersion.current = version;
       setTicket(detail);
-      setLoads((n) => n + 1);
+      if (version > 1) setLoads((n) => n + 1);
     } catch (e) {
       if (version >= appliedVersion.current) setError(errorText(e));
     }
@@ -513,7 +527,7 @@ export const TicketPanel: React.FC<{
       .markRead(id)
       .then(() => {
         void refreshSupportCount();
-        onChanged();
+        if (summary?.hasUnread !== false) onChanged();
       })
       .catch(() => undefined);
     const timer = window.setInterval(() => void load(), 10_000);
@@ -528,8 +542,8 @@ export const TicketPanel: React.FC<{
     setError(null);
     try {
       await run();
-      await load();
       onChanged();
+      await load();
       void refreshSupportCount();
       // Replying is reading: the operator just saw everything up to their own message.
       void supportApi.markRead(id).catch(() => undefined);
@@ -550,7 +564,7 @@ export const TicketPanel: React.FC<{
     >
       <header className="flex shrink-0 items-start gap-2 border-b border-border/70 px-4 py-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <h2 className="m-0 text-[15px] font-semibold leading-snug text-foreground">{ticket?.subject ?? "Loading…"}</h2>
+          <h2 className="m-0 text-[15px] font-semibold leading-snug text-foreground">{current?.subject ?? "Loading…"}</h2>
           {ticket && (
             <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted-foreground">
               <Pill tone={PRIORITY_TONE[ticket.priority]}>{ticket.priority.toLowerCase()}</Pill>

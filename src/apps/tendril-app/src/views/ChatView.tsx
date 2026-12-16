@@ -1,4 +1,5 @@
 import { describeBridgeError } from "../types/api";
+import { ManagerRecovery, recoveryRows } from "./chat/ManagerRecovery";
 import { ManagerSecret } from "./chat/ManagerSecret";
 import { LiveActivity } from "../components/chat/LiveActivity";
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
@@ -409,6 +410,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const latestMessage = activeSession?.messages[activeSession.messages.length - 1];
   const streamContentKey = `${activeSession?.id ?? ""}-${activeSession?.messages.length ?? 0}-${latestMessage?.id ?? ""}-${latestMessage?.content.length ?? 0}-${latestMessage?.rawStream?.length ?? 0}-${isGenerating}`;
+
+  const recoveries = useMemo(
+    () => managerThread && activeSession ? recoveryRows(activeSession.messages, spawnedJobs, isGenerating) : [],
+    // Stream events can update the active session in place.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [managerThread, activeSession?.messages, streamContentKey, spawnedJobs, isGenerating],
+  );
 
   const {
     scrollContainerRef,
@@ -959,6 +967,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
               }}
               onDelete={() => activeSession && setDeletingSessionId(activeSession.id)}
             />
+          )}
+
+          {managerThread && activeSession && (
+            <ManagerRecovery key={activeSession.id}
+              rows={recoveries} draft={prepareAction} />
           )}
 
           {/* Message Thread List */}

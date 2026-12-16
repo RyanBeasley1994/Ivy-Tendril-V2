@@ -6,7 +6,7 @@ import { GhostButton, PrimaryButton } from "../../components/page/kit";
 import type { RepoSummary } from "../../types/git";
 
 /** One colour per lane, cycling. Tuned for the dark theme: all read clearly on the blue-black base. */
-export const LANE_COLORS = ["#1b92ff", "#4ade9d", "#b78bf5", "#f0b54a", "#e25c66", "#41c7e0", "#e08b41", "#8fd14f"];
+export const LANE_COLORS = ["#19aac6", "#3585ff", "#b78bf5", "#f0b54a", "#e25c66", "#41c7e0", "#e08b41", "#8fd14f"];
 export const laneColor = (index: number): string => LANE_COLORS[((index % LANE_COLORS.length) + LANE_COLORS.length) % LANE_COLORS.length];
 
 export const ago = (unixSeconds: number): string =>

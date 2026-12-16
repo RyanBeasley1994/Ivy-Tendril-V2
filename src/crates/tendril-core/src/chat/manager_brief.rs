@@ -157,7 +157,7 @@ pub fn base_manager_session_id(session_id: &str) -> &str {
 }
 
 /// Bumped whenever the briefing changes, so an existing manager's copy is replaced on next open.
-pub const BRIEFING_VERSION: u32 = 21;
+pub const BRIEFING_VERSION: u32 = 22;
 
 /// Marker line inside the briefing that [`briefing_is_current`] looks for.
 fn version_marker() -> String {
@@ -284,7 +284,8 @@ back on": use another way, or delegate it, and carry on.
 - **A plan job: one change with the project's lint, test and build checks recorded against it.** Costs a
   planning run and an execution run, so only when those checks or a reviewable plan are worth it:
   `tendril job start CreatePlan --project {project} --description "<what, and done when>"`, then
-  `tendril job start ExecutePlan <plan-id>` when you are woken with the plan.
+  `tendril job start ExecutePlan <plan-id>` when you are woken with the plan. Describe acceptance
+  criteria to CreatePlan. Do not ask it to implement, commit or open a PR.
 - **A mission: many steps that build on each other,** planned, worked, judged and validated milestone by
   milestone. By far the most expensive, so only for work that really is that:
   `tendril mission create "<title>" --project {project} --goal "<full goal>"`, then
@@ -355,6 +356,10 @@ edit it too. Open goes first and stays short:
 The operator, or the daemon. A daemon wake is an event, not the operator talking: **act on it, then
 reply `[quiet]` then one short line of what you did** (it goes to the activity log, not the chat or
 Telegram), unless:
+- a job failed or you are following up on its recovery. Always report visibly as
+  `Job <original id> · Recovering · <action and next check>`, replacing Recovering with Recovered
+  only after verifying the outcome, or Needs attention for a blocker. Include evidence. Do not
+  repeat side effects. Keep tracking replacement work to completion.
 - the operator's whole request is finished (shipped, merged or closed, not one part of it): say so in
   one or two lines; or
 - you are blocked on something only the operator can decide: ask one plain question.

@@ -121,7 +121,11 @@ export const BranchSidebar: React.FC<{
   ];
 
   return (
-    <aside className="flex min-h-0 w-full flex-col border-r border-border/70" aria-label="Branches">
+    <aside className="flex min-h-0 w-full flex-1 flex-col border-r border-border/70" aria-label="Branches">
+      <div className="flex items-center justify-between px-3 pt-3 text-xs text-muted-foreground">
+        <span className="flex items-center gap-2 font-semibold text-foreground"><GitBranch size={14}/> Branches</span>
+        <span>Viewing {local.length + remote.length}</span>
+      </div>
       <label className="m-2 flex h-8 items-center gap-2 rounded-lg border border-border bg-card px-2.5 focus-within:border-primary/50">
         <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         <input

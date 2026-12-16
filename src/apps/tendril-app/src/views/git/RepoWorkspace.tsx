@@ -1,5 +1,7 @@
+import "./workspace.css";
+import { openUrl } from "../../utils/opener";
 import React from "react";
-import { ArrowDown, ArrowLeft, ArrowUp, Download, GitBranch, GitPullRequest, Layers, Plus, RefreshCw, Sparkles, Upload, X } from "lucide-react";
+import { ChevronDown, ArrowLeft, Search, Download, GitBranch, GitPullRequest, Layers, ArchiveRestore, RefreshCw, Sparkles, Upload, X } from "lucide-react";
 import { cn } from "@ivy-interactive/components/ui";
 import { bridge } from "../../api/bridge";
 import { describeBridgeError } from "../../types/api";
@@ -107,6 +109,7 @@ export const RepoWorkspace: React.FC<{
   const [dialog, setDialog] = React.useState<Dialog | null>(null);
   const [pullMode, setPullMode] = React.useState<PullMode>("ffOnly");
   const [pane, setPane] = React.useState<"branches" | "graph" | "details">("graph");
+  const [searching, setSearching] = React.useState(false);
   const [hideWarning, setHideWarning] = React.useState(false);
   const menu = useContextMenu();
   const seeded = React.useRef<string | null>(null);
@@ -316,11 +319,10 @@ export const RepoWorkspace: React.FC<{
   );
 
   const toolbarButton = (label: string, icon: React.ReactNode, onClick: () => void, disabled = false, badge?: React.ReactNode) => (
-    <GhostButton size="sm" disabled={busy || disabled} onClick={onClick} title={label}>
+    <button type="button" className="git-tool" disabled={busy || disabled} onClick={onClick} title={label}>
+      <span>{label} {badge}</span>
       {icon}
-      <span className="hidden @[1180px]:inline">{label}</span>
-      {badge}
-    </GhostButton>
+    </button>
   );
 
   /* ---- layout ------------------------------------------------------------------------------ */
@@ -344,6 +346,8 @@ export const RepoWorkspace: React.FC<{
   ) : (
     <CommitGraph
       graph={graph}
+      searching={searching}
+      onCloseSearch={() => setSearching(false)}
       selected={selected}
       wip={dirtyCount > 0 ? { count: dirtyCount, conflicted: conflicted.length } : null}
       onSelect={select}
@@ -355,6 +359,8 @@ export const RepoWorkspace: React.FC<{
   const right =
     selected === "wip" ? (
       <WorkingPanel
+        branch={current ?? "detached HEAD"}
+        onPush={current && !status.detached ? () => setDialog({ k: "push" }) : undefined}
         entries={status.entries}
         busy={busy}
         merging={status.state === "merging"}
@@ -391,52 +397,53 @@ export const RepoWorkspace: React.FC<{
       <div className="p-6 text-[12.5px] text-muted-foreground">Select a commit.</div>
     );
 
+  const pr = ws.prs?.prs.find(p => p.branch === current);
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="repo-workspace">
-      <header className="@container flex shrink-0 flex-wrap items-center gap-2 border-b border-border/70 px-4 py-2.5">
-        <GhostButton size="sm" onClick={onBack} aria-label="Back to repositories">
-          <ArrowLeft className="size-3.5" aria-hidden="true" />
-          Git
-        </GhostButton>
-        <div className="flex min-w-0 flex-col leading-tight">
-          <span className="truncate text-[14px] font-semibold text-foreground">{detail.name}</span>
-          <span className="truncate font-mono text-[10.5px] text-muted-foreground">
-            {detail.project}
-            {detail.owner ? ` · ${detail.owner}` : ""}
-          </span>
-        </div>
-        <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md bg-muted px-2 py-1 font-mono text-[12px] text-foreground">
-          <GitBranch className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+    <div className="git-desk flex min-h-0 min-w-0 flex-1 flex-col" data-testid="repo-workspace">
+      <header className="git-toolbar">
+        <button className="git-picker" type="button" onClick={onBack} aria-label="Back to repositories" title={detail.path}>
+          <small>repository</small><strong className="truncate">{detail.name}</strong><ChevronDown />
+        </button>
+        <label className="git-picker" title={status.upstream ?? "No upstream branch"}>
+          <small>branch</small>
           <span className="truncate">{status.detached ? `detached @ ${status.head?.slice(0, 7)}` : (current ?? "no commits")}</span>
-        </span>
-        {status.ahead > 0 && <Pill tone="info"><ArrowUp className="size-3" aria-hidden="true" /> {status.ahead}</Pill>}
-        {status.behind > 0 && <Pill tone="warn"><ArrowDown className="size-3" aria-hidden="true" /> {status.behind}</Pill>}
-        {current && !status.upstream && !status.detached && <Pill>not on the remote</Pill>}
+          <ChevronDown />
+          <select disabled={busy} aria-label="Switch branch" value={current ?? ""} onChange={e => onBranchAction({type:"checkout", name:e.target.value})}>
+            {!current && <option value="" disabled>Choose branch</option>}
+            {locals.map(r => <option key={r.name} value={r.name}>{r.name}</option>)}
+          </select>
+        </label>
+        {pr && <button type="button" className="git-pr" title={pr.title} onClick={() => void openUrl(pr.url)}><GitPullRequest size={14}/> #{pr.number}</button>}
         {ws.busy && <Pill tone="info" dot live>{ws.busy}…</Pill>}
-
-        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+        <div className="git-tools">
           {toolbarButton("Fetch", <RefreshCw className="size-3.5" aria-hidden="true" />, () => void ws.run({ op: "fetch", prune: true }, "Fetching"))}
           <span className="inline-flex items-center gap-1">
             {toolbarButton("Pull", <Download className="size-3.5" aria-hidden="true" />, () => void ws.run({ op: "pull", mode: pullMode }, "Pulling"), status.detached || !status.upstream, status.behind > 0 ? <span className="font-mono text-[10.5px] text-warning">{status.behind}</span> : undefined)}
+            <label className="relative"><ChevronDown size={13}/>
             <select
               aria-label="How to pull"
               value={pullMode}
               onChange={(e) => setPullMode(e.target.value as PullMode)}
-              className="h-7 rounded-lg border border-input bg-muted px-1.5 text-[11.5px] text-foreground outline-none"
-              title="How to bring in remote commits"
+              className="git-pull"
+              title={`Pull mode: ${pullMode}`}
             >
               <option value="ffOnly">Fast-forward only</option>
               <option value="rebase">Rebase</option>
               <option value="merge">Merge</option>
-            </select>
+            </select></label>
           </span>
           {toolbarButton("Push", <Upload className="size-3.5" aria-hidden="true" />, () => setDialog({ k: "push" }), status.detached || !current, status.ahead > 0 ? <span className="font-mono text-[10.5px] text-info">{status.ahead}</span> : undefined)}
-          {toolbarButton("Branch", <Plus className="size-3.5" aria-hidden="true" />, () => setDialog({ k: "newBranch", from: { label: current ?? "HEAD", rev: undefined } }), !status.head)}
+          {toolbarButton("Branch", <GitBranch className="size-3.5" aria-hidden="true" />, () => setDialog({ k: "newBranch", from: { label: current ?? "HEAD", rev: undefined } }), !status.head)}
           {toolbarButton("Stash", <Layers className="size-3.5" aria-hidden="true" />, () => setDialog({ k: "stash" }), dirtyCount === 0)}
-          {toolbarButton("Pull request", <GitPullRequest className="size-3.5" aria-hidden="true" />, () => current && setDialog({ k: "pr", head: current }), !current || status.detached)}
-          <GhostButton size="sm" onClick={() => void ws.refresh()} aria-label="Refresh" title="Refresh">
-            <RefreshCw className="size-3.5" aria-hidden="true" />
-          </GhostButton>
+          {toolbarButton("Pop", <ArchiveRestore />, () => onBranchAction({type:"stash", op:"pop", index:overview.stashes[0].index}), !overview.stashes.length)}
+          {toolbarButton("New PR", <GitPullRequest />, () => current && setDialog({ k: "pr", head: current }), !current || status.detached || !!pr)}
+          {toolbarButton("Refresh", <RefreshCw />, () => void ws.refresh())}
+          {toolbarButton("Search", <Search />, () => {
+            setOpened(null);
+            setHistory(null);
+            setPane("graph");
+            setSearching(!searching || !!history || !!opened);
+          })}
         </div>
       </header>
 
@@ -455,7 +462,7 @@ export const RepoWorkspace: React.FC<{
       )}
 
       <Seg<"branches" | "graph" | "details">
-        className="m-2 w-fit lg:hidden"
+        className="git-pane-picker m-2 w-fit"
         label="Pane"
         value={pane}
         onChange={setPane}
@@ -467,7 +474,7 @@ export const RepoWorkspace: React.FC<{
       />
 
       <div className="flex min-h-0 flex-1">
-        <div className={cn("min-h-0 w-full flex-col lg:flex lg:w-[236px] lg:shrink-0", pane === "branches" ? "flex" : "hidden")}>
+        <div className={cn("git-branches min-h-0 w-full flex-col", pane === "branches" ? "flex" : "hidden")}>
           <BranchSidebar
             detail={detail}
             prs={ws.prs}
@@ -480,8 +487,8 @@ export const RepoWorkspace: React.FC<{
             onOpenWorktree={onOpenRepo}
           />
         </div>
-        <div className={cn("min-h-0 min-w-0 flex-1 flex-col lg:flex", pane === "graph" ? "flex" : "hidden")}>{centre}</div>
-        <div className={cn("min-h-0 w-full flex-col border-l border-border/70 lg:flex lg:w-[372px] lg:shrink-0", pane === "details" ? "flex" : "hidden")}>{right}</div>
+        <div className={cn("git-center min-h-0 min-w-0 flex-1 flex-col", pane === "graph" ? "flex" : "hidden")}>{centre}</div>
+        <div className={cn("git-details min-h-0 w-full flex-col border-l border-border/70", pane === "details" ? "flex" : "hidden")}>{right}</div>
       </div>
 
       {menu.element}

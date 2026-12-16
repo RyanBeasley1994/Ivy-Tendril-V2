@@ -162,7 +162,12 @@ pub fn build_chat_agent_prompt_with_state(
         out.push_str("# Current Event Notification\n");
         out.push_str(prompt);
         out.push_str("\n\n");
-        out.push_str(if manager {
+        out.push_str(if manager && prompt.split("\n\nAlso, while you were busy:\n").any(|event| {
+            event.starts_with("[System Event] Job ") && (event.contains("has finished with status: Failed")
+                || event.contains("has finished with status: Timeout"))
+        }) {
+            MANAGER_FAILURE_INSTRUCTION
+        } else if manager {
             MANAGER_EVENT_INSTRUCTION
         } else {
             "Evaluate this completed job event. Proactively inspect the job outcomes/artifacts if needed, determine whether any action is needed, and advise the user with a concise summary and suggested next steps.\n"
@@ -204,6 +209,26 @@ fn manager_controls_offer_a_valid_unanswered_choice_only_on_interactive_turns() 
     for (session, role, expected) in [("manager-acme", "user", true), ("manager-acme", "system", false), ("ordinary", "user", false)] {
         let text = build_chat_agent_prompt(&[], "update", session, role, &[]);
         assert_eq!(text.contains(MANAGER_CONTROLS), expected);
+    }
+}
+
+const MANAGER_FAILURE_INSTRUCTION: &str = r#"Job failures require a visible response even on a daemon wake. Do not use [quiet].
+For each failed job inspect its logs, working tree, existing PRs and active replacement work before acting. Preserve useful results. Within the existing authorization take the next safe step now. Never blindly replay a job, duplicate a PR, publish, deploy or bypass an approval. If CreatePlan wrote code instead of a revision, review the changes before deciding whether a new planning run is needed.
+Report each failure on its own line in this exact format, using its real job ID:
+Job <id> · Recovering · <action, reference and next check>
+Use Recovering only for a real action in progress, and arrange a follow-up via an existing event or scheduled wake. Use Recovered only after verifying the requested outcome and cite the evidence. Use Needs attention when blocked and state the specific next step. On follow-up, update the original job ID in this same format. The original job remains failed. Handle any other batched events too.
+"#;
+
+#[test]
+fn failure_recovery_is_specific_to_manager_failure_events() {
+    let failed = "[System Event] Job 00012 (CreatePlan) for 'CreatePlan' has finished with status: Failed (no revision).";
+    let batch = format!("Other event\n\nAlso, while you were busy:\n{failed}");
+    for (id,role,text,visible) in [
+        ("manager-demo","system",failed,true), ("manager-demo","system",batch.as_str(),true),
+        ("ordinary","system",failed,false), ("manager-demo","user",failed,false),
+        ("manager-demo","system","PR checks passed",false)
+    ] {
+        assert_eq!(build_chat_agent_prompt(&[],text,id,role,&[]).contains(MANAGER_FAILURE_INSTRUCTION),visible);
     }
 }
 

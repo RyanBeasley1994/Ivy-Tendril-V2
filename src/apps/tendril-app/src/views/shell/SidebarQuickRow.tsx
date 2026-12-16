@@ -1,3 +1,4 @@
+import { supportApi } from "../../api/support";
 import React from "react";
 import { ChartBar, LifeBuoy, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { cn } from "@ivy-interactive/components/ui";
@@ -26,6 +27,8 @@ export const SidebarQuickRow: React.FC<{
     <button
       type="button"
       data-drawer-close
+      onPointerEnter={id === "support" ? supportApi.warmInbox : undefined}
+      onFocus={id === "support" ? supportApi.warmInbox : undefined}
       onClick={() => onSelectNav(id)}
       aria-current={isActive(id) ? "page" : undefined}
       aria-label={label}
