@@ -54,6 +54,11 @@ pub async fn cmd_disconnect_remote(app: tauri::AppHandle) -> Result<(), BridgeEr
 fn restart_soon(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-        app.restart();
+        if std::env::var_os("TENDRIL_DESKTOP_TOKEN").is_some() {
+            // Keep the new process under the release supervisor.
+            app.exit(75);
+        } else {
+            app.restart();
+        }
     });
 }

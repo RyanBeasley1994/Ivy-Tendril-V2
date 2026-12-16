@@ -5,6 +5,7 @@ pub mod models;
 pub mod service;
 pub mod verification_reports;
 mod voice;
+mod managed_update;
 
 pub use commands::agents::*;
 pub use commands::attachments::*;
@@ -232,6 +233,8 @@ pub fn run() {
             cmd_run_doctor,
             cmd_get_models_status,
             cmd_refresh_models,
+            managed_update::cmd_managed_heartbeat,
+            cmd_releases,
             cmd_get_version_info,
             cmd_check_version_now,
             cmd_get_review_action_conditions,

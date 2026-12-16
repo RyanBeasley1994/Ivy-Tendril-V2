@@ -2,7 +2,7 @@ import React from "react";
 import { Label, Switch } from "@ivy-interactive/components/ui";
 import type { TendrilConfig } from "../../types/api";
 import { useTranslation } from "../../i18n";
-import { SaveError, SubSection } from "./fields";
+import { SaveError, SettingsDisclosure } from "./fields";
 import {
   CODING_AGENTS,
   SIDEBAR_USAGE_CHANGED_EVENT,
@@ -41,7 +41,7 @@ export const SidebarUsageSection: React.FC<{
   };
 
   return (
-    <SubSection
+    <SettingsDisclosure
       title={t("sidebarUsage.title")}
       hint={t("sidebarUsage.hint")}
       count={shown.length}
@@ -72,6 +72,6 @@ export const SidebarUsageSection: React.FC<{
         })}
       </div>
       <SaveError message={error} />
-    </SubSection>
+    </SettingsDisclosure>
   );
 };

@@ -3,8 +3,15 @@ import { openAgentSignIn } from "../../state/agentSignIn";
 import { ClaudeAccountsCard } from "./ClaudeAccountsCard";
 import { openUrl } from "../../utils/opener";
 import { BrandIcon, CodeBlock } from "@ivy-interactive/components/tendril";
-import { Button, Callout, Input, Label, Switch } from "@ivy-interactive/components/ui";
-import { Check, ExternalLink } from "lucide-react";
+import {
+  Button,
+  Callout,
+  Input,
+  Label,
+  NativeSelect,
+  Switch,
+} from "@ivy-interactive/components/ui";
+import { ExternalLink } from "lucide-react";
 import { agentsApi, canSignIn } from "../../api/agentsApi";
 import { providerModelsApi } from "../../api/providerModelsApi";
 import { i18n, Trans, useTranslation, type TFunction } from "../../i18n";
@@ -28,7 +35,7 @@ import {
   NativeSelectField,
   SaveError,
   SettingsSection,
-  SubSection,
+  SettingsDisclosure,
   TextField,
 } from "./fields";
 import {
@@ -54,20 +61,6 @@ import {
   type Profiles,
   type ProfileTier,
 } from "./codingAgents";
-
-/**
- * `Apps/Settings/CodingAgentSetupView.cs`.
- *
- * V1's pane, in its order: the grid of bundled agents, the "Bring your own LLM" grid, that provider's
- * base URL and key, and the Deep / Balanced / Quick profile models with an effort beside each - then
- * one Save that writes `codingAgent`, the profiles and the credentials together. `resolve_agent` reads
- * every one of those keys back for each launch, which is why they are written in the shapes
- * `codingAgents.ts` produces rather than as anything more convenient.
- *
- * Above the profiles sits the usage strip - this agent's rate-limit windows - and below Save is Test
- * Agent, which runs install, auth and one prompt per configured model. Both are V1 blocks; both read
- * routes that V2 grew for them, since neither answer can be computed in a webview.
- */
 
 /**
  * The suffix Kimi gives the faster, pricier variant of a model alias - `kimi_config::KIMI_FAST_SUFFIX`.
@@ -132,46 +125,6 @@ const discoveryNoteText = (t: TFunction<"settingsAgents">, note: DiscoveryNote):
       return t("byo.discovery.unreachable", { error: note.error });
   }
 };
-
-/**
- * One card in either grid: `new Card(logo | label | Spacer | check).OnClick(...)`.
- *
- * `p-6` and `text-base` are what that `new Card` resolves to rather than arbitrary choices. Ivy's
- * `CardWidget` at its default medium density pads a header-less card with `p-6` and applies no font
- * override, so V1 draws an 82px card around its 32px logo. V2 had `p-3` and `text-sm`, which is the
- * 56px card the operator is looking at - the same content in a box a third shorter.
- */
-const AgentCard: React.FC<{
-  id: string;
-  label: string;
-  icon: string;
-  selected: boolean;
-  onClick: () => void;
-}> = ({ id, label, icon, selected, onClick }) => (
-  <button
-    type="button"
-    aria-pressed={selected}
-    onClick={onClick}
-    data-testid={`coding-agent-${id}`}
-    /*
-     * `cursor-pointer` and the focus ring are stated because a raw `<button>` gets neither: Tailwind
-     * v4 dropped v3's `button { cursor: pointer }` preflight rule, and `Button`'s own variant string
-     * is what re-adds it for every card built on the shared component. This card is not, so it had
-     * the same "nothing suggests this is clickable" problem as the sidebar rows.
-     *
-     * The idle hover also moves from `bg-muted/50` to `bg-secondary/60`. `--muted` is `#f8f8f8` on
-     * this card's `#ffffff` surface -- 1.06:1 before the 50% alpha halves it again -- so the old
-     * hover was invisible in light mode. `bg-secondary/60` matches what the sidebar rows now use.
-     */
-    className={`flex min-h-14 min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
-      selected ? "border-primary bg-primary/10" : "border-border bg-card hover:bg-secondary/60"
-    }`}
-  >
-    <BrandIcon name={icon} size={24} className="shrink-0 text-foreground" />
-    <span className="min-w-0 text-sm font-medium text-foreground">{label}</span>
-    {selected && <Check className="ml-auto size-4 shrink-0 text-primary" aria-hidden="true" />}
-  </button>
-);
 
 /**
  * One numbered step of the Help block: what to do, and the shell or the link that does it.
@@ -255,7 +208,7 @@ const AgentHelpBlock: React.FC<{ card: string; hints: Record<string, AgentSignIn
   if (!help) return null;
 
   return (
-    <SubSection
+    <SettingsDisclosure
       title={t("help.title")}
       hint={t("help.hint", { agent: cardLabel(card) })}
       testId="agent-help-block"
@@ -282,7 +235,7 @@ const AgentHelpBlock: React.FC<{ card: string; hints: Record<string, AgentSignIn
           </p>
         )}
       </div>
-    </SubSection>
+    </SettingsDisclosure>
   );
 };
 
@@ -663,8 +616,7 @@ export const CodingAgentSection: React.FC<{
     isKimi && PROFILE_TIERS.every((tier) => shownTierModel(tier).endsWith(KIMI_FAST_SUFFIX));
   /** Off and unusable until the config declares a `-highspeed` alias for at least one tier's model. */
   const kimiFastAvailable =
-    isKimi &&
-    PROFILE_TIERS.some((tier) => offersModel(kimiFastVariant(shownTierModel(tier))));
+    isKimi && PROFILE_TIERS.some((tier) => offersModel(kimiFastVariant(shownTierModel(tier))));
 
   /**
    * Swaps each tier onto its model's `-highspeed` alias, or back off it. A tier whose counterpart the
@@ -731,6 +683,10 @@ export const CodingAgentSection: React.FC<{
     }
   };
 
+  const selectedIcon =
+    CODING_AGENTS.find((agent) => agent.id === card)?.icon ??
+    BYO_CARDS.find((provider) => provider.key === card)?.icon;
+
   return (
     <SettingsSection title={t("section.title")} hint={t("section.hint")} testId="coding-agent-card">
       <form
@@ -746,193 +702,186 @@ export const CodingAgentSection: React.FC<{
           </Callout.Error>
         )}
 
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,max(10rem,30%)),1fr))] gap-2">
-          {CODING_AGENTS.map((agent) => (
-            <AgentCard
-              key={agent.id}
-              id={agent.id}
-              label={agent.label}
-              icon={agent.icon}
-              selected={card === agent.id}
-              onClick={() => chooseCard(agent.id)}
-            />
-          ))}
-        </div>
-
-        {/* `Text.Block("Bring your own LLM").Bold()` and its own three-card grid. These are not agent
-            ids: all three drive the `openaiproxy` agent, and the Ivy proxy resolves to `ivy`. */}
-        <SubSection title={t("byo.title")} testId="byo-llm-block">
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,max(10rem,30%)),1fr))] gap-2">
-            {BYO_CARDS.map((byo) => (
-              <AgentCard
-                key={byo.key}
-                id={byo.key}
-                label={byo.label}
-                icon={byo.icon}
-                selected={card === byo.key}
-                onClick={() => chooseCard(byo.key)}
-              />
-            ))}
+        <div className="flex max-w-120 items-center gap-3">
+          {selectedIcon && <BrandIcon name={selectedIcon} size={24} className="shrink-0" />}
+          <div className="min-w-0 flex-1">
+            <NativeSelect
+              aria-label={t("section.title")}
+              value={card}
+              onChange={(event) => chooseCard(event.target.value)}
+            >
+              <optgroup label={t("section.title")}>
+                {CODING_AGENTS.map((agent) => (
+                  <option key={agent.id} value={agent.id}>
+                    {agent.label}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label={t("byo.title")}>
+                {BYO_CARDS.map((byo) => (
+                  <option key={byo.key} value={byo.key}>
+                    {byo.label}
+                  </option>
+                ))}
+              </optgroup>
+            </NativeSelect>
           </div>
-
-          {isByo && (
-            <div className="mt-3 max-w-120 space-y-3" data-testid="byo-credentials">
-              {/* Berget's endpoint is fixed, so V1 shows it no URL field - only a key. */}
-              {card !== "berget_card" && (
-                <TextField
-                  id="byo-base-url"
-                  label={t("byo.baseUrl.label")}
-                  value={baseUrl}
-                  placeholder={
-                    card === "anthropic_card"
-                      ? "https://api.anthropic.com/v1"
-                      : "https://api.openai.com"
-                  }
-                  /* The third of V1's three destinations for one failure: nothing answered here. */
-                  error={baseUrlError}
-                  onChange={(value) => {
-                    setTypedBaseUrl(value);
-                    setBaseUrlError(null);
+        </div>
+        <AgentUsageStrip agent={finalAgent} />
+        {isByo && (
+          <div className="mt-3 max-w-120 space-y-3" data-testid="byo-credentials">
+            {/* Berget's endpoint is fixed, so V1 shows it no URL field - only a key. */}
+            {card !== "berget_card" && (
+              <TextField
+                id="byo-base-url"
+                label={t("byo.baseUrl.label")}
+                value={baseUrl}
+                placeholder={
+                  card === "anthropic_card"
+                    ? "https://api.anthropic.com/v1"
+                    : "https://api.openai.com"
+                }
+                /* The third of V1's three destinations for one failure: nothing answered here. */
+                error={baseUrlError}
+                onChange={(value) => {
+                  setTypedBaseUrl(value);
+                  setBaseUrlError(null);
+                }}
+              />
+            )}
+            <div className="space-y-1">
+              <Label htmlFor="byo-api-key" className="text-xs font-medium text-foreground">
+                {t("byo.apiKey.label")}
+              </Label>
+              <div className="flex items-start gap-2">
+                <Input
+                  id="byo-api-key"
+                  type="password"
+                  value={apiKey}
+                  placeholder="sk-..."
+                  aria-invalid={apiKeyError ? true : undefined}
+                  onChange={(e) => {
+                    setTypedApiKey(e.target.value);
+                    setApiKeyError(null);
                   }}
                 />
-              )}
-              <div className="space-y-1">
-                <Label htmlFor="byo-api-key" className="text-xs font-medium text-foreground">
-                  {t("byo.apiKey.label")}
-                </Label>
-                <div className="flex items-start gap-2">
-                  <Input
-                    id="byo-api-key"
-                    type="password"
-                    value={apiKey}
-                    placeholder="sk-..."
-                    aria-invalid={apiKeyError ? true : undefined}
-                    onChange={(e) => {
-                      setTypedApiKey(e.target.value);
-                      setApiKeyError(null);
-                    }}
-                  />
-                  {/* V1 fetches on Continue; a settings pane has no Continue, so the same call is an
+                {/* V1 fetches on Continue; a settings pane has no Continue, so the same call is an
                       explicit action. It needs no key typed here: one already saved is read by the
                       daemon, which is the only side allowed to read it. */}
-                  <Button
-                    type="button"
-                    variant="outline"
-                    data-testid="fetch-provider-models"
-                    disabled={isFetchingModels || apiKey.trim() === ""}
-                    onClick={() => void fetchModels(finalAgent, baseUrl, typedApiKey)}
-                  >
-                    {isFetchingModels ? t("byo.fetchModels.busy") : t("byo.fetchModels.label")}
-                  </Button>
-                </div>
-                {apiKeyError ? (
-                  <p className="text-xs text-destructive" data-testid="byo-api-key-error">
-                    {apiKeyError}
-                  </p>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    {t("byo.apiKey.hint", {
-                      agent: finalAgent,
-                      context: finalAgent === "ivy" ? "ivy" : undefined,
-                    })}
-                  </p>
-                )}
-                {discoveryNote && (
-                  <p className="text-xs text-muted-foreground" data-testid="model-discovery-note">
-                    {discoveryNoteText(t, discoveryNote)}
-                  </p>
-                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  data-testid="fetch-provider-models"
+                  disabled={isFetchingModels || apiKey.trim() === ""}
+                  onClick={() => void fetchModels(finalAgent, baseUrl, typedApiKey)}
+                >
+                  {isFetchingModels ? t("byo.fetchModels.busy") : t("byo.fetchModels.label")}
+                </Button>
               </div>
+              {apiKeyError ? (
+                <p className="text-xs text-destructive" data-testid="byo-api-key-error">
+                  {apiKeyError}
+                </p>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  {t("byo.apiKey.hint", {
+                    agent: finalAgent,
+                    context: finalAgent === "ivy" ? "ivy" : undefined,
+                  })}
+                </p>
+              )}
+              {discoveryNote && (
+                <p className="text-xs text-muted-foreground" data-testid="model-discovery-note">
+                  {discoveryNoteText(t, discoveryNote)}
+                </p>
+              )}
             </div>
-          )}
-        </SubSection>
+          </div>
+        )}
 
         {/* `CodingAgentSetupView`'s "Profile Models" block. `deep`, `balanced` and `quick` are the
             three tiers `apply_profile` maps by name; anything left as Default falls through to the
             agent's built-in tier default, which the placeholder names. */}
-        <SubSection
-          title={t("profiles.title")}
-          hint={
-            isCustomMode
-              ? t("profiles.hint.custom")
-              : discovered && discovered.length > 0
-                ? // `CodingAgentStepView`'s wording for the same block once its fetch has come back.
-                  t("profiles.hint.discovered")
-                : t("profiles.hint.default")
-          }
-          testId="profile-models-block"
-        >
-          {/* V1 puts the strip above the whole `profileModels` stack, which in this build is the
-              section it heads. First child, so the quota is read before the models it constrains. */}
-          <AgentUsageStrip agent={finalAgent} />
-
-          {isKimi && (
-            <div className="mb-3 space-y-2" data-testid="kimi-models-block">
-              <div className="flex flex-wrap items-center gap-4">
-                <Button
-                  type="button"
-                  variant="outline"
-                  data-testid="fetch-kimi-models"
-                  disabled={isFetchingModels}
-                  onClick={() => void fetchModels("kimi", "", null)}
-                >
-                  {isFetchingModels ? t("kimi.fetchModels.busy") : t("kimi.fetchModels.label")}
-                </Button>
-                <div className="flex items-center gap-3">
-                  <Switch
-                    id="kimi-fast-mode"
-                    data-testid="kimi-fast-mode"
-                    checked={kimiFast}
-                    disabled={!kimiFastAvailable && !kimiFast}
-                    onCheckedChange={setKimiFast}
-                  />
-                  <Label htmlFor="kimi-fast-mode" className="text-xs font-medium text-foreground">
-                    {t("kimi.fastMode.label")}
-                  </Label>
+        <div className="divide-y divide-border border-y border-border">
+          <SettingsDisclosure
+            title={t("profiles.title")}
+            hint={
+              isCustomMode
+                ? t("profiles.hint.custom")
+                : discovered && discovered.length > 0
+                  ? // `CodingAgentStepView`'s wording for the same block once its fetch has come back.
+                    t("profiles.hint.discovered")
+                  : t("profiles.hint.default")
+            }
+            testId="profile-models-block"
+          >
+            {isKimi && (
+              <div className="mb-3 space-y-2" data-testid="kimi-models-block">
+                <div className="flex flex-wrap items-center gap-4">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    data-testid="fetch-kimi-models"
+                    disabled={isFetchingModels}
+                    onClick={() => void fetchModels("kimi", "", null)}
+                  >
+                    {isFetchingModels ? t("kimi.fetchModels.busy") : t("kimi.fetchModels.label")}
+                  </Button>
+                  <div className="flex items-center gap-3">
+                    <Switch
+                      id="kimi-fast-mode"
+                      data-testid="kimi-fast-mode"
+                      checked={kimiFast}
+                      disabled={!kimiFastAvailable && !kimiFast}
+                      onCheckedChange={setKimiFast}
+                    />
+                    <Label htmlFor="kimi-fast-mode" className="text-xs font-medium text-foreground">
+                      {t("kimi.fastMode.label")}
+                    </Label>
+                  </div>
                 </div>
-              </div>
-              {apiKeyError ? (
-                <p className="text-xs text-destructive" data-testid="kimi-models-error">
-                  {apiKeyError}
-                </p>
-              ) : (
-                discoveryNote && (
-                  <p className="text-xs text-muted-foreground" data-testid="model-discovery-note">
-                    {discoveryNoteText(t, discoveryNote)}
+                {apiKeyError ? (
+                  <p className="text-xs text-destructive" data-testid="kimi-models-error">
+                    {apiKeyError}
                   </p>
-                )
-              )}
-              <p className="text-xs text-muted-foreground">
-                {kimiFastAvailable || kimiFast
-                  ? t("kimi.fastMode.hint")
-                  : t("kimi.fastMode.unavailable")}
+                ) : (
+                  discoveryNote && (
+                    <p className="text-xs text-muted-foreground" data-testid="model-discovery-note">
+                      {discoveryNoteText(t, discoveryNote)}
+                    </p>
+                  )
+                )}
+                <p className="text-xs text-muted-foreground">
+                  {kimiFastAvailable || kimiFast
+                    ? t("kimi.fastMode.hint")
+                    : t("kimi.fastMode.unavailable")}
+                </p>
+              </div>
+            )}
+
+            {isByo && modelOptions.length > 0 && (
+              <div className="mb-3 flex items-center gap-3">
+                <Switch
+                  id="custom-model-names"
+                  checked={customNames}
+                  onCheckedChange={setCustomNames}
+                />
+                <Label htmlFor="custom-model-names" className="text-xs font-medium text-foreground">
+                  {t("profiles.customNames")}
+                </Label>
+              </div>
+            )}
+
+            {!effortEnabled && (
+              <p className="mb-2 text-xs text-muted-foreground" data-testid="effort-unsupported">
+                {t("profiles.effortUnsupported")}
               </p>
-            </div>
-          )}
+            )}
 
-          {isByo && modelOptions.length > 0 && (
-            <div className="mb-3 flex items-center gap-3">
-              <Switch
-                id="custom-model-names"
-                checked={customNames}
-                onCheckedChange={setCustomNames}
-              />
-              <Label htmlFor="custom-model-names" className="text-xs font-medium text-foreground">
-                {t("profiles.customNames")}
-              </Label>
-            </div>
-          )}
-
-          {!effortEnabled && (
-            <p className="mb-2 text-xs text-muted-foreground" data-testid="effort-unsupported">
-              {t("profiles.effortUnsupported")}
-            </p>
-          )}
-
-          <div className="space-y-3">
-            {PROFILE_TIERS.map((tier) => (
-              <div key={tier} className="flex items-start gap-2">
-                {/* `Width(Size.Fraction(0.65f))` against the effort select's `0.35f`, expressed as
+            <div className="space-y-3">
+              {PROFILE_TIERS.map((tier) => (
+                <div key={tier} className="flex items-start gap-2">
+                  {/* `Width(Size.Fraction(0.65f))` against the effort select's `0.35f`, expressed as
                     grow weights over a zero basis rather than as percentage bases.
                     `basis-[65%] + basis-[35%]` is exactly 100% of the line before the `gap-2`
                     between them is counted, so on a wrapping row the pair never fit and the effort
@@ -944,97 +893,98 @@ export const CodingAgentSection: React.FC<{
                     Aligned at the *start*, not the end: both columns open with the same `text-xs`
                     label above the same `h-9` control, so aligning tops lines the labels and the
                     selects up. */}
-                <div
-                  className={
-                    effortEnabled ? "min-w-0 grow-[65] basis-0" : "min-w-0 grow basis-full"
-                  }
-                >
-                  {isCustomMode ? (
-                    <TextField
-                      id={`profile-model-${tier}`}
-                      label={tierLabel(t, tier)}
-                      value={profiles[tier].model === DEFAULT_VALUE ? "" : profiles[tier].model}
-                      placeholder={defaults[tier].model || DEFAULT_VALUE}
-                      onChange={(value) =>
-                        setProfiles((prev) => ({
-                          ...prev,
-                          [tier]: {
-                            ...prev[tier],
-                            model: value.trim() === "" ? DEFAULT_VALUE : value,
-                          },
-                        }))
-                      }
-                    />
-                  ) : (
-                    <NativeSelectField
-                      id={`profile-model-${tier}`}
-                      label={tierLabel(t, tier)}
-                      /* The resolved model rather than the sentinel: a select shows a model or it shows
+                  <div
+                    className={
+                      effortEnabled ? "min-w-0 grow-[65] basis-0" : "min-w-0 grow basis-full"
+                    }
+                  >
+                    {isCustomMode ? (
+                      <TextField
+                        id={`profile-model-${tier}`}
+                        label={tierLabel(t, tier)}
+                        value={profiles[tier].model === DEFAULT_VALUE ? "" : profiles[tier].model}
+                        placeholder={defaults[tier].model || DEFAULT_VALUE}
+                        onChange={(value) =>
+                          setProfiles((prev) => ({
+                            ...prev,
+                            [tier]: {
+                              ...prev[tier],
+                              model: value.trim() === "" ? DEFAULT_VALUE : value,
+                            },
+                          }))
+                        }
+                      />
+                    ) : (
+                      <NativeSelectField
+                        id={`profile-model-${tier}`}
+                        label={tierLabel(t, tier)}
+                        /* The resolved model rather than the sentinel: a select shows a model or it shows
                          nothing sensible. */
-                      value={shownTierModel(tier)}
-                      options={modelOptions}
-                      onChange={(value) =>
-                        setProfiles((prev) => ({
-                          ...prev,
-                          [tier]: { ...prev[tier], model: value },
-                        }))
-                      }
-                    />
-                  )}
-                </div>
-                {/* No effort column at all when the CLI takes no effort argument, which is V1's own
+                        value={shownTierModel(tier)}
+                        options={modelOptions}
+                        onChange={(value) =>
+                          setProfiles((prev) => ({
+                            ...prev,
+                            [tier]: { ...prev[tier], model: value },
+                          }))
+                        }
+                      />
+                    )}
+                  </div>
+                  {/* No effort column at all when the CLI takes no effort argument, which is V1's own
                     branch rather than a disabled control that would still look settable. Its options
                     are `GetEffortOptions(<this row's model>)`, so they follow the select beside them. */}
-                {effortEnabled && (
-                  <div className="min-w-0 grow-[35] basis-0">
-                    <NativeSelectField
-                      id={`profile-effort-${tier}`}
-                      label={t("profiles.effort")}
-                      value={profiles[tier].effort}
-                      options={effortOptionsFor(shownTierModel(tier))}
-                      onChange={(value) =>
-                        setProfiles((prev) => ({
-                          ...prev,
-                          [tier]: { ...prev[tier], effort: value },
-                        }))
-                      }
-                    />
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </SubSection>
+                  {effortEnabled && (
+                    <div className="min-w-0 grow-[35] basis-0">
+                      <NativeSelectField
+                        id={`profile-effort-${tier}`}
+                        label={t("profiles.effort")}
+                        value={profiles[tier].effort}
+                        options={effortOptionsFor(shownTierModel(tier))}
+                        onChange={(value) =>
+                          setProfiles((prev) => ({
+                            ...prev,
+                            [tier]: { ...prev[tier], effort: value },
+                          }))
+                        }
+                      />
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </SettingsDisclosure>
 
-        {/* `AgentConfig.arguments` and `AgentConfig.environmentVariables`: both are read by
+          {/* `AgentConfig.arguments` and `AgentConfig.environmentVariables`: both are read by
             `resolve_agent_config` for every launch and have no editor at all in V1, which leaves them
             hand-editable in config.yaml only. */}
-        <SubSection title={t("environment.title")} testId="agent-environment-block">
-          <div className="space-y-3">
-            <div className="space-y-1">
-              <Label htmlFor="agent-arguments" className="text-xs font-medium text-foreground">
-                {t("environment.arguments.label")}
-              </Label>
-              <Input
-                id="agent-arguments"
-                value={agentArguments}
-                placeholder={t("environment.arguments.placeholder")}
-                onChange={(e) => setAgentArguments(e.target.value)}
+          <SettingsDisclosure title={t("environment.title")} testId="agent-environment-block">
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <Label htmlFor="agent-arguments" className="text-xs font-medium text-foreground">
+                  {t("environment.arguments.label")}
+                </Label>
+                <Input
+                  id="agent-arguments"
+                  value={agentArguments}
+                  placeholder={t("environment.arguments.placeholder")}
+                  onChange={(e) => setAgentArguments(e.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">{t("environment.arguments.hint")}</p>
+              </div>
+              <LinesField
+                id="agent-environment"
+                label={t("environment.variables.label")}
+                value={agentEnv}
+                placeholder={"ANTHROPIC_API_KEY=sk-..."}
+                hint={t("environment.variables.hint")}
+                onChange={setAgentEnv}
               />
-              <p className="text-xs text-muted-foreground">{t("environment.arguments.hint")}</p>
             </div>
-            <LinesField
-              id="agent-environment"
-              label={t("environment.variables.label")}
-              value={agentEnv}
-              placeholder={"ANTHROPIC_API_KEY=sk-..."}
-              hint={t("environment.variables.hint")}
-              onChange={setAgentEnv}
-            />
-          </div>
-        </SubSection>
+          </SettingsDisclosure>
 
-        <AgentHelpBlock card={card} hints={agentHints} />
+          <AgentHelpBlock card={card} hints={agentHints} />
+        </div>
 
         <SaveError message={error === null ? null : t("save.failed", { error })} />
 
@@ -1043,7 +993,7 @@ export const CodingAgentSection: React.FC<{
         {/* `Layout.Horizontal() | Test Agent | Save`, in that order. `type="button"` because this
             sits inside the settings form and a bare button in a form submits it - which would save
             the pane every time someone tested it. */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="outline"

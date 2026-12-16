@@ -11,13 +11,15 @@ import { describeBridgeError, type ServiceInfo, type TendrilConfig } from "../ty
 import { ModelCatalogCard } from "../components/ModelCatalogCard";
 import { ServiceSettingsView } from "../components/service";
 import { VaultSettingsView } from "./VaultSettingsView";
-import { ADD_PROJECT, EDIT_CONFIG, SettingsNavigation } from "./settings/SettingsNavigation";
+import { SettingsNavigation } from "./settings/SettingsNavigation";
 import {
   PROJECT_TAG_PREFIX,
   SettingsTag,
   projectIndexOf,
   projectTag,
-  settingsSections,
+  settingsGroups,
+  ADD_PROJECT,
+  EDIT_CONFIG,
 } from "./settings/sections";
 import {
   LinesField,
@@ -48,6 +50,7 @@ import { SidebarUsageSection } from "./settings/SidebarUsageSection";
 import { GitBranchSection } from "./settings/GitBranchSection";
 import { LevelsSection } from "./settings/LevelsSection";
 import { SecurityTunnelingSection } from "./settings/SecurityTunnelingSection";
+import { UpdatesSection } from "./settings/UpdatesSection";
 import { RemoteServerSection } from "./settings/RemoteServerSection";
 import { PhoneNotificationsSection } from "./settings/PhoneNotificationsSection";
 import { ApiKeysSection } from "./settings/ApiKeysSection";
@@ -474,13 +477,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   initialSection,
 }) => {
   const { t } = useTranslation("settings");
-  // `SettingsApp.Build`'s two pieces of navigation state: which row is selected, and whether the
-  // Projects row is expanded. `args?.Section ?? TagCodingAgent` is the initial selection.
-  const [selected, setSelected] = useState<string>(initialSection ?? SettingsTag.CodingAgent);
-  const [isProjectsExpanded, setIsProjectsExpanded] = useState<boolean>(
-    (initialSection ?? "") === SettingsTag.Projects ||
-      (initialSection ?? "").startsWith(PROJECT_TAG_PREFIX),
-  );
+  const [selected, setSelected] = useState<string>(initialSection ?? SettingsTag.Appearance);
   /** The "Add Project" sub-item. V1 opens `AddProjectDialog`; this area owns no dialog files. */
   const [isAddingProject, setIsAddingProject] = useState(false);
   /**
@@ -616,7 +613,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // `BetaHelper.IsBeta(tendrilArgs, config)`, minus the CLI flag V2 has no equivalent of. It gates
   // the Team Vault row, and V1's three per-project blocks.
   const isBeta = saved.beta;
-  const sections = React.useMemo(() => settingsSections(isBeta, t), [isBeta, t]);
+  const groups = React.useMemo(() => settingsGroups(isBeta, projects, t), [isBeta, projects, t]);
 
   const selectSection = (tag: string) => {
     setIsAddingProject(tag === ADD_PROJECT);
@@ -648,7 +645,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const created = await bridge.createProject({ name, repos });
     applyConfig(await bridge.getConfig());
     setCreatedProjectName(name);
-    setIsProjectsExpanded(true);
     // A remote was cloned into TENDRIL_HOME; the response is where the caller learns the path.
     return created?.repos?.map((repo) => repo.path) ?? repos;
   };
@@ -735,7 +731,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   /** Levels are part of how plans are written, so the old `levels` link opens Plans. */
   const plansSelected = selected === SettingsTag.Plans || selected === SettingsTag.Levels;
   const knownTags = new Set<string>([
-    ...sections.map((section) => section.tag),
+    ...groups.flatMap((group) => group.items.map((item) => item.tag)),
     SettingsTag.Tunnel,
     SettingsTag.Levels,
   ]);
@@ -764,14 +760,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   return (
     <div className="@container h-full min-h-0" data-testid="settings-view">
       <div className="flex h-full min-h-0 flex-col @3xl:flex-row">
-        <SettingsNavigation
-          sections={sections}
-          projects={projects}
-          active={active}
-          expanded={isProjectsExpanded}
-          onExpand={setIsProjectsExpanded}
-          onSelect={selectSection}
-        />
+        <SettingsNavigation groups={groups} active={active} onSelect={selectSection} />
         {isEditingConfig ? (
           // No scroller and no inset, unlike the two branches below: the editor is a
           // `PlanWorkspace`, which owns its own chrome and expects the whole pane. Wrapping it in
@@ -828,9 +817,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
               )}
 
-              {/* Row order follows `SettingsApp.Build`: Coding Agent, Plans, Appearance, Projects,
-                Team Vault (beta), Promptwares, Levels, Notifications, Security & Tunneling,
-                Advanced, then the "Open config.yaml" action row. */}
               {showCodingAgent && (
                 <>
                   <CodingAgentSection
@@ -839,9 +825,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     onSaveRaw={saveRawKey}
                   />
 
-                  <HarnessVisibilitySection config={config} onSaveRaw={saveRawKey} />
-
-                  <SidebarUsageSection config={config} onSaveRaw={saveRawKey} />
+                  <div className="divide-y divide-border">
+                    <HarnessVisibilitySection config={config} onSaveRaw={saveRawKey} />
+                    <SidebarUsageSection config={config} onSaveRaw={saveRawKey} />
+                  </div>
                 </>
               )}
 
@@ -997,6 +984,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <SecurityTunnelingSection />
                 </>
               )}
+
+              {on(SettingsTag.Updates) && <UpdatesSection />}
 
               {on(SettingsTag.ApiKeys) && <ApiKeysSection />}
 

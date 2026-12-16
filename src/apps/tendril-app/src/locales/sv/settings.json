@@ -23,7 +23,26 @@
     "models": "Modeller och roller",
     "telegram": "Telegram",
     "apiKeys": "API-nycklar",
+    "updates": "Uppdateringar",
     "system": "System"
+  },
+  "updates": {
+    "hint": "Utgåvor för den anslutna servern.",
+    "unavailable": "Starta servern med Tendrils versionshanterare för att hantera uppdateringar.",
+    "loading": "Kontrollerar servern…",
+    "failed": "Tjänsten svarar inte. Uppdatera för att kontrollera senaste bygget innan du försöker igen.",
+    "refresh": "Uppdatera",
+    "installed": "Installerat bygge",
+    "channel": "Kanal",
+    "provider": "Versionshantering",
+    "pending": "Väntar på fjärrgrenen. Kontrollera Git-åtkomst på byggservern.",
+    "build": "Testbygge",
+    "publish": "Bygg och publicera",
+    "confirm": "Publicera {{revision}} på {{channel}}? Anslutna enheter hämtar bygget och startar om när de är inaktiva.",
+    "accept": "Bekräfta publicering",
+    "cancel": "Avbryt",
+    "history": "Bygghistorik",
+    "empty": "Inga byggen ännu."
   },
   "nav": {
     "search": "Sök inställningar",
@@ -422,6 +441,8 @@
     "skipHooksHint": "Pushar plangrenar med --no-verify och HUSKY=0, så att en repo-hook som kör hela testsviten igen inte blockerar PR:en. Planens egna verifieringar har redan gått igenom. Påverkar bara pushen i Skapa PR: commits behåller sina hooks och dina egna pushar ändras inte."
   },
   "groups": {
+    "workflow": "Arbetsflöde",
+    "advanced": "Avancerat",
     "agents": "Agenter och modeller",
     "work": "Arbete",
     "reach": "Nå dig",

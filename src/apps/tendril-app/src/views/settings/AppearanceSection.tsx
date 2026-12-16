@@ -1,6 +1,6 @@
 import React from "react";
 import { applyThemePreset, THEME_PRESETS, getThemePreset } from "@ivy-interactive/components/theme";
-import { Badge, Button, Callout } from "@ivy-interactive/components/ui";
+import { Badge, Button } from "@ivy-interactive/components/ui";
 import { MessageCircle, PanelLeftClose, PanelLeftOpen, SwatchBook, Terminal } from "lucide-react";
 import { LOCALES, SITE_LOCALES } from "@ivy-interactive/components/i18n";
 import { useTranslation } from "../../i18n";
@@ -173,18 +173,10 @@ export const AppearanceSection: React.FC<{
   const active = getThemePreset(theme);
 
   return (
-    <SettingsSection
-      title={t("appearance.title")}
-      hint={t("appearance.hint")}
-      testId="appearance-card"
-    >
+    <SettingsSection title={t("appearance.title")} testId="appearance-card">
       <div className="@container space-y-4">
         <div className="divide-y divide-border border-y border-border [&>section]:grid [&>section]:gap-3 [&>section]:space-y-0 [&>section]:py-5 @xl:[&>section]:grid-cols-2 @xl:[&>section]:items-center @xl:[&>section]:gap-6">
-          <SubSection
-            title={t("appearance.theme.title")}
-            hint={t("appearance.theme.hint")}
-            testId="theme-preset-block"
-          >
+          <SubSection title={t("appearance.theme.title")} testId="theme-preset-block">
             <div className="max-w-120 space-y-2">
               <NativeSelectField
                 hideLabel
@@ -299,25 +291,16 @@ export const AppearanceSection: React.FC<{
         </div>
         <SaveError message={error} />
 
-        {/* The vault half of `VaultThemesDialog` (reading `themes/*.json`, committing one, applying a
-            vault theme by id) has no daemon route yet, so the dialog opens as the generator alone:
-            preview, export and import work; *Upload to Team Vault* is shown refused, with the reason.
-            Stated rather than hidden, for the reason `SecurityTunnelingSection` states its own gaps. */}
-        <Callout.Info data-testid="appearance-not-wired">
-          <div className="space-y-2 text-xs">
-            <p>{t("appearance.vaultThemesNote")}</p>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setIsThemeGeneratorOpen(true)}
-              data-testid="appearance-open-theme-generator"
-            >
-              <SwatchBook className="size-4" aria-hidden="true" />
-              {t("appearance.vaultThemes.openGenerator")}
-            </Button>
-          </div>
-        </Callout.Info>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => setIsThemeGeneratorOpen(true)}
+          data-testid="appearance-open-theme-generator"
+        >
+          <SwatchBook className="size-4" aria-hidden="true" />
+          {t("appearance.vaultThemes.openGenerator")}
+        </Button>
 
         {isThemeGeneratorOpen && (
           <React.Suspense fallback={null}>

@@ -23,7 +23,26 @@
     "models": "Modelle & Rollen",
     "telegram": "Telegram",
     "apiKeys": "API-Schlüssel",
+    "updates": "Updates",
     "system": "System"
+  },
+  "updates": {
+    "hint": "Releases für den verbundenen Server.",
+    "unavailable": "Starte den Server mit dem Tendril-Release-Launcher, um verwaltete Updates zu aktivieren.",
+    "loading": "Server wird geprüft…",
+    "failed": "Release-Dienst nicht erreichbar. Prüfe vor dem nächsten Versuch den letzten Build.",
+    "refresh": "Aktualisieren",
+    "installed": "Installierter Build",
+    "channel": "Kanal",
+    "provider": "Release-Verwaltung",
+    "pending": "Warte auf den Remote-Branch. Prüfe den Git-Zugriff auf dem Build-Server.",
+    "build": "Testbuild",
+    "publish": "Erstellen und veröffentlichen",
+    "confirm": "{{revision}} auf {{channel}} veröffentlichen? Abonnierte Geräte laden den Build herunter und starten im Leerlauf neu.",
+    "accept": "Veröffentlichung bestätigen",
+    "cancel": "Abbrechen",
+    "history": "Build-Verlauf",
+    "empty": "Noch keine Builds."
   },
   "nav": {
     "search": "Einstellungen suchen",
@@ -422,6 +441,8 @@
     "skipHooksHint": "Pusht Plan-Branches mit --no-verify und HUSKY=0, damit ein Repo-Hook, der die ganze Testsuite erneut ausführt, den PR nicht blockiert. Die Prüfungen des Plans sind bereits bestanden. Betrifft nur den Push von „PR erstellen“: Commits behalten ihre Hooks, deine eigenen Pushes bleiben unverändert."
   },
   "groups": {
+    "workflow": "Arbeitsablauf",
+    "advanced": "Erweitert",
     "agents": "Agenten und Modelle",
     "work": "Arbeit",
     "reach": "Benachrichtigung",

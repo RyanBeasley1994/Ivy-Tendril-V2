@@ -2,7 +2,7 @@ import React from "react";
 import { Label, Switch } from "@ivy-interactive/components/ui";
 import type { TendrilConfig } from "../../types/api";
 import { useTranslation } from "../../i18n";
-import { SaveError, SubSection } from "./fields";
+import { SaveError, SettingsDisclosure } from "./fields";
 import { CODING_AGENTS, HIDDEN_AGENTS_KEY, readHiddenAgents } from "./codingAgents";
 import { normalizeAgentName } from "./projectConfig";
 
@@ -36,7 +36,7 @@ export const HarnessVisibilitySection: React.FC<{
   };
 
   return (
-    <SubSection
+    <SettingsDisclosure
       title={t("harnesses.title")}
       hint={t("harnesses.hint")}
       count={CODING_AGENTS.length - hidden.filter((h) => h !== defaultAgent).length}
@@ -69,6 +69,6 @@ export const HarnessVisibilitySection: React.FC<{
         })}
       </div>
       <SaveError message={error} />
-    </SubSection>
+    </SettingsDisclosure>
   );
 };

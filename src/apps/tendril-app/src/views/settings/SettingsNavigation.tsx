@@ -1,199 +1,154 @@
-import React, { useState } from "react";
-import { FileText, Folder, Plus, Search } from "lucide-react";
+import { useState } from "react";
+import { ChevronDown, Search } from "lucide-react";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  SidebarListRowExpandable,
+  SidebarListRow,
+  SidebarListRowSubItem,
 } from "@ivy-interactive/components/ui";
 import { useTranslation } from "../../i18n";
-import { SidebarExpandableRow, SidebarRow, SidebarSubItem } from "./SidebarListRow";
-import { projectTag, type SettingsSection } from "./sections";
-import type { ProjectEntry } from "./projectConfig";
-
-export const ADD_PROJECT = "add-project";
-export const EDIT_CONFIG = "config.yaml";
+import { EDIT_CONFIG, type Destination, type SettingsGroup } from "./sections";
 
 interface Props {
-  sections: SettingsSection[];
-  projects: Pick<ProjectEntry, "name" | "color">[];
+  groups: SettingsGroup[];
   active: string;
-  expanded: boolean;
-  onExpand: (expanded: boolean) => void;
   onSelect: (tag: string) => void;
 }
 
-export function SettingsNavigation({
-  sections,
-  projects,
-  active,
-  expanded,
-  onExpand,
-  onSelect,
-}: Props) {
+export function SettingsNavigation({ groups, active, onSelect }: Props) {
   const { t } = useTranslation("settings");
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const current =
+    groups.find((group) => group.items.some((item) => item.tag === active)) ?? groups[0];
+  const page = current.items.find((item) => item.tag === active) ?? current;
+  const [expanded, setExpanded] = useState<string | null>(current.tag);
   const query = search.trim().toLocaleLowerCase();
   const matches = (text: string) => text.toLocaleLowerCase().includes(query);
-  const projectItems = [
-    ...projects.map(({ name, color }, index) => ({
-      tag: projectTag(index),
-      label: name,
-      color: color.trim() || "Slate",
-      icon: Folder,
-      testId: `settings-row-project-${index}`,
-    })),
-    {
-      tag: ADD_PROJECT,
-      label: t("nav.addProject"),
-      icon: Plus,
-      color: undefined,
-      testId: "settings-row-add-project",
-    },
-  ];
-  const config = { tag: EDIT_CONFIG, label: t("nav.openConfig"), icon: FileText };
-  const sectionMatches = (section: SettingsSection) =>
-    matches(section.label) || matches(section.group);
-  const visible = sections.filter(
-    (section) =>
-      sectionMatches(section) ||
-      (section.expandable && projectItems.some((item) => matches(item.label))),
+  const results = query
+    ? groups.flatMap((group) =>
+        matches(group.label) ? group.items : group.items.filter((item) => matches(item.label)),
+      )
+    : [];
+
+  function destination(item: Destination, nested: boolean) {
+    const Row = nested || item.color ? SidebarListRowSubItem : SidebarListRow;
+    return (
+      <Row
+        key={item.tag}
+        label={item.label}
+        icon={item.color ? undefined : item.icon}
+        color={item.color}
+        selected={active === item.tag}
+        className="min-h-9"
+        onClick={() => {
+          setExpanded(groups.find((group) => group.items.includes(item))?.tag ?? null);
+          setSearch("");
+          setMobileOpen(false);
+          onSelect(item.tag);
+        }}
+        testId={`settings-row-${item.tag === EDIT_CONFIG ? "open-config" : item.tag.replace(":", "-")}`}
+      />
+    );
+  }
+
+  const menu = (
+    <nav
+      aria-label={t("nav.ariaLabel")}
+      data-testid="settings-sidebar"
+      className="flex min-h-0 flex-1 flex-col gap-3 p-3 [&_[data-selected=true]]:bg-primary/10 [&_[data-selected=true]]:font-semibold [&_[data-selected=true]>svg]:text-primary"
+    >
+      <label className="flex shrink-0 items-center gap-2 rounded-lg border border-border bg-background px-2.5 text-muted-foreground focus-within:ring-2 focus-within:ring-ring">
+        <Search className="size-4 shrink-0" aria-hidden />
+        <input
+          type="search"
+          aria-label={t("nav.search")}
+          placeholder={t("nav.search")}
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && search) {
+              event.stopPropagation();
+              setSearch("");
+            }
+          }}
+          className="h-9 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
+        />
+      </label>
+      <div className="min-h-0 space-y-1 overflow-y-auto p-0.5">
+        {query ? (
+          results.length ? (
+            results.map((item) => destination(item, false))
+          ) : (
+            <p role="status" className="px-2 py-3 text-sm text-muted-foreground">
+              {t("nav.noResults")}
+            </p>
+          )
+        ) : (
+          groups.map((group) => {
+            if (group.items.length === 1 && group.tag === group.items[0].tag)
+              return destination(group.items[0], false);
+            const open = expanded === group.tag;
+            return (
+              <div key={group.tag}>
+                <SidebarListRowExpandable
+                  label={group.label}
+                  icon={group.icon}
+                  selected={!open && current.tag === group.tag}
+                  expanded={open}
+                  testId={`settings-row-${group.tag}`}
+                  className="min-h-9"
+                  onClick={() => setExpanded(open ? null : group.tag)}
+                />
+                {open && (
+                  <div className="ml-4 border-l border-border">
+                    {group.items.map((item) => destination(item, true))}
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+    </nav>
   );
-  const showConfig = matches(config.label);
-  const select = (tag: string) => {
-    if (projectItems.some((item) => item.tag === tag)) onExpand(true);
-    setSearch("");
-    onSelect(tag);
-  };
-  const mobileItems = [
-    ...sections.flatMap<{ tag: string; label: string; icon: SettingsSection["icon"] }>((section) =>
-      section.expandable ? projectItems : [section],
-    ),
-    config,
-  ];
 
   return (
     <>
       <aside className="hidden w-56 shrink-0 flex-col border-r border-border bg-muted/30 @3xl:flex">
-        <div className="px-3 pt-4 pb-2">
-          <label className="flex items-center gap-2 rounded-lg border border-border bg-background px-2.5 text-muted-foreground focus-within:ring-2 focus-within:ring-ring">
-            <Search className="size-4 shrink-0" aria-hidden />
-            <input
-              type="search"
-              aria-label={t("nav.search")}
-              placeholder={t("nav.search")}
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && search) {
-                  event.stopPropagation();
-                  setSearch("");
-                }
-              }}
-              className="h-9 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
-            />
-          </label>
-        </div>
-        <nav
-          aria-label={t("nav.ariaLabel")}
-          role="tablist"
-          aria-orientation="vertical"
-          data-testid="settings-sidebar"
-          className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 [&_[aria-selected=true]]:bg-primary/10 [&_[aria-selected=true]]:font-semibold [&_[aria-selected=true]>svg]:text-primary"
-        >
-          {!visible.length && !showConfig && (
-            <p role="status" className="p-3 text-sm text-muted-foreground">
-              {t("nav.noResults")}
-            </p>
-          )}
-          {visible.map((section, index) => {
-            const children = sectionMatches(section)
-              ? projectItems
-              : projectItems.filter((item) => matches(item.label));
-            const open = expanded || !!query;
-            return (
-              <React.Fragment key={section.tag}>
-                {section.group !== visible[index - 1]?.group && (
-                  <div
-                    className="px-2.5 pb-1 pt-4 text-xs font-semibold text-muted-foreground first:pt-2"
-                    data-testid="settings-group"
-                  >
-                    {section.group}
-                  </div>
-                )}
-                {section.expandable ? (
-                  <>
-                    <SidebarExpandableRow
-                      icon={section.icon}
-                      label={section.label}
-                      expanded={open}
-                      selected={!open && projectItems.some((item) => item.tag === active)}
-                      onClick={() => {
-                        if (query || (!open && !projectItems.some((item) => item.tag === active)))
-                          select(children[0].tag);
-                        else onExpand(!open);
-                      }}
-                      testId="settings-row-projects"
-                    />
-                    {open &&
-                      children.map((item) => (
-                        <SidebarSubItem
-                          key={item.tag}
-                          label={item.label}
-                          color={item.color}
-                          icon={item.color ? undefined : Plus}
-                          selected={active === item.tag}
-                          onClick={() => select(item.tag)}
-                          testId={item.testId}
-                        />
-                      ))}
-                  </>
-                ) : (
-                  <SidebarRow
-                    icon={section.icon}
-                    label={section.label}
-                    selected={active === section.tag}
-                    onClick={() => select(section.tag)}
-                    testId={`settings-row-${section.tag}`}
-                  />
-                )}
-              </React.Fragment>
-            );
-          })}
-          {showConfig && (
-            <div className="mt-3 border-t border-border pt-2">
-              <SidebarRow
-                icon={config.icon}
-                label={config.label}
-                selected={active === config.tag}
-                onClick={() => select(config.tag)}
-                testId="settings-row-open-config"
-              />
-            </div>
-          )}
-        </nav>
+        {menu}
       </aside>
-      <div className="shrink-0 border-b border-border bg-muted/30 p-3 @3xl:hidden">
-        <Select value={active} onValueChange={select}>
-          <SelectTrigger
-            aria-label={t("nav.mobilePickerLabel")}
-            data-testid="settings-mobile-picker"
-            className="w-full min-w-0"
+      <div className="shrink-0 border-b border-border p-3 @3xl:hidden">
+        <Popover
+          open={mobileOpen}
+          onOpenChange={(open) => {
+            setMobileOpen(open);
+            setSearch("");
+            setExpanded(current.tag);
+          }}
+        >
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              data-testid="settings-mobile-picker"
+              aria-label={`${t("nav.mobilePickerLabel")}: ${page.label}`}
+              className="flex w-full items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-medium"
+            >
+              <page.icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="truncate">{page.label}</span>
+              <ChevronDown className="ml-auto size-4 shrink-0" aria-hidden />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="start"
+            onOpenAutoFocus={(event) => event.preventDefault()}
+            className="flex max-h-[min(75dvh,var(--radix-popover-content-available-height))] w-[var(--radix-popover-trigger-width)] flex-col p-0"
           >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {mobileItems.map((item) => (
-              <SelectItem key={item.tag} value={item.tag}>
-                <span className="flex min-w-0 items-center gap-2">
-                  <item.icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                  <span className="max-w-[65vw] truncate">{item.label}</span>
-                </span>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+            {menu}
+          </PopoverContent>
+        </Popover>
       </div>
     </>
   );

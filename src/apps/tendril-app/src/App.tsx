@@ -1,3 +1,4 @@
+import { useManagedUpdate } from "./hooks/useManagedUpdate";
 import { installWakeWord } from "./state/wakeWord";
 import { isMissionPlan, useMilestonePlanIds, useMissionPlanIds } from "./state/missionPlans";
 import { PRODUCT_NAME } from "./branding";
@@ -219,6 +220,7 @@ const selectArgField = (args: unknown, field: string): string | undefined => {
 };
 
 export const App: React.FC = () => {
+  useManagedUpdate();
   const { t } = useTranslation("common");
   const [uiState, setUiState] = useState<UiState>(uiStore.getState());
   const [plansState, setPlansState] = useState(plansStore.getState());

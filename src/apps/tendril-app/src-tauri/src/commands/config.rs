@@ -188,6 +188,13 @@ pub async fn cmd_get_version_info() -> Result<VersionInfoDto, BridgeError> {
 }
 
 #[tauri::command]
+pub async fn cmd_releases(
+    build: Option<serde_json::Value>,
+) -> Result<serde_json::Value, BridgeError> {
+    get_client_from_master()?.releases(build).await
+}
+
+#[tauri::command]
 pub async fn cmd_check_version_now() -> Result<VersionInfoDto, BridgeError> {
     get_client_from_master()?.check_version_now().await
 }

@@ -85,6 +85,10 @@ tendril --help     # every subcommand
 To use it from the desktop app on another machine, set a password on the server, then enter its
 address under **Settings → Remote Server**.
 
+### Managed updates
+
+To build a release from **Settings → Advanced → Updates** and have enrolled machines install it when idle, follow the [coding-env provider and client setup](tools/releases/README.md).
+
 ### Tests
 
 ```bash

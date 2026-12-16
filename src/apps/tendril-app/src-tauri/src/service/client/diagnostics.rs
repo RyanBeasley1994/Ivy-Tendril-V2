@@ -35,6 +35,25 @@ impl TendrilClient {
         Ok(resp.json().await?)
     }
 
+    pub async fn releases(
+        &self,
+        build: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, BridgeError> {
+        let url = format!("{}/api/releases", self.base_url);
+        let request = match build {
+            Some(body) => self.client.post(url).json(&body),
+            None => self.client.get(url),
+        };
+        let response = request.headers(self.headers()).send().await?;
+        if !response.status().is_success() {
+            return Err(BridgeError::new(
+                "RELEASE_FAILED",
+                format!("Release request failed ({})", response.status()),
+            ));
+        }
+        Ok(response.json().await?)
+    }
+
     pub async fn get_version_info(&self) -> Result<VersionInfoDto, BridgeError> {
         let url = format!("{}/api/version", self.base_url);
         let resp = self.client.get(&url).headers(self.headers()).send().await?;

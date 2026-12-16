@@ -1,7 +1,7 @@
 {
   "section": {
     "title": "Coding Agent",
-    "hint": "Forge connects to your configured AI coding agent or bundled open source engines like OpenCode.",
+    "hint": "Choose the default agent for new work.",
     "unknownAgent": "Unknown coding agent '{{value}}'. Valid agents: {{agents}}"
   },
   "byo": {
@@ -40,7 +40,7 @@
     "staleServer": "This server does not support reading Kimi models yet. Update the Tendril server you are connected to."
   },
   "profiles": {
-    "title": "Profile Models",
+    "title": "Model profiles",
     "hint": {
       "custom": "Specify custom model names and effort level to use for each profile.",
       "discovered": "Select models from your endpoint for each profile level.",
@@ -64,7 +64,7 @@
     }
   },
   "environment": {
-    "title": "Extra Arguments & Environment",
+    "title": "Arguments & environment",
     "arguments": {
       "label": "Extra Arguments",
       "placeholder": "e.g. --verbose",
@@ -141,7 +141,7 @@
     "justNow": "just now"
   },
   "harnesses": {
-    "title": "Harnesses in pickers",
+    "title": "Visible agents",
     "hint": "Choose which coding agents appear when you create a plan or pick a mission's agents. The default agent always shows.",
     "default": "Default"
   },

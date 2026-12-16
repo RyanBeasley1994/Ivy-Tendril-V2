@@ -11,6 +11,7 @@ pub mod costs;
 pub mod dashboard;
 pub mod filesystem;
 pub mod forward;
+pub mod releases;
 pub mod health;
 pub mod inbox;
 pub mod jobs;
@@ -587,6 +588,8 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             get(config::get_config_text_handler).put(config::put_config_text_handler),
         )
         // Version check
+        .route("/api/releases", get(releases::status).post(releases::start))
+        .route("/api/releases/idle", get(releases::idle))
         .route("/api/version", get(health::get_version_handler))
         .route(
             "/api/version/check",

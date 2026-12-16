@@ -1,11 +1,14 @@
 import {
   Activity,
+  Download,
   Bell,
   Bot,
   Cog,
   Cpu,
   Feather,
   Folder,
+  FileText,
+  Plus,
   FolderGit2,
   GitBranch,
   KeyRound,
@@ -14,7 +17,8 @@ import {
   Sun,
   Wand,
 } from "lucide-react";
-import type React from "react";
+import type { SidebarListRowIcon } from "@ivy-interactive/components/ui";
+import type { ProjectEntry } from "./projectConfig";
 import type { TFunction } from "../../i18n";
 
 /**
@@ -42,6 +46,7 @@ export const SettingsTag = {
   ApiKeys: "api-keys",
   /** The daemon itself: its connection, its service and its config file. */
   System: "system",
+  Updates: "updates",
 } as const;
 
 export type SettingsTagValue = (typeof SettingsTag)[keyof typeof SettingsTag];
@@ -61,62 +66,86 @@ export const projectIndexOf = (tag: string): number | null => {
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
 };
 
-export interface SettingsSection {
+export const ADD_PROJECT = "add-project";
+export const EDIT_CONFIG = "config.yaml";
+
+export interface Destination {
+  tag: string;
   label: string;
-  tag: SettingsTagValue;
-  icon: React.ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
-  /** `Projects` is the one expandable row, with a sub-item per project plus "Add Project". */
-  expandable?: boolean;
-  /** The heading this row sits under in the sidebar. */
-  group: string;
+  icon: SidebarListRowIcon;
+  color?: string;
 }
 
-/**
- * The settings pages, grouped by what they are for rather than in the order they were added:
- *
- * - **Agents and models**: the coding agents installed, which one each role runs on, and the workflow
- *   agents that run on them.
- * - **Work**: the projects, how plans are written and sized, branches, and the team vault.
- * - **Reaching you**: how the daemon gets your attention, and how you answer from your phone.
- * - **Access**: who and what may reach the daemon from outside.
- * - **This app**: how it looks, its limits, and the daemon underneath.
- *
- * Each page holds one concern. The tags are deep links (`settings:<tag>`), so the ones that existed
- * keep their spelling; `levels` now opens Plans, which is where levels live, and `tunnel` still opens
- * remote access.
- *
- * `sections` also drives the mobile picker, which is why one list produces both presentations. The
- * labels are translated with the `t` it is handed, so the list is rebuilt when the language changes.
- */
-export function settingsSections(isBeta: boolean, t: TFunction<"settings">): SettingsSection[] {
-  const agents = t("groups.agents");
-  const work = t("groups.work");
-  const reach = t("groups.reach");
-  const access = t("groups.access");
-  const app = t("groups.app");
+export interface SettingsGroup extends Destination {
+  items: Destination[];
+}
+
+/** Keep stable destination tags even when a group moves or changes its translated name. */
+export function settingsGroups(
+  isBeta: boolean,
+  projects: Pick<ProjectEntry, "name" | "color">[],
+  t: TFunction<"settings">,
+): SettingsGroup[] {
+  const appearance = { tag: SettingsTag.Appearance, label: t("sections.appearance"), icon: Sun };
   return [
-    { label: t("sections.codingAgent"), tag: SettingsTag.CodingAgent, icon: Bot, group: agents },
-    { label: t("sections.models"), tag: SettingsTag.Models, icon: Cpu, group: agents },
-    // "Workflow Agents" rather than plain "Agents": the row above is the external CLI a workflow
-    // agent *runs on*, and two rows both reading "Agent" would be two things under one word.
-    { label: t("sections.promptwares"), tag: SettingsTag.Promptwares, icon: Wand, group: agents },
-
-    { label: t("sections.projects"), tag: SettingsTag.Projects, icon: Folder, expandable: true, group: work },
-    { label: t("sections.plans"), tag: SettingsTag.Plans, icon: Feather, group: work },
-    { label: t("sections.git"), tag: SettingsTag.Git, icon: GitBranch, group: work },
-    // The vault row is gated, not always present.
-    ...(isBeta
-      ? [{ label: t("sections.vault"), tag: SettingsTag.Vault, icon: FolderGit2, group: work } as SettingsSection]
-      : []),
-
-    { label: t("sections.notifications"), tag: SettingsTag.Notifications, icon: Bell, group: reach },
-    { label: t("sections.telegram"), tag: SettingsTag.Telegram, icon: Send, group: reach },
-
-    { label: t("sections.security"), tag: SettingsTag.Security, icon: Lock, group: access },
-    { label: t("sections.apiKeys"), tag: SettingsTag.ApiKeys, icon: KeyRound, group: access },
-
-    { label: t("sections.appearance"), tag: SettingsTag.Appearance, icon: Sun, group: app },
-    { label: t("sections.advanced"), tag: SettingsTag.Advanced, icon: Cog, group: app },
-    { label: t("sections.system"), tag: SettingsTag.System, icon: Activity, group: app },
+    { ...appearance, items: [appearance] },
+    {
+      tag: "agents",
+      label: t("groups.agents"),
+      icon: Bot,
+      items: [
+        { tag: SettingsTag.CodingAgent, label: t("sections.codingAgent"), icon: Bot },
+        { tag: SettingsTag.Models, label: t("sections.models"), icon: Cpu },
+        { tag: SettingsTag.Promptwares, label: t("sections.promptwares"), icon: Wand },
+      ],
+    },
+    {
+      tag: SettingsTag.Projects,
+      label: t("sections.projects"),
+      icon: Folder,
+      items: [
+        ...projects.map(({ name, color }, index) => ({
+          tag: projectTag(index),
+          label: name,
+          icon: Folder,
+          color: color.trim() || "Slate",
+        })),
+        { tag: ADD_PROJECT, label: t("nav.addProject"), icon: Plus },
+      ],
+    },
+    {
+      tag: "workflow",
+      label: t("groups.workflow"),
+      icon: GitBranch,
+      items: [
+        { tag: SettingsTag.Plans, label: t("sections.plans"), icon: Feather },
+        { tag: SettingsTag.Git, label: t("sections.git"), icon: GitBranch },
+        ...(isBeta
+          ? [{ tag: SettingsTag.Vault, label: t("sections.vault"), icon: FolderGit2 }]
+          : []),
+      ],
+    },
+    {
+      tag: "alerts",
+      label: t("sections.notifications"),
+      icon: Bell,
+      items: [
+        { tag: SettingsTag.Notifications, label: t("notifications.title"), icon: Bell },
+        { tag: SettingsTag.Telegram, label: t("sections.telegram"), icon: Send },
+      ],
+    },
+    {
+      tag: "advanced-tools",
+      label: t("groups.advanced"),
+      icon: Cog,
+      items: [
+        { tag: SettingsTag.Advanced, label: t("sections.advanced"), icon: Cog },
+        { tag: SettingsTag.Security, label: t("sections.security"), icon: Lock },
+        { tag: SettingsTag.ApiKeys, label: t("sections.apiKeys"), icon: KeyRound },
+        { tag: SettingsTag.Updates, label: t("sections.updates"), icon: Download },
+        { tag: SettingsTag.System, label: t("sections.system"), icon: Activity },
+        { tag: EDIT_CONFIG, label: t("nav.openConfig"), icon: FileText },
+      ],
+    },
   ];
 }

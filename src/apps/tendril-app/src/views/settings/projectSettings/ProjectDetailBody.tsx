@@ -22,6 +22,7 @@ import {
   SETTINGS_CONTAINER,
   SaveError,
   SelectField,
+  SettingsDisclosure,
   SubSection,
 } from "../fields";
 import { type RemovalRequest, useRemovalConfirm } from "../useRemovalConfirm";
@@ -576,7 +577,7 @@ export const ProjectDetailBody: React.FC<ProjectSettingsViewProps> = ({
             id="project-context"
             label={t("basic.context.label")}
             value={basic.context}
-            rows="tall"
+            rows={project.context.length > 240 ? "tall" : "short"}
             placeholder={t("basic.context.placeholder")}
             onChange={(value) => setBasic((prev) => ({ ...prev, context: value }))}
           />
@@ -1233,7 +1234,7 @@ export const ProjectDetailBody: React.FC<ProjectSettingsViewProps> = ({
           Remove is listed first and is the outline button: it is the one that is almost always
           meant, and the destructive fill is reserved for the one that is not. */}
       {tab === "general" && (<>
-      <SubSection title={t("dangerZone.title")} testId="project-danger-zone">
+      <SettingsDisclosure title={t("dangerZone.title")} testId="project-danger-zone">
         <div className="space-y-4">
           <div className="space-y-2">
             <Button
@@ -1260,7 +1261,7 @@ export const ProjectDetailBody: React.FC<ProjectSettingsViewProps> = ({
             </p>
           </div>
         </div>
-      </SubSection>
+      </SettingsDisclosure>
       </>)}
 
       <RemoveProjectDialog

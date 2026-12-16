@@ -23,7 +23,26 @@
     "models": "Modelos e funções",
     "telegram": "Telegram",
     "apiKeys": "Chaves de API",
+    "updates": "Atualizações",
     "system": "Sistema"
+  },
+  "updates": {
+    "hint": "Versões do servidor conectado.",
+    "unavailable": "Inicie o servidor com o inicializador de versões do Tendril para gerenciar as atualizações.",
+    "loading": "Verificando servidor…",
+    "failed": "Serviço indisponível. Atualize para verificar a última compilação antes de tentar novamente.",
+    "refresh": "Atualizar",
+    "installed": "Compilação instalada",
+    "channel": "Canal",
+    "provider": "Gerenciar versões",
+    "pending": "Aguardando a ramificação remota. Verifique o acesso ao Git no servidor.",
+    "build": "Compilação de teste",
+    "publish": "Compilar e publicar",
+    "confirm": "Publicar {{revision}} em {{channel}}? Os dispositivos inscritos baixarão esta versão e reiniciarão quando ociosos.",
+    "accept": "Confirmar publicação",
+    "cancel": "Cancelar",
+    "history": "Histórico de compilações",
+    "empty": "Nenhuma compilação."
   },
   "nav": {
     "search": "Buscar configurações",
@@ -424,6 +443,8 @@
     "skipHooksHint": "Envia as branches dos planos com --no-verify e HUSKY=0, para que um hook do repositório que roda toda a suíte de testes de novo não bloqueie o PR. As verificações do plano já passaram. Afeta só o push de Criar PR: os commits mantêm seus hooks e seus próprios pushes não mudam."
   },
   "groups": {
+    "workflow": "Fluxo de trabalho",
+    "advanced": "Avançado",
     "agents": "Agentes e modelos",
     "work": "Trabalho",
     "reach": "Como avisar você",

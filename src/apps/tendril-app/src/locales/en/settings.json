@@ -23,7 +23,26 @@
     "models": "Models & roles",
     "apiKeys": "API keys",
     "telegram": "Telegram",
+    "updates": "Updates",
     "system": "System"
+  },
+  "updates": {
+    "hint": "Release settings for the connected server.",
+    "unavailable": "This server has no update supervisor. Start it with the Tendril release launcher to enable managed updates.",
+    "loading": "Checking server…",
+    "failed": "Could not contact the release service. Refresh to check the latest build before retrying.",
+    "refresh": "Refresh",
+    "installed": "Installed build",
+    "channel": "Channel",
+    "provider": "Release management",
+    "pending": "Waiting for the remote branch. Check Git access on the build server.",
+    "build": "Test build",
+    "publish": "Build & release",
+    "confirm": "Publish {{revision}} to {{channel}}? Subscribed devices will download this build and restart when idle.",
+    "accept": "Confirm release",
+    "cancel": "Cancel",
+    "history": "Build history",
+    "empty": "No builds yet."
   },
   "nav": {
     "search": "Search settings",
@@ -55,7 +74,7 @@
     "hint": "Share and synchronize Forge projects, custom skills, MCP servers, and security rules across your team via a versioned Git repository."
   },
   "notifications": {
-    "title": "Notifications",
+    "title": "Desktop & phone",
     "hint": "Configure how Forge notifies you about job completions, failures, and other events.",
     "desktopLabel": "Enable Desktop Notifications",
     "saved": "Notification settings saved"
@@ -135,7 +154,7 @@
   "appearance": {
     "language": {
       "title": "Language",
-      "hint": "Choose the language Forge uses. System default follows your operating system.",
+      "hint": "System default follows your device language.",
       "label": "Language",
       "system": "System default",
       "saved": "Language set to {{language}}",
@@ -162,7 +181,7 @@
     },
     "sidebar": {
       "title": "Main Sidebar",
-      "hint": "Choose the default state for the main sidebar for new client sessions.",
+      "hint": "When opening Forge",
       "expanded": "Expanded",
       "collapsed": "Collapsed",
       "saved_expanded": "Sidebar set to expanded by default",
@@ -170,7 +189,7 @@
     },
     "chatMode": {
       "title": "Chat",
-      "hint": "Choose how the Chat button talks to your coding agent: the chat view, or the agent's own terminal.",
+      "hint": "Where new chats open",
       "chat": "Chat",
       "terminal": "Terminal",
       "saved_chat": "Chat opens as chat",
@@ -465,7 +484,9 @@
     "revoke": "Revoke key"
   },
   "groups": {
-    "agents": "Agents and models",
+    "workflow": "Workflow",
+    "advanced": "Advanced",
+    "agents": "Agents",
     "work": "Work",
     "reach": "Reaching you",
     "access": "Access",

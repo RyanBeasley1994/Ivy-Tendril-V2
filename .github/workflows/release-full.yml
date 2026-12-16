@@ -1,4 +1,5 @@
 name: Full Release
+run-name: ${{ inputs.fleet && format('Fleet {0}', inputs.fleet) || 'Full Release' }}
 
 on:
   workflow_dispatch:
@@ -7,6 +8,10 @@ on:
         description: 'Release version (e.g. 0.1.0)'
         type: string
         required: true
+      fleet:
+        description: 'Private fleet build request ID (desktop artifacts only, no public release)'
+        type: string
+        required: false
       release-notes:
         description: 'Optional release notes (markdown)'
         type: string
@@ -29,6 +34,7 @@ concurrency:
 
 jobs:
   build-components:
+    if: inputs.fleet == ''
     name: Build Components
     runs-on: ubuntu-latest
     steps:
@@ -101,6 +107,7 @@ jobs:
         run: npm publish --provenance --access public
 
   build-cli:
+    if: inputs.fleet == ''
     name: Build CLI (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -218,6 +225,7 @@ jobs:
             ${{ env.CHECKSUM }}
 
   build-server:
+    if: inputs.fleet == ''
     name: Build Server (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -337,6 +345,8 @@ jobs:
             ${{ env.CHECKSUM }}
 
   build-desktop-app:
+    permissions:
+      contents: read
     name: Build App (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -344,16 +354,20 @@ jobs:
       matrix:
         include:
           # macos-latest is Apple Silicon, so an arm64-only matrix shipped no installer at all for
-          # an Intel Mac. macos-13 is the x86_64 runner; the two produce distinct `platform` names
+          # an Intel Mac. macos-15-intel is the x86_64 runner; the two produce distinct `platform` names
           # so their artifacts do not collide on upload.
           - os: macos-latest
             platform: macos-arm64
-          - os: macos-13
+            fleet_target: darwin-arm64
+          - os: macos-15-intel
             platform: macos-x64
+            fleet_target: darwin-x64
           - os: windows-latest
             platform: windows
+            fleet_target: win32-x64
           - os: ubuntu-latest
             platform: linux
+            fleet_target: linux-x64
 
     defaults:
       run:
@@ -445,7 +459,32 @@ jobs:
       - name: Build Tauri desktop app
         run: pnpm --filter @ivy-interactive/tendril-app exec tauri build
 
+      - name: Package managed desktop
+        if: inputs.fleet != ''
+        env:
+          TARGET: ${{ matrix.fleet_target }}
+        run: |
+          mkdir portable
+          case "$TARGET" in
+            darwin-*)
+              cp -R target/release/bundle/macos/Forge.app portable/
+              test -x portable/Forge.app/Contents/MacOS/tendril-app
+              ;;
+            linux-*) cp target/release/bundle/appimage/*.AppImage portable/Forge.AppImage ;;
+            win32-*) cp target/release/{tendril-app,tendril,opencode}.exe portable/ ;;
+          esac
+          tar -czf "$TARGET.tgz" -C portable .
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.fleet != ''
+        with:
+          name: fleet-${{ matrix.fleet_target }}
+          path: ${{ matrix.fleet_target }}.tgz
+          if-no-files-found: error
+          retention-days: 3
+
       - name: Collect bundle installers
+        if: inputs.fleet == ''
         run: |
           mkdir -p dist-bundles
           # Only the bundle roots that exist. The old form passed both to one `find` and swallowed
@@ -477,12 +516,14 @@ jobs:
           ls -la
 
       - name: Upload installer artifacts
+        if: inputs.fleet == ''
         uses: actions/upload-artifact@v4
         with:
           name: full-release-app-${{ matrix.platform }}
           path: dist-bundles/*
 
   build-extension:
+    if: inputs.fleet == ''
     name: Build Extension
     runs-on: ubuntu-latest
     steps:
@@ -548,6 +589,7 @@ jobs:
             src/extensions/vscode/*.vsix.sha256
 
   publish-full-release:
+    if: inputs.fleet == ''
     name: Publish Full Release
     needs: [build-components, build-cli, build-server, build-desktop-app, build-extension]
     runs-on: ubuntu-latest

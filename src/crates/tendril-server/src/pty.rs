@@ -306,6 +306,10 @@ pub fn session(id: &str) -> Option<Arc<PtySession>> {
     lock(&SESSIONS).get(id).cloned()
 }
 
+pub(crate) fn has_sessions() -> bool {
+    !lock(&SESSIONS).is_empty()
+}
+
 fn forget_session(id: &str) {
     lock(&SESSIONS).remove(id);
 }

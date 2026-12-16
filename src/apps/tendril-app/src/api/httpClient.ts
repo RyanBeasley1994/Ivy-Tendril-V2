@@ -1,3 +1,4 @@
+import type { BuildRequest, ReleaseStatus } from "./releases";
 import { parse as parseYaml } from "yaml";
 import type {
   AddedProjectRepo,
@@ -1077,6 +1078,13 @@ export const httpClient: TendrilClient = {
       code: "REFRESH_MODELS_FAILED",
       action: "refresh the model catalog",
     });
+  },
+
+  async releases(this: void, build?: BuildRequest): Promise<ReleaseStatus | null> {
+    const options = { code: "RELEASE_FAILED", action: "contact release service" };
+    return build
+      ? sendJson<ReleaseStatus>("/api/releases", { ...options, method: "POST", body: build })
+      : getJson<ReleaseStatus | null>("/api/releases", options);
   },
 
   async getVersionInfo(this: void): Promise<VersionInfo> {

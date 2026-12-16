@@ -1,5 +1,5 @@
 import React from "react";
-import { Check } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import {
   Input,
   Label,
@@ -80,9 +80,47 @@ export const SubSection: React.FC<{
   </section>
 );
 
+/** Keep the controls mounted so collapsing a group preserves unsaved values. */
+export function SettingsDisclosure({
+  title,
+  hint,
+  count,
+  testId,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  count?: number;
+  testId: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <details data-testid={testId} className="group/disclosure min-w-0">
+      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md py-2 text-sm font-medium hover:text-primary [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          aria-hidden
+          className="size-4 text-muted-foreground group-open/disclosure:rotate-90"
+        />
+        {title}
+        {count !== undefined && (
+          <span className="ml-auto text-xs text-muted-foreground">{count}</span>
+        )}
+      </summary>
+      <div className="space-y-3 pb-3 pt-1">
+        {hint && <p className="text-xs leading-relaxed text-muted-foreground">{hint}</p>}
+        {children}
+      </div>
+    </details>
+  );
+}
+
 /** V1 reports a failed save as destructive body text under the fields, not as a toast. */
 export const SaveError: React.FC<{ message: string | null }> = ({ message }) =>
-  message ? <p role="alert" className="text-sm text-destructive">{message}</p> : null;
+  message ? (
+    <p role="alert" className="text-sm text-destructive">
+      {message}
+    </p>
+  ) : null;
 
 /** A number field with V1's `Min`/`Max` bounds and its `Suffix` unit. */
 export const NumberField: React.FC<{

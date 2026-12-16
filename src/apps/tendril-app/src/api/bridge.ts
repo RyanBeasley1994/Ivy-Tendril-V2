@@ -1,3 +1,4 @@
+import type { BuildRequest, ReleaseStatus } from "./releases";
 import { invoke } from "@tauri-apps/api/core";
 import {
   decodeBase64,
@@ -1019,6 +1020,10 @@ export const tauriClient = {
 
   async refreshModels(this: void): Promise<ModelCatalogStatus> {
     return invoke<ModelCatalogStatus>("cmd_refresh_models");
+  },
+
+  async releases(this: void, build?: BuildRequest): Promise<ReleaseStatus | null> {
+    return invoke<ReleaseStatus | null>("cmd_releases", { build: build ?? null });
   },
 
   async getVersionInfo(this: void): Promise<VersionInfo> {
