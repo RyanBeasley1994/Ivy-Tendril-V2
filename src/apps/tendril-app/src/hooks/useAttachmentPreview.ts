@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { bridge } from "../api/bridge";
-import { bridgeErrorCode, describeBridgeError } from "../types/api";
+import { describeBridgeError } from "../types/api";
 import type { ChatAttachment } from "../types/chat";
 
 /**
@@ -31,18 +31,9 @@ export const isImageAttachment = (attachment: ChatAttachment): boolean =>
  * Previews already resolved, keyed by path, so a thumbnail survives the re-render a streaming turn
  * causes and two rows showing the same file read it once.
  *
- * The guard's refusal is remembered as well: its answer for a given path — outside the local-file
- * roots or not an allow-listed image (`NOT_FOUND`), or too large to preview (`VALIDATION_ERROR`) —
- * does not change while the app is running, and asking again on every remount would be a request
- * per row for a file that is never coming. Any other failure is forgotten once it settles: a daemon
- * that was unreachable or restarting when the page first rendered is not an answer about the file,
- * and remembering it left every artifact screenshot on "No preview" until the app restarted — while
- * the artifact listing and text read beside it had already fallen back to disk.
+ * Keep successful previews only. A remote refusal can change after sign-in or a server update.
  */
 const previewCache = new Map<string, Promise<string>>();
-
-/** The guard's own refusals, as `get_local_file_data_url` reports them. */
-const DEFINITIVE_REFUSALS = new Set(["NOT_FOUND", "VALIDATION_ERROR"]);
 
 /**
  * How many previews stay cached, least recently used first out. Each is the whole file as a base64
@@ -72,13 +63,15 @@ const loadPreview = (path: string): Promise<string> => {
     const oldest = previewCache.keys().next().value;
     if (oldest !== undefined) previewCache.delete(oldest);
   }
-  pending.catch((error: unknown) => {
-    const code = bridgeErrorCode(error);
-    if (code !== undefined && DEFINITIVE_REFUSALS.has(code)) return;
+  pending.catch(() => {
     if (previewCache.get(path) === pending) previewCache.delete(path);
   });
   return pending;
 };
+
+export function forgetPreview(path: string) {
+  previewCache.delete(path);
+}
 
 /** Forgets the resolved previews. Tests use it so one case's stub cannot answer the next one's. */
 export function resetAttachmentPreviewsForTesting(): void {
@@ -93,6 +86,23 @@ export interface AttachmentPreviewState {
   error: string | null;
 }
 
+// Browsing a large gallery must leave capacity for a full-size preview.
+const waiting = new Set<() => void>();
+let downloading = 0;
+function scheduleThumbnail(load: () => Promise<void>) {
+  const start = () => {
+    waiting.delete(start);
+    downloading++;
+    void load().finally(() => {
+      downloading--;
+      waiting.values().next().value?.();
+    });
+  };
+  if (downloading < 2) start();
+  else waiting.add(start);
+  return () => { waiting.delete(start); };
+}
+
 const PENDING: AttachmentPreviewState = { url: null, failed: false, error: null };
 
 /**
@@ -104,14 +114,14 @@ const PENDING: AttachmentPreviewState = { url: null, failed: false, error: null 
  * credential in the query string and the app's only credential is the bearer secret the webview never
  * holds; see `src-tauri/src/commands/local_file.rs`.
  */
-export function useAttachmentPreview(path: string, enabled: boolean): AttachmentPreviewState {
+export function useAttachmentPreview(path: string, enabled: boolean, attempt = 0, thumbnail = false): AttachmentPreviewState {
   const [state, setState] = useState<AttachmentPreviewState>(PENDING);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) { setState(PENDING); return; }
     let active = true;
     setState(PENDING);
-    loadPreview(path).then(
+    const load = () => loadPreview(path).then(
       (url) => {
         if (active) setState({ url, failed: false, error: null });
       },
@@ -119,10 +129,13 @@ export function useAttachmentPreview(path: string, enabled: boolean): Attachment
         if (active) setState({ url: null, failed: true, error: describeBridgeError(error) });
       },
     );
+    const cancel = thumbnail && !previewCache.has(path) ? scheduleThumbnail(load) : undefined;
+    if (!cancel) void load();
     return () => {
+      cancel?.();
       active = false;
     };
-  }, [path, enabled]);
+  }, [path, enabled, attempt, thumbnail]);
 
   return state;
 }

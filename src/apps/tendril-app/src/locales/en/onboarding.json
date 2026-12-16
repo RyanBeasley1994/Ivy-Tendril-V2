@@ -71,6 +71,7 @@
       "trigger": "Clone from GitHub",
       "search": "Search your repositories…",
       "loading": "Loading your GitHub repositories…",
+      "retry": "Retry",
       "empty": "No repositories match.",
       "private": "Private",
       "added": "Added"

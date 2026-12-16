@@ -364,11 +364,11 @@ function vaultPath(vaultId: string | undefined, suffix = ""): string {
 }
 
 export type PrivateRequest =
-  | { action: "list" }
+  | { action: "list" | "workers" }
   | { action: "save"; name: string; value: string }
   | { action: "remove"; name: string }
-  | { action: "use"; name: string; instruction: string }
-  | { action: "once"; value: string; instruction: string };
+  | { action: "use"; name: string; instruction: string; worker?: string }
+  | { action: "once"; value: string; instruction: string; worker?: string };
 
 export const tauriClient = {
   async managerPrivateInput(this: void, id: string, request: PrivateRequest): Promise<string[]> {

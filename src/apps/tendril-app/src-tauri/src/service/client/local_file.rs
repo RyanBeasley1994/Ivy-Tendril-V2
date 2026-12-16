@@ -47,6 +47,8 @@ impl TendrilClient {
         let resp = self
             .client
             .get(&url)
+            // Large recordings can take minutes on a remote connection.
+            .timeout(std::time::Duration::from_secs(300))
             .send()
             .await
             .map_err(|err| BridgeError::from(err.without_url()))?;

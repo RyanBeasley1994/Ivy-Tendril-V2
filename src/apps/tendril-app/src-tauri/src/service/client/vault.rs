@@ -97,22 +97,15 @@ impl TendrilClient {
 
     /// `GET /api/github/repos`: every repository the daemon's `gh` user can clone.
     pub async fn list_github_repos(&self) -> Result<serde_json::Value, BridgeError> {
-        self.vault_request(reqwest::Method::GET, "/api/github/repos", None)
-            .await
-            .map_err(|e| {
-                // A 404 here is the route, not a repo: the server predates the picker.
-                if e.code == "NOT_FOUND" {
-                    BridgeError::new(
-                        "UNSUPPORTED",
-                        format!(
-                            "The Tendril server at {} is too old to list GitHub repositories. Update `tendril` there and restart it.",
-                            self.base_url
-                        ),
-                    )
-                } else {
-                    e
-                }
-            })
+        let response = self.client.get(format!("{}/api/github/repos", self.base_url))
+            .headers(self.headers())
+            .timeout(std::time::Duration::from_secs(60))
+            .send().await.map_err(|_| BridgeError::disconnected(
+                "Could not reach Forge to load repositories. Check the server connection and retry."
+            ))?;
+        let status = response.status().as_u16();
+        let text = response.text().await.unwrap_or_default();
+        parse_repo_response(status, &text)
     }
 
     pub async fn discover_vaults(&self) -> Result<serde_json::Value, BridgeError> {
@@ -242,4 +235,35 @@ impl TendrilClient {
         )
         .await
     }
+}
+
+fn parse_repo_response(status: u16, text: &str) -> Result<serde_json::Value, BridgeError> {
+    let parsed = serde_json::from_str::<serde_json::Value>(text).ok();
+    if status == 530 && text.contains("1033") {
+        return Err(BridgeError::disconnected(
+            "Cloudflare can’t reach the Forge tunnel (1033). Retry when the tunnel reconnects.",
+        ));
+    }
+    if status == 404 {
+        return Err(BridgeError::new("UNSUPPORTED", "Update the Forge server to list GitHub repositories."));
+    }
+    if (200..300).contains(&status) {
+        if let Some(list) = parsed.filter(|data| data.is_array()) {
+            return Ok(list);
+        }
+        return Err(BridgeError::new("GITHUB_REPOS_FAILED", "Forge returned an invalid repository list."));
+    }
+    let message = parsed.as_ref().and_then(|v| v["error"].as_str()).map(str::to_owned)
+        .unwrap_or_else(|| format!("Could not load GitHub repositories from Forge (HTTP {status})."));
+    Err(BridgeError::new("GITHUB_REPOS_FAILED", message))
+}
+
+#[test]
+fn repository_errors_identify_the_failing_service() {
+    let err = parse_repo_response(530, "error code: 1033").unwrap_err();
+    assert!(err.message.contains("tunnel"));
+    assert!(!err.message.contains("Vault"));
+    assert_eq!(parse_repo_response(401, r#"{"error":"Sign in again"}"#).unwrap_err().message, "Sign in again");
+    assert!(parse_repo_response(200, "<html>").is_err());
+    assert_eq!(parse_repo_response(200, "[]").unwrap(), json!([]));
 }

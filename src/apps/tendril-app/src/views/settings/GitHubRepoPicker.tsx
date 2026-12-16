@@ -90,7 +90,10 @@ export const GitHubRepoPicker: React.FC<GitHubRepoPickerProps> = ({ onPick, adde
                 className="px-3 py-4 text-xs text-destructive"
                 data-testid="add-project-github-error"
               >
-                {error}
+                <p role="alert">{error}</p>
+                <Button type="button" variant="outline" className="mt-3 text-foreground" onClick={() => void load()}>
+                  {t("repoPicker.github.retry")}
+                </Button>
               </div>
             )}
             {!loading && !error && repos && (

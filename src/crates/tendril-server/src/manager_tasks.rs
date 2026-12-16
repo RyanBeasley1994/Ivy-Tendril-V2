@@ -330,6 +330,26 @@ async fn run_turn(state: &AppState, task: &Task, prompt: &str) -> Result<(), Str
 
 /// Sends a task back to its worker with more to do. The worker keeps its conversation and its checkout.
 pub async fn send_back(state: &AppState, project: &str, id: &str, instruction: &str) -> Result<Task, String> {
+    resume_task(state, project, id, instruction, None).await
+}
+
+fn owned_by(task: &Task, manager: &str) -> bool {
+    crate::manager_tabs::belongs_to(&task.project, manager)
+        && task.manager_session.as_deref().map_or_else(
+            || tendril_core::chat::manager_brief::manager_session_id(&task.project) == manager,
+            |owner| owner == manager,
+        )
+}
+
+pub(crate) fn private_workers(home: &Path, manager: &str) -> Vec<Task> {
+    read(home).tasks.into_iter().rev()
+        .filter(|t| owned_by(t, manager) && !t.running() && Path::new(&t.dir).is_dir())
+        .collect()
+}
+
+pub(crate) async fn resume_task(
+    state: &AppState, project: &str, id: &str, instruction: &str, private: Option<(&str, String)>,
+) -> Result<Task, String> {
     if let Some(reason) = tendril_core::missions::portfolio::budget_stop(&state.tendril_home,&state.mission_driver.paths().missions_dir,project) {
         return Err(reason);
     }
@@ -345,11 +365,20 @@ pub async fn send_back(state: &AppState, project: &str, id: &str, instruction: &
         return Err(format!("Task {id}'s checkout is gone; start a new task instead"));
     }
     check_checkout(&read(&state.tendril_home).tasks, Path::new(&task.dir))?;
-    let prompt = format!(
-        "The manager looked at your work and sent it back:\n\n{}\n\nSame place, same rules. Fix it, commit, and end with a short report.",
-        instruction.trim()
-    );
-    run_turn(state, &task, &prompt).await?;
+    if let Some((manager, value)) = private {
+        if !owned_by(&task, manager) {
+            return Err("Worker belongs to another manager".into());
+        }
+        state.chat_manager.start_private_worker_turn(
+            &task.session_id, instruction, value, PathBuf::from(&task.dir)
+        ).await.map_err(|_| "Private worker request failed".to_string())?;
+    } else {
+        let prompt = format!(
+            "The manager looked at your work and sent it back:\n\n{}\n\nSame place, same rules. Fix it, commit, and end with a short report.",
+            instruction.trim()
+        );
+        run_turn(state, &task, &prompt).await?;
+    }
     let _guard = FILE_LOCK.lock().await;
     let mut file = read(&state.tendril_home);
     let now = chrono::Utc::now().to_rfc3339();

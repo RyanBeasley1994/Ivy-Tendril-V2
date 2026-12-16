@@ -39,13 +39,30 @@ impl ChatExecutionManager {
         instruction: &str,
         value: String,
     ) -> Result<()> {
-        if !crate::chat::manager_brief::is_manager_session(session_id)
-            || value.trim().is_empty() || value.len() > 16384 || value.contains('\0')
+        if !crate::chat::manager_brief::is_manager_session(session_id) {
+            return Err(TendrilError::Chat("Invalid manager".into()));
+        }
+        self.start_private_turn(session_id, instruction, value, None).await
+    }
+
+    /// The server resolves the worker from the owning manager and task registry.
+    pub async fn start_private_worker_turn(
+        self: &Arc<Self>, session_id: &str, instruction: &str, value: String,
+        directory: std::path::PathBuf,
+    ) -> Result<()> {
+        self.start_private_turn(session_id, instruction, value, Some(directory)).await
+    }
+
+    async fn start_private_turn(
+        self: &Arc<Self>, session_id: &str, instruction: &str, value: String,
+        working_directory: Option<std::path::PathBuf>,
+    ) -> Result<()> {
+        if value.trim().is_empty() || value.len() > 16384 || value.contains('\0')
             || instruction.trim().is_empty() || instruction.len() > 4000 || instruction.contains(&value)
         {
             return Err(TendrilError::Chat("Invalid private request".into()));
         }
-        self.start_turn_inner(session_id, instruction, ChatTurnOptions::default(), Some(value)).await
+        self.start_turn_inner(session_id, instruction, ChatTurnOptions { working_directory, ..Default::default() }, Some(value)).await
     }
 
     async fn start_turn_inner(

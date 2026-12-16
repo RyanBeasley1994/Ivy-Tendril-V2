@@ -22,9 +22,9 @@ Start with decisions, then current work. A rotating arc means a task is running.
 
 ### Give a manager a secret
 
-Choose **+ → Give secret** in a manager conversation. Put the credential in the masked field. The instruction is visible in chat. Use **Use once** for a single request or check **Keep for this manager**, supply a non-sensitive label, and save. Select a saved label to use it or remove it with the trash button. Saved values live in server memory until removed, the conversation is deleted, or the daemon restarts. Removal does not recall a value from a running process.
+Choose **+ → Give secret** in a manager conversation. Put the credential in the masked field. The instruction is visible in chat. Use **Use once** for a single request or choose **Save new**, supply a non-sensitive label, and save. Select a saved label to use it or remove it with the trash button. Saved values live in server memory until removed, the conversation is deleted, or the daemon restarts. Removal does not recall a value from a running process.
 
-Only the selected request receives `FORGE_PRIVATE_INPUT`. A busy manager cannot queue a secret. Scheduled turns, workers and follow-ups do not automatically receive it. The app uses HTTPS for remote requests. Forge suppresses the private turn's tool stream and replaces exact copies of the value in the final response. The agent process and its child tools have access to the value. Use trusted tools and narrowly scoped credentials, as encoded output, third-party logs and external agent histories are outside this protection.
+Use **Run with** to choose this manager or one of its finished worker tasks whose checkout is still available. A worker receives the instruction in its own conversation and returns its report to the manager. Only the selected request receives `FORGE_PRIVATE_INPUT`. A busy manager cannot queue a secret. Scheduled turns, workers and follow-ups do not automatically receive it. The app uses HTTPS for remote requests. Forge suppresses the private turn's tool stream and replaces exact copies of the value in the final response. The agent process and its child tools have access to the value. Use trusted tools and narrowly scoped credentials, as encoded output, third-party logs and external agent histories are outside this protection.
 
 ## 2. Decisions in context
 

@@ -19,10 +19,24 @@ pub(crate) type Inputs = Arc<Mutex<HashMap<String, BTreeMap<String, String>>>>;
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Request {
     List,
-    Remove { name: String },
-    Save { name: String, value: String },
-    Use { name: String, instruction: String },
-    Once { value: String, instruction: String },
+    Workers,
+    Remove {
+        name: String,
+    },
+    Save {
+        name: String,
+        value: String,
+    },
+    Use {
+        name: String,
+        instruction: String,
+        worker: Option<String>,
+    },
+    Once {
+        value: String,
+        instruction: String,
+        worker: Option<String>,
+    },
 }
 
 pub async fn handle(
@@ -42,6 +56,20 @@ pub async fn handle(
     }
     let mut inputs = state.manager_inputs.lock().await;
     let launch = match request {
+        Request::Workers => {
+            drop(inputs);
+            let home = state.tendril_home.clone();
+            return tokio::task::spawn_blocking(move || {
+                Json(
+                    crate::manager_tasks::private_workers(&home, &id)
+                        .iter()
+                        .map(|t| format!("{} · {}", t.id, t.title))
+                        .collect(),
+                )
+            })
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR);
+        }
         Request::List => None,
         Request::Save { name, value } => {
             if name.is_empty()
@@ -73,21 +101,45 @@ pub async fn handle(
             }
             None
         }
-        Request::Use { name, instruction } => {
+        Request::Use {
+            name,
+            instruction,
+            worker,
+        } => {
             let value = inputs
                 .get(&id)
                 .and_then(|e| e.get(&name))
                 .ok_or(StatusCode::NOT_FOUND)?;
-            Some((instruction, value.clone()))
+            Some((instruction, value.clone(), worker))
         }
-        Request::Once { value, instruction } => Some((instruction, value)),
+        Request::Once {
+            value,
+            instruction,
+            worker,
+        } => Some((instruction, value, worker)),
     };
     let labels = inputs
         .get(&id)
         .map(|e| e.keys().cloned().collect())
         .unwrap_or_default();
     drop(inputs);
-    if let Some((instruction, value)) = launch {
+    if let Some((instruction, value, worker)) = launch {
+        if let Some(worker) = worker {
+            let task = crate::manager_tasks::private_workers(&state.tendril_home, &id)
+                .into_iter()
+                .find(|t| t.id == worker)
+                .ok_or(StatusCode::CONFLICT)?;
+            crate::manager_tasks::resume_task(
+                &state,
+                &task.project,
+                &worker,
+                &instruction,
+                Some((&id, value)),
+            )
+            .await
+            .map_err(|_| StatusCode::CONFLICT)?;
+            return Ok(Json(labels));
+        }
         if state.chat_manager.is_generating(&id).await {
             return Err(StatusCode::CONFLICT);
         }
