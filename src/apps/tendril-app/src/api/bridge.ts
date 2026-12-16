@@ -370,6 +370,9 @@ export type PrivateRequest =
   | { action: "use"; name: string; instruction: string; worker?: string }
   | { action: "once"; value: string; instruction: string; worker?: string };
 
+// Git, the project palette and Operations can all mount during the same scan.
+let repoScan: Promise<RepoCard[]> | undefined;
+
 export const tauriClient = {
   async managerPrivateInput(this: void, id: string, request: PrivateRequest): Promise<string[]> {
     if (!isTauri() && !window.isSecureContext) throw new Error("HTTPS required");
@@ -1093,8 +1096,10 @@ export const tauriClient = {
      `/api/git/**`. A repository is only ever named by the opaque id the daemon gave it. */
 
   async gitRepos(this: void): Promise<RepoCard[]> {
-    const res = await invokeOrFetch<{ repos: RepoCard[] }>("cmd_git_repos", {}, "/api/git/repos");
-    return res.repos ?? [];
+    repoScan ??= invokeOrFetch<{ repos: RepoCard[] }>("cmd_git_repos", {}, "/api/git/repos")
+      .then(res => res.repos ?? [])
+      .finally(() => { repoScan = undefined; });
+    return repoScan;
   },
 
   /** Open pull requests per repository id, loaded apart from the cards because `gh` is slow. */

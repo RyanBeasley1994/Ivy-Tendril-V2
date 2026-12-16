@@ -32,6 +32,7 @@ export interface RepoSummary {
 }
 
 export interface RepoCard {
+  pending?: boolean;
   id: string;
   project: string;
   name: string;

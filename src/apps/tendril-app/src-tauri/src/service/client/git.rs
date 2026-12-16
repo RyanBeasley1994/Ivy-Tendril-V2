@@ -23,10 +23,16 @@ impl TendrilClient {
         if let Some(body) = body {
             request = request.json(&body);
         }
-        if let Some(timeout) = timeout {
-            request = request.timeout(timeout);
-        }
-        let resp = request.send().await?;
+        // Older servers wait for every checkout before sending the first byte.
+        // A Git read can take 30s on its own, beyond the shared 10s HTTP default.
+        request = request.timeout(timeout.unwrap_or(Duration::from_secs(60)));
+        let resp = request.send().await.map_err(|err| {
+            if err.is_timeout() {
+                BridgeError::new("GIT_TIMEOUT", format!("The server took too long to {action}. Try refreshing Git."))
+            } else {
+                BridgeError::from(err)
+            }
+        })?;
         if !resp.status().is_success() {
             Self::expect_success(resp, "GIT_FAILED", action).await?;
             return Err(BridgeError::new("GIT_FAILED", format!("Could not {action}")));

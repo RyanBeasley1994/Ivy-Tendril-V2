@@ -25,6 +25,7 @@ export function useRepoWorkspace(repoId: string) {
   const [limit, setLimit] = React.useState(PAGE);
   const [branchFilter, setBranchFilter] = React.useState<string | null>(null);
 
+  const reading = React.useRef(false);
   const generation = React.useRef(0);
   const noticeTimer = React.useRef<number | undefined>(undefined);
   const busyRef = React.useRef<string | null>(null);
@@ -32,6 +33,7 @@ export function useRepoWorkspace(repoId: string) {
 
   const refresh = React.useCallback(async () => {
     const mine = ++generation.current;
+    reading.current = true;
     try {
       const [d, g] = await Promise.all([
         bridge.gitRepo(repoId),
@@ -44,6 +46,8 @@ export function useRepoWorkspace(repoId: string) {
       setError(null);
     } catch (e) {
       if (mine === generation.current) setError(describeBridgeError(e));
+    } finally {
+      if (mine === generation.current) reading.current = false;
     }
   }, [repoId, limit, branchFilter]);
 
@@ -76,7 +80,7 @@ export function useRepoWorkspace(repoId: string) {
   // but never while one of our own operations is running or the window is in the background.
   React.useEffect(() => {
     const timer = window.setInterval(() => {
-      if (busyRef.current === null && document.visibilityState === "visible") void refresh();
+      if (!reading.current && busyRef.current === null && document.visibilityState === "visible") void refresh();
     }, POLL_MS);
     return () => window.clearInterval(timer);
   }, [refresh]);

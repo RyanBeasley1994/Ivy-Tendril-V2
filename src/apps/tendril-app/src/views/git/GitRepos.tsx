@@ -63,7 +63,7 @@ const RepoCardView: React.FC<{ card: RepoCard; pr: PrBrief | undefined; onOpen: 
             {card.owner ? ` · ${card.owner}` : ""}
           </div>
         </div>
-        {!s ? (
+        {card.pending ? <Pill tone="info">Scanning…</Pill> : !s ? (
           <Pill tone="bad">Unreadable</Pill>
         ) : s.conflicted > 0 ? (
           <Pill tone="bad">Conflicts</Pill>
@@ -132,7 +132,7 @@ const RepoCardView: React.FC<{ card: RepoCard; pr: PrBrief | undefined; onOpen: 
           </div>
         </>
       ) : (
-        <p className="m-0 text-[12.5px] text-destructive">{card.error ?? "This repository could not be read."}</p>
+        card.pending ? <p className="m-0 text-xs text-muted-foreground">Reading changes in the background. Open to see the workspace.</p> : <p className="m-0 text-[12.5px] text-destructive">{card.error ?? "This repository could not be read."}</p>
       )}
     </button>
   );
@@ -147,25 +147,37 @@ export const GitRepos: React.FC<{ projectFilter?: string; onOpenRepo: (id: strin
   const [{ sort, group }, setPrefs] = React.useState(loadPrefs);
   const [refreshing, setRefreshing] = React.useState(false);
 
-  const load = React.useCallback(async () => {
-    setRefreshing(true);
-    try {
-      setCards(await bridge.gitRepos());
-      setError(null);
-    } catch (e) {
-      setError(describeBridgeError(e));
-    } finally {
-      setRefreshing(false);
-    }
-  }, []);
-
+  const [retry, setRetry] = React.useState(0);
+  const pending = cards?.filter(card => card.pending).length ?? 0;
   React.useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void load();
-    }, 15_000);
-    return () => window.clearInterval(timer);
-  }, [load]);
+    let live = true;
+    let timer: number;
+    const load = async (manual = false) => {
+      let delay = 15_000;
+      try {
+        if (!manual && document.visibilityState === "hidden") return;
+        if (manual) setRefreshing(true);
+        const next = await bridge.gitRepos();
+        if (!live) return;
+        setCards(next);
+        setError(null);
+        if (next.some(card => card.pending)) delay = 2500;
+      } catch (e) {
+        if (live) setError(describeBridgeError(e));
+      } finally {
+        if (live) {
+          setRefreshing(false);
+          // Start the interval after completion. Slow servers can outlast a poll.
+          timer = window.setTimeout(() => void load(), delay);
+        }
+      }
+    };
+    void load(true);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [retry]);
 
   // `gh` is slow, so the cards draw first and the pull requests arrive after.
   React.useEffect(() => {
@@ -231,11 +243,11 @@ export const GitRepos: React.FC<{ projectFilter?: string; onOpenRepo: (id: strin
         title="Git"
         subtitle={
           cards
-            ? `${cards.length} repositor${cards.length === 1 ? "y" : "ies"}${loose ? ` · ${loose} with uncommitted work` : " · nothing uncommitted"}${projectFilter ? ` · ${projectFilter}` : ""}`
-            : "Reading your repositories…"
+            ? `${cards.length} repositor${cards.length === 1 ? "y" : "ies"}${pending ? ` · scanning ${pending}` : loose ? ` · ${loose} with uncommitted work` : cards.every(c => c.summary) ? " · nothing uncommitted" : ""}${projectFilter ? ` · ${projectFilter}` : ""}`
+            : error ? "Could not load repositories" : "Reading your repositories…"
         }
         actions={
-          <GhostButton onClick={() => void load()} disabled={refreshing}>
+          <GhostButton onClick={() => setRetry(n => n + 1)} disabled={refreshing}>
             <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} aria-hidden="true" />
             Refresh
           </GhostButton>

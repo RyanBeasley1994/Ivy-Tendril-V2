@@ -275,7 +275,18 @@ pub struct RepoSummary {
 
 pub fn read_summary(repo: &Path) -> Result<RepoSummary> {
     let status = read_status(repo)?;
-    let refs = list_refs(repo)?;
+    // Cards only need counts. Upstream divergence, tag peeling and subjects for
+    // every remote branch can cost seconds on a large repository.
+    let refs = git_read_ok(repo, &["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"])?;
+    let local_branches = refs.lines().filter(|r| r.starts_with("refs/heads/")).count() as u32;
+    let remote_branches = refs.lines().filter(|r| r.starts_with("refs/remotes/") && !r.ends_with("/HEAD")).count() as u32;
+    let stale_branches = if local_branches > 1 || status.detached {
+        git_read_ok(repo, &["for-each-ref", "--merged", "HEAD", "--format=%(HEAD)%(refname)", "refs/heads"])
+            .map(|s| s.lines().filter(|line| !line.starts_with('*')).count() as u32)
+            .unwrap_or(0)
+    } else {
+        0
+    };
     let last_commit = git_read_ok(repo, &["log", "-1", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%at"])
         .ok()
         .and_then(|o| {
@@ -301,11 +312,11 @@ pub fn read_summary(repo: &Path) -> Result<RepoSummary> {
         conflicted: status.conflicted(),
         state: status.state,
         last_commit,
-        local_branches: refs.iter().filter(|r| r.kind == RefKind::Local).count() as u32,
-        remote_branches: refs.iter().filter(|r| r.kind == RefKind::Remote).count() as u32,
+        local_branches,
+        remote_branches,
         stashes: list_stashes(repo).map(|s| s.len() as u32).unwrap_or(0),
         worktrees: list_worktrees(repo).map(|w| w.len() as u32).unwrap_or(1),
-        stale_branches: refs.iter().filter(|r| r.kind == RefKind::Local && r.merged && !r.current).count() as u32,
+        stale_branches,
     })
 }
 

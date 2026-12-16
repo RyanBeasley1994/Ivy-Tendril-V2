@@ -161,6 +161,7 @@ export const RepoWorkspace: React.FC<{
           Git
         </GhostButton>
         <div className="text-[13px] text-destructive">{ws.error}</div>
+        <GhostButton onClick={() => void ws.refresh()}>Retry</GhostButton>
       </div>
     );
   }
@@ -447,6 +448,7 @@ export const RepoWorkspace: React.FC<{
         </div>
       </header>
 
+      {ws.error && <div role="alert" className="border-b p-2 text-xs text-destructive">Showing the last loaded Git data. {ws.error}</div>}
       {stateBanner}
       {notice}
       {detail.activeWork.length > 0 && !hideWarning && (

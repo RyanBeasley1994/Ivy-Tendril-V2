@@ -121,39 +121,70 @@ fn lock_for(id: &str) -> Arc<tokio::sync::Mutex<()>> {
         .clone()
 }
 
+// Keep the receiver alive across requests so a slow checkout finishes once,
+// even if its caller has left the page or another client polls meanwhile.
+type Scan = tokio::sync::watch::Receiver<Option<(Instant, Value)>>;
+fn scans() -> &'static Mutex<HashMap<String, Scan>> {
+    static SCANS: OnceLock<Mutex<HashMap<String, Scan>>> = OnceLock::new();
+    SCANS.get_or_init(Default::default)
+}
+
+fn summary_scan(repo: &RepoEntry) -> Scan {
+    let mut scans = scans().lock().unwrap();
+    if let Some(scan) = scans.get(&repo.id) {
+        let reusable = match &*scan.borrow() {
+            Some((at, _)) => at.elapsed() < Duration::from_secs(12),
+            None => scan.has_changed().is_ok(),
+        };
+        if reusable {
+            return scan.clone();
+        }
+    }
+    let (tx, rx) = tokio::sync::watch::channel(None);
+    scans.insert(repo.id.clone(), rx.clone());
+    let path = repo.path.clone();
+    tokio::task::spawn_blocking(move || {
+        let summary = ws::read_summary(&path);
+        let owner = ws::repo_owner(&path);
+        let result = match summary {
+            Ok(s) => json!({"summary": s, "owner": owner, "error": null}),
+            Err(e) => json!({"summary": null, "owner": owner, "error": e.to_string()}),
+        };
+        tx.send_replace(Some((Instant::now(), result)));
+    });
+    rx
+}
+
+async fn scan_result(mut scan: Scan, deadline: tokio::time::Instant) -> Value {
+    if scan.borrow_and_update().is_none() {
+        let _ = tokio::time::timeout_at(deadline, scan.changed()).await;
+    }
+    let result = scan.borrow();
+    match &*result {
+        Some((_, data)) => data.clone(),
+        None if scan.has_changed().is_err() => json!({"summary":null,"owner":null,"error":"Repository scan stopped unexpectedly."}),
+        None => json!({"summary":null,"owner":null,"error":null,"pending":true}),
+    }
+}
+
 /// `GET /api/git/repos`
 pub async fn list_repos(State(state): State<Arc<AppState>>) -> Response {
-    let repos = configured_repos(&state);
-    let mut set = tokio::task::JoinSet::new();
-    for (i, repo) in repos.iter().cloned().enumerate() {
-        set.spawn_blocking(move || {
-            let summary = ws::read_summary(&repo.path);
-            let owner = ws::repo_owner(&repo.path);
-            (i, repo, summary, owner)
-        });
+    let repos = tokio::task::spawn_blocking(move || configured_repos(&state)).await;
+    let Ok(repos) = repos else {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "Could not read repository configuration.");
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let pending: Vec<_> = repos.iter().map(summary_scan).collect();
+    let mut rows = Vec::with_capacity(repos.len());
+    for (repo, scan) in repos.into_iter().zip(pending) {
+        let mut row = scan_result(scan, deadline).await;
+        row["id"] = json!(repo.id);
+        row["project"] = json!(repo.project);
+        row["name"] = json!(repo.name);
+        row["path"] = json!(repo.path.to_string_lossy());
+        rows.push(row);
     }
-    let mut rows: Vec<(usize, Value)> = Vec::new();
-    while let Some(done) = set.join_next().await {
-        let Ok((i, repo, summary, owner)) = done else { continue };
-        let (summary, err) = match summary {
-            Ok(s) => (Some(s), None),
-            Err(e) => (None, Some(e.to_string())),
-        };
-        rows.push((
-            i,
-            json!({
-                "id": repo.id,
-                "project": repo.project,
-                "name": repo.name,
-                "path": repo.path.to_string_lossy(),
-                "owner": owner,
-                "summary": summary,
-                "error": err,
-            }),
-        ));
-    }
-    rows.sort_by_key(|(i, _)| *i);
-    Json(json!({ "repos": rows.into_iter().map(|(_, v)| v).collect::<Vec<_>>() })).into_response()
+    Json(json!({ "repos": rows })).into_response()
 }
 
 type PrCache = Mutex<HashMap<String, (Instant, Value)>>;
@@ -377,6 +408,7 @@ pub async fn repo_op(State(state): State<Arc<AppState>>, Path(id): Path<String>,
         Ok((outcome, summary))
     })
     .await;
+    scans().lock().unwrap().remove(&repo.id);
     // Whatever changed, the cached pull requests may be stale (a push opens the way to one).
     pr_cache().lock().unwrap().remove(&repo.id);
     match result {
@@ -434,6 +466,16 @@ pub async fn create_pr(State(state): State<Arc<AppState>>, Path(id): Path<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn slow_scan_is_pending_then_finishes_for_the_next_poll() {
+        let (tx, rx) = tokio::sync::watch::channel(None);
+        let now = tokio::time::Instant::now();
+        assert_eq!(scan_result(rx.clone(), now).await["pending"], true);
+        tx.send_replace(Some((Instant::now(), json!({"summary": "ready"}))));
+        drop(tx);
+        assert_eq!(scan_result(rx, now).await["summary"], "ready");
+    }
 
     #[test]
     fn a_repository_keeps_the_same_id_and_two_repositories_differ() {
