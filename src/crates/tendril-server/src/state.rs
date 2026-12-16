@@ -309,6 +309,7 @@ pub struct AppState {
     /// and stops them when another plan is opened, so browsing plans does not accumulate builds.
     pub wireframe_host: Arc<tendril_wireframe::hosting::WireframeHost>,
     pub chat_manager: Arc<ChatExecutionManager>,
+    pub(crate) manager_inputs: crate::routes::private_input::Inputs,
     pub ws_tx: broadcast::Sender<String>,
     /// Recent events dispatched over `ws_tx`, kept so a reconnecting client can resume via
     /// `?since=<seq>` instead of re-fetching full state. See [`AppState::dispatch_ws_event`].
@@ -528,6 +529,7 @@ impl AppState {
             mission_driver,
             wireframe_host,
             chat_manager,
+            manager_inputs: Default::default(),
             ws_tx,
             ring_buffer,
             seq_counter,

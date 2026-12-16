@@ -212,3 +212,11 @@ pub async fn cmd_close_agent_terminal(session_id: String) -> Result<bool, Bridge
     }
     Ok(true)
 }
+
+#[tauri::command]
+pub async fn cmd_manager_private_input(
+    id: String,
+    request: serde_json::Value,
+) -> Result<Vec<String>, BridgeError> {
+    get_client_from_master()?.manager_private_input(&id, request).await
+}

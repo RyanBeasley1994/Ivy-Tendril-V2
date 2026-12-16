@@ -470,3 +470,30 @@ impl TendrilClient {
         Ok(resp.json().await?)
     }
 }
+
+impl TendrilClient {
+    pub async fn manager_private_input(
+        &self,
+        id: &str,
+        request: serde_json::Value,
+    ) -> Result<Vec<String>, BridgeError> {
+        let failed = || BridgeError::new("PRIVATE_INPUT_FAILED", "Private request unavailable");
+        let url = reqwest::Url::parse(&format!(
+            "{}/api/chat/sessions/{}/private-input", self.base_url, path_segment(id)
+        )).map_err(|_| failed())?;
+        if url.scheme() != "https" && !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) {
+            return Err(failed());
+        }
+        // Never redirect a credential, replay it on failure or surface a server error body.
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(15))
+            .build().map_err(|_| failed())?;
+        let response = client.post(url).headers(self.headers()).json(&request)
+            .send().await.map_err(|_| failed())?;
+        if !response.status().is_success() {
+            return Err(failed());
+        }
+        response.json().await.map_err(|_| failed())
+    }
+}

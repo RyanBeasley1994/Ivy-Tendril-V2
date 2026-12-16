@@ -2482,3 +2482,42 @@ async fn benchmark_manager_summary_projection() {
     }
     eprintln!("100 warm summaries, 8 MiB tool log. Full clone {full:?}, projection {:?}", start.elapsed());
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn private_manager_input_never_enters_history_or_streams() {
+    let home = tempfile::tempdir().unwrap();
+    let mgr = Arc::new(ChatExecutionManager::new(home.path().into()).with_spec_builder(Arc::new(
+        |_, config| {
+            assert!(!serde_json::to_string(config).unwrap().contains("fixture-private-value"));
+            AgentProcessSpec {
+                command: "sh".into(),
+                args: vec!["-c".into(), r#"echo "$FORGE_PRIVATE_INPUT" >&2
+printf '{"type":"assistant","message":{"content":[{"type":"text","text":"Received %s"}]}}\n' "${FORGE_PRIVATE_INPUT:-empty}""#.into()],
+                environment: HashMap::new(),
+                working_directory: config.working_directory.clone(),
+                stdin_content: None, redirect_stdin: false, temp_files: vec![],
+            }
+        })));
+    let id = "manager-Acme";
+    mgr.get_or_create_session_with_id(id, "Manager").await.unwrap();
+    let mut events = mgr.subscribe_events();
+    let value = "fixture-private-value";
+    assert!(mgr.start_private_manager_turn("regular", "Check", value.into()).await.is_err());
+    assert!(mgr.start_private_manager_turn(id, value, value.into()).await.is_err());
+    mgr.start_private_manager_turn(id, "Check", value.into()).await.unwrap();
+    for expected in ["Received [redacted]", "Received empty"] {
+        if expected.ends_with("empty") {
+            mgr.start_session_turn(id, "Check again", Default::default()).await.unwrap();
+        }
+        tokio::time::timeout(Duration::from_secs(8), async {
+            while mgr.is_generating(id).await {tokio::time::sleep(Duration::from_millis(10)).await;}
+        }).await.unwrap();
+        let session = load_session(home.path(), id).unwrap();
+        assert!(!serde_json::to_string(&session).unwrap().contains(value));
+        assert_eq!(session.messages.last().unwrap().content.trim(),expected);
+        while let Ok(event)=events.try_recv() {
+            assert!(!serde_json::to_string(&event).unwrap().contains(value));
+        }
+    }
+}

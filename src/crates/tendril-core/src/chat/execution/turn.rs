@@ -29,6 +29,32 @@ impl ChatExecutionManager {
         user_prompt: &str,
         options: ChatTurnOptions,
     ) -> Result<()> {
+        self.start_turn_inner(session_id, user_prompt, options, None).await
+    }
+
+    /// Never put the value into ChatTurnOptions, queued messages or serializable launch configs.
+    pub async fn start_private_manager_turn(
+        self: &Arc<Self>,
+        session_id: &str,
+        instruction: &str,
+        value: String,
+    ) -> Result<()> {
+        if !crate::chat::manager_brief::is_manager_session(session_id)
+            || value.trim().is_empty() || value.len() > 16384 || value.contains('\0')
+            || instruction.trim().is_empty() || instruction.len() > 4000 || instruction.contains(&value)
+        {
+            return Err(TendrilError::Chat("Invalid private request".into()));
+        }
+        self.start_turn_inner(session_id, instruction, ChatTurnOptions::default(), Some(value)).await
+    }
+
+    async fn start_turn_inner(
+        self: &Arc<Self>,
+        session_id: &str,
+        user_prompt: &str,
+        options: ChatTurnOptions,
+        mut private_input: Option<String>,
+    ) -> Result<()> {
         if self.is_generating(session_id).await {
             return Err(TendrilError::Chat(format!(
                 "Session '{}' is already generating",
@@ -55,7 +81,7 @@ impl ChatExecutionManager {
         // event arriving before the user has said anything would otherwise become the session's name —
         // a chat called "[System Event] Pull request for plan …".
         let mut auto_title_snippet: Option<String> = None;
-        if !is_event && is_default_chat_title(&session.title) && !user_prompt.trim().is_empty() {
+        if private_input.is_none() && !is_event && is_default_chat_title(&session.title) && !user_prompt.trim().is_empty() {
             let snippet: String = user_prompt.trim().chars().take(40).collect();
             let snippet = sanitize_title(&snippet);
             session.title = snippet.clone();
@@ -173,6 +199,8 @@ impl ChatExecutionManager {
             let job_regex = Regex::new(r"(?i)\bjob started:\s*(?:id\s+)?([0-9a-zA-Z_-]+)").ok();
 
             loop {
+                // Only this run. A queued follow-up, patrol or retry must never inherit it.
+                let private = private_input.take();
                 let this_cancel_rx = if is_first_turn {
                     is_first_turn = false;
                     cancel_rx.clone()
@@ -250,7 +278,7 @@ impl ChatExecutionManager {
                     .clone()
                     .or_else(|| plan_context.as_ref().and_then(|c| c.working_directory.clone()))
                     .unwrap_or_else(|| mgr.tendril_home.clone());
-                let lives_in_one_session = is_manager && used.agent.eq_ignore_ascii_case("claude");
+                let lives_in_one_session = private.is_none() && is_manager && used.agent.eq_ignore_ascii_case("claude");
                 let briefing = current_history
                     .iter()
                     .find(|m| m.role == "system" && super::super::manager_brief::is_briefing(&m.content))
@@ -274,7 +302,7 @@ impl ChatExecutionManager {
                     }
                     (None, None) => &current_history,
                 };
-                let built_prompt = super::prompt::build_chat_agent_prompt_with_state(
+                let mut built_prompt = super::prompt::build_chat_agent_prompt_with_state(
                     replayed,
                     &current_prompt,
                     &s_id,
@@ -282,6 +310,9 @@ impl ChatExecutionManager {
                     &mgr.spawned_jobs(&s_id).await,
                     manager_state.as_deref(),
                 );
+                if private.is_some() {
+                    built_prompt.push_str("\nA one-use credential is available in the environment variable FORGE_PRIVATE_INPUT for this request only. Use it only for the requested operation via an environment reference. Never print, log, store, quote or forward its value. Avoid verbose output and command arguments containing the value. Do not delegate the credential. If unavailable, report that without requesting it in chat.");
+                }
                 let mut session_arguments: Vec<String> = Vec::new();
                 if s_id == crate::chat::manager_brief::GLOBAL_MANAGER {
                     session_arguments.extend(crate::mcp::global::launch_args(&mgr.tendril_home, &used.agent));
@@ -326,7 +357,10 @@ impl ChatExecutionManager {
                     ..Default::default()
                 };
 
-                let spec = (mgr.spec_builder)(&used.agent, &launch_config);
+                let mut spec = (mgr.spec_builder)(&used.agent, &launch_config);
+                if let Some(value) = &private {
+                    spec.environment.insert("FORGE_PRIVATE_INPUT".into(), value.clone());
+                }
                 let (line_tx, mut line_rx) =
                     tokio::sync::mpsc::unbounded_channel::<AgentOutputEvent>();
 
@@ -351,10 +385,9 @@ impl ChatExecutionManager {
                     text: String::new(),
                     lines: Vec::new(),
                 }));
-                mgr.live_turns
-                    .lock()
-                    .await
-                    .insert(s_id.clone(), Arc::clone(&live));
+                if private.is_none() {
+                    mgr.live_turns.lock().await.insert(s_id.clone(), Arc::clone(&live));
+                }
 
                 let mut stderr_tail: Vec<String> = Vec::new();
                 // One per run: Antigravity identifies a tool step by `step_index`, so tying its
@@ -369,6 +402,20 @@ impl ChatExecutionManager {
                         opt_evt = line_rx.recv() => {
                             match opt_evt {
                                 Some(evt) => {
+                                    // Buffer privately until the final answer can be redacted as a
+                                    // whole. No raw tools, stderr, partial deltas or live snapshots.
+                                    if private.is_some() {
+                                        if !evt.is_stderr {
+                                            let mut buf = live.lock().await;
+                                            for line in normalizer.normalize(&evt.raw_line, false) {
+                                                if let Some(delta) = next_text_delta(&buf.text, &line) {
+                                                    buf.text.push_str(&delta);
+                                                }
+                                                buf.lines.push(line);
+                                            }
+                                        }
+                                        continue;
+                                    }
                                     // Where a CLI writes its own refusals ("Session ID … is
                                     // already in use", an auth failure, an unknown flag). Kept so
                                     // a turn that produced no response can say why instead of
@@ -510,7 +557,7 @@ impl ChatExecutionManager {
                         outcome.synthetic_tool_output(),
                         true,
                     ));
-                    limit_message = outcome.rate_limit_message(&raw_stream_lines);
+                    limit_message = if private.is_some() { None } else { outcome.rate_limit_message(&raw_stream_lines) };
 
                     // Final message update & persistence
                     // A manager's reply is what it said once done, not its narration on the way.
@@ -521,6 +568,7 @@ impl ChatExecutionManager {
                         reply.to_string(),
                         raw_stream_lines,
                         &outcome,
+                        private.as_deref(),
                     )
                     .await;
                 }
@@ -736,10 +784,15 @@ impl ChatExecutionManager {
         session_id: &str,
         message_id: &str,
         content: String,
-        raw_lines: Vec<String>,
+        mut raw_lines: Vec<String>,
         outcome: &TurnOutcome,
+        private: Option<&str>,
     ) {
-        let final_content = compose_turn_content(&content, &raw_lines, outcome);
+        let mut final_content = compose_turn_content(&content, &raw_lines, outcome);
+        if let Some(value) = private {
+            raw_lines.clear();
+            final_content = final_content.replace(value, "[redacted]");
+        }
 
         let mut finalized: Option<ChatMessage> = None;
         {

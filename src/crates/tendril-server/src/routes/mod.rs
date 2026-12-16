@@ -1,3 +1,4 @@
+pub(crate) mod private_input;
 pub mod agents;
 pub mod api_keys;
 pub mod attachments;
@@ -659,6 +660,10 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route(
             "/api/chat/sessions/:id/messages",
             get(chat::earlier_messages_handler).post(chat::post_message_handler),
+        )
+        .route(
+            "/api/chat/sessions/:id/private-input",
+            post(private_input::handle),
         )
         .route(
             "/api/chat/sessions/:id/execute",

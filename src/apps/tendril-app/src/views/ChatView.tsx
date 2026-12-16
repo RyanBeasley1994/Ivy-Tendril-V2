@@ -1,4 +1,5 @@
 import { describeBridgeError } from "../types/api";
+import { ManagerSecret } from "./chat/ManagerSecret";
 import { LiveActivity } from "../components/chat/LiveActivity";
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
 import { ChatInput, ChatMessageList } from "@ivy-interactive/components/renderers";
@@ -38,6 +39,7 @@ import { resolveJobState } from "../utils/jobStatus";
 import {
   ArrowDown,
   HelpCircle,
+  KeyRound,
   Mic,
   Paperclip,
   Plus,
@@ -395,6 +397,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
     jobs,
   ]);
 
+  const [secretSession, setSecretSession] = useState<string | null>(null);
+  useEffect(() => setSecretSession(null), [activeSessionId]);
   const managerThread = activeSession?.id.startsWith("manager-");
   const prepareAction = useCallback((text: string) => {
     if (composerSessionRef.current !== activeSessionId) return;
@@ -1215,12 +1219,21 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       <DropdownMenuItem data-testid="composer-attach-button" onSelect={() => handleAttachClick()}>
                         <Paperclip className="size-4" /> {t("composer.attach")}
                       </DropdownMenuItem>
+                      {managerThread && activeSession && (
+                        <DropdownMenuItem onSelect={() => setSecretSession(activeSession.id)}>
+                          <KeyRound className="size-4" /> Give secret
+                        </DropdownMenuItem>
+                      )}
                       <DropdownMenuItem disabled={voiceStatus !== "idle"} onSelect={() => void toggleVoiceRecording()}>
                         <Mic className="size-4" /> {t("composer.voice")}
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
 
+                  {activeSession && secretSession === activeSession.id && (
+                    <ManagerSecret id={activeSession.id} title={displayTitle(activeSession, t)}
+                      busy={isGenerating} close={() => setSecretSession(null)} />
+                  )}
                   <ChatInput
                     ref={textareaRef}
                     id="chat-composer"

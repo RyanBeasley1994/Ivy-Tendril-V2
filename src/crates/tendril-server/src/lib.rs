@@ -227,6 +227,7 @@ pub async fn run_server(
     manager_scheduler::spawn_manager_scheduler(state.clone());
     telegram::spawn(state.clone());
     support_triage::spawn(state.clone());
+    manager_tasks::captures::spawn(tendril_home.clone());
     spawn_worktree_reaper(tendril_home.clone());
     spawn_cost_backfill(tendril_home.clone());
     // No background release check: it polled upstream Ivy Tendril's GitHub releases, which this fork

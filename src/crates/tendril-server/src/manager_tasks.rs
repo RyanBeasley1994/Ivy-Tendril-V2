@@ -15,6 +15,8 @@
 //! the worktree stay the manager's to see through. [`loose_ends`] is how the patrol holds it to that,
 //! for tasks and for missions alike.
 
+pub(crate) mod captures;
+
 use crate::patrol::Finding;
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
@@ -836,6 +838,43 @@ pub async fn loose_ends(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_retention_protects_live_tasks_and_other_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let root = home.join("Projects/Acme/TaskEvidence");
+        let now = chrono::Utc::now();
+        let old = now - chrono::Duration::days(31);
+        let cutoff = now - chrono::Duration::days(30);
+        let mut recent = task("bbbbbbbb", true);
+        recent.finished_at = Some(now.to_rfc3339());
+        let mut expired = task("cccccccc", true);
+        expired.finished_at = Some(old.to_rfc3339());
+        let keep = [
+            "aaaaaaaa/Artifacts/live.png", "bbbbbbbb/Artifacts/recent.png",
+            "cccccccc/Artifacts/evidence.json", "cccccccc/recovery.claim",
+            "other/Artifacts/file.png", "dddddddd/Artifacts/new.png",
+        ];
+        let remove = ["cccccccc/Artifacts/screenshots/old.png", "dddddddd/Artifacts/videos/old.webm"];
+        for file in keep.iter().chain(remove.iter()) {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let f = std::fs::File::create(path).unwrap();
+            if !file.ends_with("new.png") {
+                f.set_modified(old.into()).unwrap();
+            }
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("aaaaaaaa/Artifacts"), root.join("dddddddd/Artifacts/screenshots")).unwrap();
+        std::fs::write(path(home), b"invalid").unwrap();
+        assert!(captures::prune(home, cutoff).is_err());
+        write(home, &TaskFile { tasks: vec![task("aaaaaaaa", true), recent, expired] });
+        assert_eq!(captures::prune(home, cutoff).unwrap(), 2);
+        assert_eq!(captures::prune(home, cutoff).unwrap(), 0);
+        for file in keep { assert!(root.join(file).exists(), "{file}"); }
+        for file in remove { assert!(!root.join(file).exists(), "{file}"); }
+    }
 
     fn task(id: &str, own_worktree: bool) -> Task {
         Task {

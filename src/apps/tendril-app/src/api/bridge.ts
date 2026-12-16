@@ -363,7 +363,21 @@ function vaultPath(vaultId: string | undefined, suffix = ""): string {
   return `/api/vaults/${encodeURIComponent(vaultId?.trim() || "default")}${suffix}`;
 }
 
+export type PrivateRequest =
+  | { action: "list" }
+  | { action: "save"; name: string; value: string }
+  | { action: "remove"; name: string }
+  | { action: "use"; name: string; instruction: string }
+  | { action: "once"; value: string; instruction: string };
+
 export const tauriClient = {
+  async managerPrivateInput(this: void, id: string, request: PrivateRequest): Promise<string[]> {
+    if (!isTauri() && !window.isSecureContext) throw new Error("HTTPS required");
+    return invokeOrFetch<string[]>("cmd_manager_private_input", { id, request },
+      `/api/chat/sessions/${encodeURIComponent(id)}/private-input`,
+      { method: "POST", body: JSON.stringify(request), redirect: "error", cache: "no-store" });
+  },
+
   async checkServiceHealth(this: void): Promise<ServiceHealth> {
     return invoke<ServiceHealth>("cmd_check_service_health");
   },

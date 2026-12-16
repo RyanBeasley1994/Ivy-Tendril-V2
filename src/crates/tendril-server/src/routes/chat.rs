@@ -234,7 +234,10 @@ pub async fn delete_session_handler(
     Path(id): Path<String>,
 ) -> impl IntoResponse {
     match state.chat_manager.delete_session(&id).await {
-        Ok(_) => (StatusCode::OK, Json(json!({ "deleted": true }))),
+        Ok(_) => {
+            state.manager_inputs.lock().await.remove(&id);
+            (StatusCode::OK, Json(json!({ "deleted": true })))
+        }
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": e.to_string() })),

@@ -20,6 +20,12 @@ Project work     3    1 waiting       Screenshots
 
 Start with decisions, then current work. A rotating arc means a task is running. A clock means queued. A stationary amber marker means work needs attention. Keep text labels for every state. Click a row to inspect its mission, job or worker. Keep the project settings and history available outside the conversation.
 
+### Give a manager a secret
+
+Choose **+ → Give secret** in a manager conversation. Put the credential in the masked field. The instruction is visible in chat. Use **Use once** for a single request or check **Keep for this manager**, supply a non-sensitive label, and save. Select a saved label to use it or remove it with the trash button. Saved values live in server memory until removed, the conversation is deleted, or the daemon restarts. Removal does not recall a value from a running process.
+
+Only the selected request receives `FORGE_PRIVATE_INPUT`. A busy manager cannot queue a secret. Scheduled turns, workers and follow-ups do not automatically receive it. The app uses HTTPS for remote requests. Forge suppresses the private turn's tool stream and replaces exact copies of the value in the final response. The agent process and its child tools have access to the value. Use trusted tools and narrowly scoped credentials, as encoded output, third-party logs and external agent histories are outside this protection.
+
 ## 2. Decisions in context
 
 Show one compact activity block per turn. Display the current tool and a count, with the actual calls available on expansion. Keep the manager's answer separate. Use a question card for choices, let the operator change a selection before submission, and persist the answer in its original thread. Suggested actions prepare editable replies. Only Send starts work.
@@ -27,6 +33,10 @@ Show one compact activity block per turn. Display the current tool and a count, 
 ## 3. Evidence
 
 Open captures on demand from the conversation. Start on screenshots and offer recordings in the same window. Include the step, observed outcome and related work. Keep selection stable across refreshes. Escape goes back one level. Use test data and exclude secrets and personal details.
+
+For remote previews, add the exact public hostname (without scheme or port) to `security.allowedHosts` in the daemon's config. Restart the desktop app to clear any cached preview refusals.
+
+The server checks worker screenshots and recordings in `Projects/<project>/TaskEvidence/<task>/Artifacts` on startup and daily. It removes media older than 30 days once the task has been finished for 30 days. If checkout cleanup already removed the task record, the file's modification time determines expiry. Active tasks, plan evidence, and other files are preserved.
 
 ## 4. Running projects
 

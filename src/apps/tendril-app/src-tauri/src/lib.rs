@@ -255,6 +255,7 @@ pub fn run() {
             cmd_delete_chat_session,
             cmd_post_chat_message,
             cmd_execute_chat_turn,
+            cmd_manager_private_input,
             cmd_cancel_chat_turn,
             cmd_answer_chat_questions,
             cmd_get_chat_queue,
