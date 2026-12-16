@@ -12,6 +12,7 @@ pub mod health;
 pub mod http;
 pub mod inbox;
 pub mod jobs;
+pub mod managed_updates;
 pub mod mcp;
 pub mod missions;
 pub mod models;

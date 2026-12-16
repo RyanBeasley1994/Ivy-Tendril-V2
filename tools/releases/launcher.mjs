@@ -1,7 +1,7 @@
 // Run instead of the daemon or the portable desktop. The supervisor is never
 // replaced by a release. Only a healthy child advances the installed pointer.
-import { spawn } from "node:child_process";
-import { createPublicKey, randomBytes, generateKeyPairSync } from "node:crypto";
+import { spawn, spawnSync } from "node:child_process";
+import { createPublicKey, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import {
@@ -17,34 +17,66 @@ import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { provider } from "./provider.mjs";
-import { atomic, authenticate, download, read, unpack } from "./feed.mjs";
-
-if (process.argv[2] === "keygen") {
-  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-  writeFileSync("release.key", privateKey.export({ format: "pem", type: "pkcs8" }), {
-    mode: 0o600,
-    flag: "wx",
-  });
-  writeFileSync("release.pub", publicKey.export({ format: "pem", type: "spki" }), { flag: "wx" });
-  process.exit(0);
-}
+import { atomic, authenticate, download, read, unpack, RELEASE_KEY } from "./feed.mjs";
 
 process.umask(0o077);
-const config = read(process.argv[2]);
-const { channel, feed, repository, bootstrap } = config;
+const automatic = process.argv[2] === "--auto";
+const kind = process.argv[3];
+const config = automatic
+  ? {
+      kind,
+      channel: "nightly",
+      root: join(homedir(), ".local", "share", "tendril-" + kind + "-nightly"),
+    }
+  : read(process.argv[2]);
+// Ignore legacy subscriber feed URLs. The provider reads its own local channel.
+const { channel, repository, bootstrap } = config;
 const desktop = config.kind === "desktop";
-const target = (desktop ? "" : "server-") + process.platform + "-" + process.arch;
+const cliOnly = automatic && kind === "cli";
+// Mac and Windows archives include the native CLI beside the desktop executable.
+const bundledCli =
+  !repository && !config.publicKey && !desktop && ["darwin", "win32"].includes(process.platform);
+const target = (desktop || bundledCli ? "" : "server-") + process.platform + "-" + process.arch;
 if (
   !/^[a-z][a-z0-9-]{0,31}$/.test(channel) ||
-  !["server", "desktop"].includes(config.kind) ||
-  (repository && (desktop || feed || !bootstrap || !config.branch || !config.signingKey)) ||
-  (!feed && !repository) ||
-  (feed && !feed.endsWith("/"))
+  (!cliOnly && !["server", "desktop"].includes(config.kind)) ||
+  (repository && (desktop || config.feed || !bootstrap || !config.branch || !config.signingKey))
 )
   throw Error("Invalid release configuration");
 const root = resolve(config.root);
 mkdirSync(root, { recursive: true });
-const publicKey = createPublicKey(readFileSync(config.publicKey));
+// Never have two checkers rotate the same installed directories.
+const lock = join(root, "supervisor.pid");
+function claim() {
+  try {
+    writeFileSync(lock, String(process.pid), { flag: "wx" });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    const pid = Number(readFileSync(lock, "utf8"));
+    if (!Number.isSafeInteger(pid) || pid < 1) throw Error("Invalid supervisor lock");
+    try {
+      // A restarted container can reuse its previous PID.
+      if (pid === process.pid) throw Object.assign(new Error("Restarted"), { code: "ESRCH" });
+      process.kill(pid, 0);
+      return false;
+    } catch (err) {
+      if (err.code !== "ESRCH") throw err;
+    }
+    rmSync(lock);
+    writeFileSync(lock, String(process.pid), { flag: "wx" });
+  }
+  process.on("exit", () => {
+    if (existsSync(lock) && readFileSync(lock, "utf8") === String(process.pid)) rmSync(lock);
+  });
+  return true;
+}
+if (!claim()) {
+  console.error("Another Forge updater is already running for this installation.");
+  process.exit(cliOnly ? 1 : 0);
+}
+const publicKey = config.publicKey ? createPublicKey(readFileSync(config.publicKey)) : RELEASE_KEY;
+if (repository && !publicKey.equals(RELEASE_KEY))
+  throw Error("Provider key does not match the Forge client signing key");
 if (publicKey.asymmetricKeyType !== "ed25519") throw Error("Expected Ed25519 release public key");
 const installedFile = join(root, "installed.json");
 let installed = read(installedFile, { id: 0, failed: 0 });
@@ -59,6 +91,24 @@ let child,
   requestExit = false;
 const token = randomBytes(32).toString("hex");
 const builder = repository ? provider(config, root, target) : null;
+const cliFile = bundledCli
+  ? process.platform === "darwin"
+    ? "Forge.app/Contents/MacOS/tendril"
+    : "tendril.exe"
+  : "tendril";
+if (cliOnly) {
+  await check();
+  if (pending) {
+    const child = spawnSync(join(root, String(pending), cliFile), ["--version"], {
+      timeout: 15000,
+      env: { ...process.env, TENDRIL_DISABLE_AUTO_UPDATE: "1" },
+    });
+    if (child.status !== 0) throw Error("CLI startup failed");
+    recordHealthy();
+  }
+  console.log(update, "· CLI build", installed.id || "local");
+  process.exit(0);
+}
 const controller = createServer(async (req, res) => {
   function reply(code, body) {
     res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -109,6 +159,13 @@ async function probe(idle) {
   try {
     const info = read(master);
     if (info.pid !== child.pid || info.port !== port) return false;
+    if (!idle) {
+      const response = await fetch("http://127.0.0.1:" + port + "/api/health", {
+        redirect: "error",
+        signal: AbortSignal.timeout(3000),
+      });
+      return response.ok && (await response.json()).pid === child.pid;
+    }
     const headers = { Authorization: "Bearer " + info.secret };
     if (process.env.TENDRIL_API_KEY) headers["X-Api-Key"] = process.env.TENDRIL_API_KEY;
     const response = await fetch("http://127.0.0.1:" + port + "/api/releases/idle", {
@@ -118,7 +175,7 @@ async function probe(idle) {
     });
     if (!response.ok) return false;
     const result = await response.json();
-    return result.pid === child.pid && (!idle || result.idle === true);
+    return result.pid === child.pid && result.idle === true;
   } catch {
     return false;
   }
@@ -148,17 +205,21 @@ async function launch(id) {
   lastBeat = 0;
   requestExit = false;
   const dir = id ? join(root, String(id)) : bootstrap;
-  if (!dir || stopping) return false;
+  if ((!dir && !automatic) || stopping) return false;
   const executable = desktop
     ? {
         darwin: "Forge.app/Contents/MacOS/tendril-app",
         win32: "tendril-app.exe",
         linux: "Forge.AppImage",
       }[process.platform]
-    : "tendril";
+    : cliFile;
   child = startChild(
-    join(dir, executable),
-    desktop ? [] : ["run", "--host", config.host || "127.0.0.1", "--port", String(port)],
+    dir ? join(dir, executable) : process.argv[4],
+    automatic
+      ? process.argv.slice(5)
+      : desktop
+        ? []
+        : ["run", "--host", config.host || "127.0.0.1", "--port", String(port)],
     { env },
   );
   for (let attempt = 0; attempt < 60; attempt++) {
@@ -184,8 +245,8 @@ async function check() {
   const temp = mkdtempSync(join(root, "incoming-"));
   try {
     const pointer = channel + ".json";
-    if (feed) await download(feed, pointer, join(temp, pointer));
-    const envelope = read(join(feed ? temp : join(root, "feed"), pointer));
+    if (!repository) await download(pointer, join(temp, pointer));
+    const envelope = read(join(repository ? join(root, "feed") : temp, pointer));
     if (!envelope) {
       update = "Waiting for first release";
       return;
@@ -203,13 +264,17 @@ async function check() {
       update = "Allowing subscribers to update first";
       return;
     }
+    if (cliOnly && process.argv[4] === "--check") {
+      update = "Available build " + next.id;
+      return;
+    }
     const dest = join(root, String(next.id));
     update = "Downloading build " + next.id;
     const name = next.hash + ".tgz";
-    if (feed) await download(feed, name, join(temp, name));
+    if (!repository) await download(name, join(temp, name));
     const dir = join(temp, "bundle");
     mkdirSync(dir);
-    await unpack(join(feed ? temp : join(root, "feed"), name), dir, next.hash);
+    await unpack(join(repository ? join(root, "feed") : temp, name), dir, next.hash);
     if (existsSync(dest)) rmSync(dest, { recursive: true, force: true });
     renameSync(dir, dest);
     pending = next.id;
@@ -224,12 +289,7 @@ async function activate() {
   healthy = false;
   await Promise.all([stop(web), stop(child)]);
   if (await launch(pending)) {
-    const previous = installed.previous;
-    installed = { id: pending, previous: installed.id };
-    atomic(installedFile, installed);
-    update = "Up to date";
-    if (Number.isSafeInteger(previous) && previous > 0 && previous !== installed.id)
-      rmSync(join(root, String(previous)), { recursive: true, force: true });
+    recordHealthy();
   } else {
     await Promise.all([stop(web), stop(child)]);
     installed.failed = pending;
@@ -241,8 +301,23 @@ async function activate() {
   restarting = false;
 }
 
-if (installed.id || bootstrap) {
-  if (!(await launch(installed.id))) await shutdown(1);
+function recordHealthy() {
+  const previous = installed.previous;
+  installed = { id: pending, previous: installed.id };
+  atomic(installedFile, installed);
+  update = "Up to date";
+  if (Number.isSafeInteger(previous) && previous > 0 && previous !== installed.id)
+    rmSync(join(root, String(previous)), { recursive: true, force: true });
+}
+
+if (installed.id || bootstrap || automatic) {
+  if (!(await launch(installed.id))) {
+    if (!automatic || !installed.id || stopping) await shutdown(1);
+    await stop(child);
+    installed = { id: installed.previous || 0, failed: installed.id };
+    atomic(installedFile, installed);
+    if (!(await launch(installed.id))) await shutdown(1);
+  }
 }
 let checking = false,
   nextCheck = 0;

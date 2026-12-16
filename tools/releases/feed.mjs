@@ -1,6 +1,6 @@
 // Immutable archives and one atomically replaced, signed channel pointer.
 import { createServer } from "node:http";
-import { createHash, sign, verify, randomUUID } from "node:crypto";
+import { createHash, createPublicKey, sign, verify, randomUUID } from "node:crypto";
 import {
   createReadStream,
   createWriteStream,
@@ -65,10 +65,16 @@ export function authenticate(envelope, key, channel, target, installed) {
   return { id: release.id, published: release.published ?? release.id, hash };
 }
 
-export async function download(base, name, destination) {
-  if (!base.startsWith("https://") && !/^http:\/\/127\.0\.0\.1:\d+\//.test(base))
-    throw Error("Use HTTPS");
-  const response = await fetch(new URL(name, base), {
+// Trust comes from the manually installed build, never the download host.
+export const RELEASE_KEY = createPublicKey(`-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAXHSHGJy9OXCyjtBH0+7tS0b+lYr2RbmFa92BtBWZ9k0=
+-----END PUBLIC KEY-----`);
+export const UPDATE_ORIGIN = "https://forge.beasley.dev:443";
+
+export async function download(name, destination) {
+  if (!/^(?:[a-z][a-z0-9-]{0,31}\.json|[a-f0-9]{64}\.tgz)$/.test(name))
+    throw Error("Invalid update filename");
+  const response = await fetch(UPDATE_ORIGIN + "/" + name, {
     redirect: "error",
     signal: AbortSignal.timeout(600000),
     cache: "no-store",

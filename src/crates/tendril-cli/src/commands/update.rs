@@ -167,6 +167,12 @@ pub fn is_bundled_sidecar(exe: &Path) -> bool {
 }
 
 pub async fn handle_update(args: UpdateArgs) -> anyhow::Result<()> {
+    if tendril_core::managed_updates::enabled() {
+        if args.check || confirm("Install the latest signed Forge CLI build? [y/N]", args.yes, false)? {
+            tendril_core::managed_updates::check_cli(args.check)?;
+        }
+        return Ok(());
+    }
     let current_exe = std::env::current_exe()?;
     // A `.old` binary can only be deleted once the process holding it has exited, which on Windows
     // means the next run rather than the one that swapped it.

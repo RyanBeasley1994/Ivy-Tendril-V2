@@ -285,12 +285,28 @@ fn init_logging() {
 }
 
 fn main() -> anyhow::Result<()> {
+    tendril_core::managed_updates::cli();
     let cli = Cli::parse();
     // Only the daemon: launchd/systemd start it with a bare PATH, so it cannot otherwise find agent
     // CLIs installed under the user's home. Every other command runs from a shell that already has
     // them. Before the runtime starts any thread, because this writes the process environment.
     if matches!(cli.command, Commands::Serve { .. } | Commands::Run { .. }) {
         tendril_core::user_path::extend_process_path();
+        // The supervisor probes a loopback HTTP listener. A custom TLS
+        // listener retains its own startup and certificate handling.
+        let port = match &cli.command {
+            Commands::Run { port, .. } => Some(port.unwrap_or(5010)),
+            Commands::Serve {
+                port,
+                tls_cert: None,
+                ..
+            } => Some(*port),
+            _ => None,
+        };
+        if let Some(port) = port {
+            let home = cli.home.clone().unwrap_or_else(get_default_tendril_home);
+            tendril_core::managed_updates::server(&home, port);
+        }
     }
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()

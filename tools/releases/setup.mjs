@@ -1,21 +1,19 @@
 // One-time enrollment. Never copy a provider's private key to subscribers.
-import { createPublicKey, generateKeyPairSync } from "node:crypto";
+import { createPublicKey } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { run } from "./feed.mjs";
+import { run, UPDATE_ORIGIN, RELEASE_KEY } from "./feed.mjs";
 
-const [kind, url, keyPath, channel = "nightly"] = process.argv.slice(2);
+const [kind, channel = "nightly", ...extra] = process.argv.slice(2);
 const provider = kind === "provider";
 if (
   !["desktop", "server", "provider"].includes(kind) ||
   !/^[a-z][a-z0-9-]{0,31}$/.test(channel) ||
-  (provider ? !!url : !url || !keyPath)
-) {
-  throw Error(
-    "Usage: node setup.mjs provider | <desktop|server> <https-feed> <release.pub> [channel]",
-  );
-}
+  extra.length ||
+  (provider && process.argv.length !== 3)
+)
+  throw Error("Usage: node setup.mjs provider | <desktop|server> [channel]");
 const dir = join(homedir(), ".config", "tendril-release");
 const data = join(homedir(), ".local", "share");
 const name = provider ? "provider" : kind + "-" + channel;
@@ -33,17 +31,15 @@ if (provider) {
   if (!branch) throw Error("Check out the branch you want to publish first");
   const signingKey = join(dir, "release.key");
   const publicKey = join(dir, "release.pub");
-  if (!existsSync(signingKey) && !existsSync(publicKey)) {
-    const pair = generateKeyPairSync("ed25519");
-    writeFileSync(signingKey, pair.privateKey.export({ type: "pkcs8", format: "pem" }), options);
-    writeFileSync(publicKey, pair.publicKey.export({ type: "spki", format: "pem" }), options);
-  }
+  if (!existsSync(signingKey) || !existsSync(publicKey))
+    throw Error(
+      "Restore the original release.key and release.pub in " +
+        dir +
+        " before enabling this provider",
+    );
   const expected = createPublicKey(readFileSync(publicKey));
-  if (
-    expected.asymmetricKeyType !== "ed25519" ||
-    !expected.equals(createPublicKey(readFileSync(signingKey)))
-  )
-    throw Error("Existing signing key and public key must be a matching Ed25519 pair");
+  if (!expected.equals(RELEASE_KEY) || !expected.equals(createPublicKey(readFileSync(signingKey))))
+    throw Error("Signing key must match the pinned Forge public key");
   config = {
     kind: "server",
     root: join(data, "tendril-fleet"),
@@ -61,15 +57,8 @@ if (provider) {
   console.log("Release source", repository, branch);
   console.log("Subscriber public key", publicKey);
 } else {
-  const feed = new URL(url);
-  if (feed.protocol !== "https:" || feed.username || feed.password || feed.search || feed.hash)
-    throw Error("Provide a private HTTPS feed URL without credentials or query parameters");
-  if (!feed.pathname.endsWith("/")) feed.pathname += "/";
-  const key = createPublicKey(readFileSync(keyPath));
-  if (key.asymmetricKeyType !== "ed25519") throw Error("Expected an Ed25519 public key");
-  const publicKey = join(dir, name + ".pub");
-  writeFileSync(publicKey, key.export({ type: "spki", format: "pem" }), options);
-  config = { kind, root: join(data, "tendril-" + name), channel, publicKey, feed: feed.href };
+  config = { kind, root: join(data, "tendril-" + name), channel };
+  console.log("Update source", UPDATE_ORIGIN);
 }
 writeFileSync(path, JSON.stringify(config, null, 2) + "\n", options);
 console.log("Created", path);

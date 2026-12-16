@@ -87,7 +87,7 @@ address under **Settings → Remote Server**.
 
 ### Managed updates
 
-To build a release from **Settings → Advanced → Updates** and have enrolled machines install it when idle, follow the [coding-env provider and client setup](tools/releases/README.md).
+After pulling the repo, quit Forge and run `bash tools/releases/update.sh` on macOS or `bash tools/releases/update.sh cli` for a standalone CLI. Release builds check the signed Forge feed automatically. See [provider setup and client installation](tools/releases/README.md) for prerequisites and deployment steps.
 
 ### Tests
 
