@@ -18,6 +18,10 @@ const MODULES: &[(&str, &[u8])] = &[
         include_bytes!("../../../../tools/releases/feed.mjs"),
     ),
     (
+        "mac-bundle.mjs",
+        include_bytes!("../../../../tools/releases/mac-bundle.mjs"),
+    ),
+    (
         "provider.mjs",
         include_bytes!("../../../../tools/releases/provider.mjs"),
     ),

@@ -421,3 +421,48 @@ test(
     assert.match(status.update, /retry/);
   },
 );
+
+test(
+  "Mac updates preserve the Dock bookmark and restore the prior app on rollback",
+  {
+    skip: process.platform !== "darwin",
+  },
+  async (t) => {
+    const { swapMacBundle } = await import("./mac-bundle.mjs");
+    const { statSync, copyFileSync } = await import("node:fs");
+    const root = mkdtempSync(join(tmpdir(), "forge-dock-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    async function bundle(name, id = "com.spacecorps.tendril.app") {
+      const app = join(root, name + ".app");
+      mkdirSync(join(app, "Contents/MacOS"), { recursive: true });
+      copyFileSync("/usr/bin/true", join(app, "Contents/MacOS/tendril-app"));
+      writeFileSync(
+        join(app, "Contents/Info.plist"),
+        `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${id}</string><key>CFBundleExecutable</key><string>tendril-app</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>${name}</string></dict></plist>`,
+      );
+      await run(root, "/usr/bin/codesign", "--force", "--sign", "-", app);
+      return app;
+    }
+    const app = await bundle("Forge");
+    const next = await bundle("Next");
+    const inode = statSync(app).ino;
+    function check(name) {
+      assert.equal(statSync(app).ino, inode);
+      assert.ok(
+        readFileSync(join(app, "Contents/Info.plist"), "utf8").includes(
+          "<string>" + name + "</string>",
+        ),
+      );
+    }
+    const candidate = swapMacBundle(app, next);
+    check("Next");
+    candidate.rollback();
+    check("Forge");
+    const wrong = await bundle("Wrong", "com.example.other");
+    assert.throws(() => swapMacBundle(app, wrong), /Unexpected application/);
+    check("Forge");
+    swapMacBundle(app, next).commit();
+    check("Next");
+  },
+);

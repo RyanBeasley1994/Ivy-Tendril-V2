@@ -16,6 +16,7 @@ import {
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
+import { swapMacBundle } from "./mac-bundle.mjs";
 import { provider } from "./provider.mjs";
 import { atomic, authenticate, download, read, unpack, RELEASE_KEY } from "./feed.mjs";
 
@@ -32,6 +33,14 @@ const config = automatic
 // Ignore legacy subscriber feed URLs.
 const { channel, repository, bootstrap } = config;
 const desktop = config.kind === "desktop";
+// Use the original installation for every managed launch, including relaunches.
+const macApp =
+  automatic &&
+  desktop &&
+  process.platform === "darwin" &&
+  process.argv[4] === "/Applications/Forge.app/Contents/MacOS/tendril-app"
+    ? "/Applications/Forge.app"
+    : null;
 const cliOnly = automatic && kind === "cli";
 // Mac and Windows archives include the native CLI beside the desktop executable.
 const bundledCli =
@@ -202,7 +211,7 @@ async function launch(id) {
       }[process.platform]
     : cliFile;
   child = startChild(
-    dir ? join(dir, executable) : process.argv[4],
+    dir && !macApp ? join(dir, executable) : process.argv[4],
     automatic
       ? process.argv.slice(5)
       : desktop
@@ -300,10 +309,27 @@ async function activate() {
   restarting = true;
   healthy = false;
   await Promise.all([stop(web), stop(child)]);
+  let swap;
+  if (macApp) {
+    try {
+      swap = swapMacBundle(macApp, join(root, String(pending), "Forge.app"));
+    } catch (error) {
+      console.error(error);
+      installed.failed = pending;
+      atomic(installedFile, installed);
+      update = "Could not install build " + pending;
+      pending = null;
+      restarting = false;
+      if (!(await launch(installed.id))) await shutdown(1);
+      return;
+    }
+  }
   if (await launch(pending)) {
     recordHealthy();
+    swap?.commit();
   } else {
     await Promise.all([stop(web), stop(child)]);
+    swap?.rollback();
     installed.failed = pending;
     atomic(installedFile, installed);
     update = "Rolled back failed build " + pending;
@@ -326,6 +352,10 @@ if (installed.id || bootstrap || automatic) {
   if (!(await launch(installed.id))) {
     if ((!automatic && !bootstrap) || !installed.id || stopping) await shutdown(1);
     await Promise.all([stop(child), stop(web)]);
+    if (macApp) {
+      if (!installed.previous) await shutdown(1);
+      swapMacBundle(macApp, join(root, String(installed.previous), "Forge.app")).commit();
+    }
     installed = { id: installed.previous || 0, failed: installed.id };
     atomic(installedFile, installed);
     if (!(await launch(installed.id))) await shutdown(1);

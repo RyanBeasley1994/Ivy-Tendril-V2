@@ -52,7 +52,7 @@ git pull --ff-only origin development
 bash tools/releases/update.sh
 ```
 
-The script builds and installs `/Applications/Forge.app`, keeps a backup, and opens it. Forge also provisions its bundled CLI in the Tendril home. If `command -v tendril` points to a separate standalone install, upgrade that too. For a standalone Apple Silicon CLI run
+The script builds and installs `/Applications/Forge.app`, keeps a backup, and opens it. For an older Mac launcher that runs from a numbered folder, perform this upgrade once. Pin the copy in Applications if an existing Dock shortcut points into the update cache. Forge also provisions its bundled CLI in the Tendril home. If `command -v tendril` points to a separate standalone install, upgrade that too. For a standalone Apple Silicon CLI run
 
 ```sh
 git pull --ff-only origin development
@@ -61,7 +61,7 @@ bash tools/releases/update.sh cli
 
 The CLI installer targets the existing executable on PATH or `~/.local/bin/tendril`. For a symlink, specify the actual file with `TENDRIL_CLI_PATH`. Restart an existing daemon once when idle. Use the normal app icon, service or CLI from then on. Stop any previous manually configured launcher before switching. The publishing VPS continues to use `coding-env.sh`.
 
-No client config, key file or login item is needed. Keep Node 22+ and tar installed. Forge and the standard HTTP `tendril run` and `tendril serve` entry points start the embedded checker in release builds. They can start locally when the feed is offline. Debug builds, custom TLS listeners and processes with `TENDRIL_DISABLE_AUTO_UPDATE=1` skip automatic startup. The checker stages signed versions under `~/.local/share`. The original executable is retained as the startup and recovery path.
+No client config, key file or login item is needed. Keep Node 22+ and tar installed. Forge and the standard HTTP `tendril run` and `tendril serve` entry points start the embedded checker in release builds. They can start locally when the feed is offline. Debug builds, custom TLS listeners and processes with `TENDRIL_DISABLE_AUTO_UPDATE=1` skip automatic startup. The checker stages signed versions under `~/.local/share`. The Mac launcher keeps the running bundle at `/Applications/Forge.app` and atomically exchanges its signed Contents directory. This preserves the Dock bookmark. Other installations keep the original executable as the startup and recovery path.
 
 Short CLI commands check in the background at most every five minutes on use. A healthy signed CLI is selected on the next invocation. `tendril update --check` checks without installing. `tendril update --yes` updates the CLI immediately. Service registration stays bound to the original executable.
 

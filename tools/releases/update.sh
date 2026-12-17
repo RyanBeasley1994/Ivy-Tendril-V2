@@ -52,10 +52,10 @@ mkdir -p src/apps/tendril-app/src-tauri/binaries
 install -m 755 "$out/tendril" "src/apps/tendril-app/src-tauri/binaries/tendril-$target"
 ./src/apps/tendril-app/scripts/release/fetch-opencode-sidecar.sh
 pnpm --filter @ivy-interactive/tendril-app exec tauri build --bundles app
+bundle="$out/bundle/macos/Forge.app"
+codesign --force --deep --sign - "$bundle"
+codesign --verify --deep --strict "$bundle"
 if [[ $kind == package ]]; then
-  bundle="$out/bundle/macos/Forge.app"
-  codesign --force --deep --sign - "$bundle"
-  codesign --verify --deep --strict "$bundle"
   for bin in tendril tendril-app opencode; do
     lipo "$bundle/Contents/MacOS/$bin" -verify_arch arm64
   done
@@ -63,13 +63,15 @@ if [[ $kind == package ]]; then
   exit 0
 fi
 stage=$(mktemp -d /Applications/.forge-update.XXXXXX)
-ditto "$out/bundle/macos/Forge.app" "$stage/Forge.app"
-codesign --force --deep --sign - "$stage/Forge.app"
-codesign --verify --deep --strict "$stage/Forge.app"
-if [[ -d "$app" ]]; then mv "$app" "$stage/Previous.app"; fi
-if ! mv "$stage/Forge.app" "$app"; then
-  if [[ -d "$stage/Previous.app" ]]; then mv "$stage/Previous.app" "$app"; fi
-  exit 1
+if [[ -d "$app" ]]; then
+  ditto "$app" "$stage/Previous.app"
+  node --input-type=module - "$app" "$bundle" <<'NODE'
+import { swapMacBundle } from "./tools/releases/mac-bundle.mjs";
+swapMacBundle(process.argv[2], process.argv[3]).commit();
+NODE
+else
+  ditto "$bundle" "$stage/Forge.app"
+  mv "$stage/Forge.app" "$app"
 fi
 echo "Installed $app. Previous bundle, if any, is in $stage."
 open "$app"
