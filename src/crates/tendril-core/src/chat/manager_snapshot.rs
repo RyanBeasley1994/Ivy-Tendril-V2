@@ -6,7 +6,7 @@
 //! once, in a few lines, and the manager only looks further at what it is about to act on.
 
 use crate::chat::manager_brief::{base_manager_session_id, manager_session_id};
-use crate::missions::model::MissionState;
+use crate::missions::model::{MilestoneState, MissionState};
 use crate::missions::store::{list_missions, missions_dir};
 use crate::models::project::SandboxMode;
 use chrono::{DateTime, Utc};
@@ -110,14 +110,20 @@ fn snapshot_with_settings(
         lines.push("Missions not yet closed:".into());
         for f in live.iter().take(MAX_MISSIONS) {
             let m = &f.mission;
-            let done = m.milestones.len();
+            let passed = m.milestones.iter().filter(|step| step.state == MilestoneState::Passed).count();
+            let total = m.milestones.iter().filter(|step| step.state != MilestoneState::Skipped).count();
+            let current = m.current_job.as_ref().map(|job| {
+                let stage = job.milestone.as_deref().unwrap_or("");
+                let title = m.milestones.iter().find(|step| step.id == stage)
+                    .map(|step| step.title.chars().take(100).collect::<String>()).unwrap_or_default();
+                format!(", job {} {} {stage} {title}", job.job_id, job.step.as_str()).trim_end().to_owned()
+            }).unwrap_or_default();
             let reason = m.pause_reason.as_deref().map(str::trim).filter(|r| !r.is_empty()).map(|r| format!(" ({r})")).unwrap_or_default();
             lines.push(format!(
-                "- {} \"{}\": {}{reason}, {done} milestone{}, last moved {}{}",
+                "- {} \"{}\": {}{reason}, {passed}/{total} milestones passed{current}, last moved {}{}",
                 f.id,
                 m.title,
                 m.state.as_str().to_ascii_lowercase(),
-                if done == 1 { "" } else { "s" },
                 ago(m.updated, now),
                 m.branch.as_deref().map(|b| format!(", branch {b}")).unwrap_or_default(),
             ));
@@ -173,6 +179,20 @@ fn snapshot_with_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_shows_active_job_and_passed_count() {
+        use crate::missions::model::{MissionJobRef, MissionStep, MissionYaml};
+        let home = tempfile::tempdir().unwrap();
+        let mut m = MissionYaml::new("History", "Show fills", "Acme");
+        m.milestones = serde_json::from_str(r#"[{"id":"M1","title":"Read fills","state":"Passed"},{"id":"M2","title":"Show fills"}]"#).unwrap();
+        m.current_job = Some(MissionJobRef {
+            job_id: "01110".into(), step: MissionStep::Retry, milestone: Some("M2".into()), agent: None,
+        });
+        crate::missions::store::create_mission(&missions_dir(home.path()), &m).unwrap();
+        let text = snapshot(home.path(), "Acme", Utc::now());
+        assert!(text.contains("1/2 milestones passed, job 01110 Retry M2 Show fills"), "{text}");
+    }
 
     #[test]
     fn an_idle_project_says_so_in_one_line() {

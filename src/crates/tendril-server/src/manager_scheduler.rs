@@ -316,16 +316,25 @@ async fn patrol(state: &AppState, patrol_state: &mut crate::patrol::PatrolState)
         if state.chat_manager.is_generating(&id).await {
             continue;
         }
+        let goals = std::fs::read_to_string(tendril_core::config::get_project_root_dir(&state.tendril_home, &project)
+            .join("Memory").join("goals.md")).unwrap_or_default();
+        let active: Vec<_> = running.iter().filter(|j| j.project.eq_ignore_ascii_case(&project)).collect();
+        let failures: Vec<_> = failed.iter().filter(|j| j.project.eq_ignore_ascii_case(&project)).collect();
+        let watch = patrol_state.follow_up.entry(project.clone()).or_default();
+        if let Some(message) = watch.check(&goals, &active, &failures, now, std::time::Instant::now()) {
+            crate::routes::projects::refresh_briefing(state, &project).await;
+            if let Err(e) = state.chat_manager.notify_event(&id, &message).await {
+                tracing::debug!("Could not deliver follow-up for {id}: {e}");
+            }
+            continue;
+        }
         let idle_for = now - updated;
         if idle_for < chrono::Duration::minutes(5) { continue; }
         let missions: Vec<_> = all_missions.iter().filter(|f| f.mission.project.eq_ignore_ascii_case(&project)).cloned().collect();
         let live = tracked.contains(&project.to_ascii_lowercase()) || patrol::has_live_work(
-            &missions, running.iter().filter(|j| j.project.eq_ignore_ascii_case(&project)).count(),
+            &missions, active.len(),
         );
-        let goals = if live { String::new() } else {
-            std::fs::read_to_string(tendril_core::config::get_project_root_dir(&state.tendril_home, &project)
-                .join("Memory").join("goals.md")).unwrap_or_default()
-        };
+        let goals = if live { String::new() } else { goals };
         let ready = patrol::ready_goal(&goals);
         let regular = idle_for.to_std().unwrap_or_default() >= patrol::RECENTLY_ACTIVE
             && patrol_state.due(&project, std::time::Instant::now());

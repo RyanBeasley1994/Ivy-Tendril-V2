@@ -15,6 +15,7 @@
 //! Both are deliberately rate-limited so an unfixable situation never turns into an endless loop of
 //! turns that each cost money.
 
+mod follow_up;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tendril_core::missions::model::{MissionFile, MissionState};
@@ -141,9 +142,14 @@ fn only_expedite_open_ready_goals() {
 
 /// What the manager is told when a project has gone quiet and has standing goals.
 pub fn goals_message(goals: &str) -> String {
-    let goals: String = goals.trim().chars().take(GOALS_CHARS).collect();
+    let index = tendril_core::project_memory::open_goal_index(goals, "", 14);
+    let goals = if index.is_empty() {
+        goals.trim().chars().take(GOALS_CHARS).collect::<String>()
+    } else {
+        format!("Open goal excerpts only. Check the relevant full entry for constraints before acting.\n{index}")
+    };
     format!(
-        "Nothing is running in this project and you have been idle for a while. This is the Goals memory, with what the operator asked for:\n\n{goals}\n\n\
+        "Nothing is running in this project and you have been idle for a while. Review the original symptoms in Goals. If a rollout left a feature disabled or the symptom unverified, keep it open and arrange a specific follow-up. Report an unresolved blocker visibly:\n\n{goals}\n\n\
 This reminder grants no new permissions. Respect pauses, holds, blockers, prior approvals and planning-only requests. Check for existing work before starting anything. Go through every authorised open request. Check where it really stands against its \"done when\" (the repository, its pull request, \
 finished and failed work), not where the last report said it was. For each one that is not finished, take the next step and start it: \
 a mission or a plan, with a worker doing the engineering. Move what you have verified to Done and update the memory. \
@@ -154,6 +160,7 @@ Say in one line what you started. If every request is genuinely done and checked
 /// Per-project memory of what has already been raised, so nothing nags in a loop.
 #[derive(Default)]
 pub struct PatrolState {
+    pub(super) follow_up: HashMap<String, follow_up::FollowUp>,
     last_patrol: HashMap<String, Instant>,
     /// The last findings raised, and how many times in a row.
     raised: HashMap<String, (String, u32)>,
@@ -254,6 +261,32 @@ mod tests {
     }
 
     #[test]
+    fn individual_followups_respect_output_holds_and_cooldowns() {
+        let mut watch = follow_up::FollowUp::default();
+        let clock = Instant::now();
+        let now = chrono::Utc::now();
+        let later = clock + Duration::from_secs(901);
+        let goals = "## Open\n- [bug:orders] Orders\n  Now: waiting\n- [bug:held] Delay\n  Now: paused";
+        assert!(watch.check(goals, &[], &[], now, clock).is_none());
+        let mut job = failed_job("1");
+        job.status = JobStatus::Running;
+        job.started_at = Some(now - chrono::Duration::minutes(25));
+        job.last_output_at = Some(now);
+        let msg = watch.check(goals, &[&job], &[], now, later).unwrap();
+        assert!(msg.contains("orders") && !msg.contains("held") && !msg.contains("silent"));
+        assert!(watch.check(goals, &[&job], &[], now, later).is_none());
+        job.last_output_at = None;
+        let mut first = failed_job("2");
+        first.plan_file = "plan-a".into();
+        let mut other = failed_job("3");
+        other.plan_file = "plan-b".into();
+        let msg = watch.check("", &[&job], &[&first, &other], now, later).unwrap();
+        assert!(msg.contains("silent") && !msg.contains("Repeated"));
+        other.plan_file = first.plan_file.clone();
+        assert!(watch.check("", &[], &[&first, &other], now, later).unwrap().contains("Repeated"));
+    }
+
+    #[test]
     fn a_quiet_project_has_nothing_to_patrol() {
         let now = chrono::Utc::now();
         assert!(findings(&[], &[], now).is_empty());
@@ -347,6 +380,9 @@ mod tests {
         assert!(has_live_work(&[], 1));
         assert!(has_live_work(&[mission("1", MissionState::Running, 1, None)], 0));
         assert!(!has_live_work(&[mission("1", MissionState::Completed, 1, None), mission("2", MissionState::Cancelled, 1, None)], 0));
+        let long = format!("## Open\n- Release\n  Now: waiting {}\n- Missing fills\n  Now: ready — verify\n## Done\n- Old error", "x".repeat(8000));
+        let review = goals_message(&long);
+        assert!(review.contains("Missing fills") && !review.contains("Old error"));
         let msg = goals_message("  Ship the trader walkthrough  ");
         assert!(msg.contains("Ship the trader walkthrough") && msg.contains("start it"));
     }

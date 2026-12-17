@@ -147,7 +147,11 @@ pub fn build_chat_agent_prompt_with_state(
     // form named a flag the CLI did not have for as long as it took someone to notice the chat's jobs
     // menu was always empty, because neither half was a command anything could check.
     if manager && session_id != crate::chat::manager_brief::GLOBAL_MANAGER && !session_id.contains("--ticket-") {
-        out.push_str("Scope rule for authorised implementation: large features, migrations, redesigns, dependent stages or three related tasks require a mission. Reuse a matching mission or run `tendril mission create` for the remaining goal now. Do not substitute a task chain or a planning reply. Report the real ID or blocker. Keep single bounded fixes as tasks. Respect existing approvals and explicit operator scope. Never start work for status or advice alone. For every open authorised request act now, confirm a live owner or register a watch/wake before ending. A promise is not a follow-up. Preserve prior scope across topic changes. Verify the actual state after cancellation before retrying.\n");
+        if !is_event_role(role) {
+            out.push_str("Answer the current request first. Default to one short sentence with the result or concrete blocker. Skip preambles, plans, internal IDs and recaps unless needed or requested. For status, use the current snapshot or one focused check when sufficient. Never infer deployment from merge or activity from a scheduled wake. For questions alone do no bookkeeping or unrelated work.\n");
+        }
+        out.push_str("If an already authorised bug is still reproducible, keep ownership through the agreed finish. A report that it still fails continues that request. In this turn start or steer the smallest safe fix, even when a related release passed. If one path is unsafe, pursue a safe alternative in scope immediately. A reminder alone is insufficient. Carry existing merge and deploy approval for that fix through verification of the original symptom. Never extend scope, bypass checks or override a hold. Ask only for a missing decision.\n");
+        out.push_str("Stay on this request or event. Use the supplied state first. Filter large memories and logs by topic before reading. For authorised changes, steer existing work directly with `tendril mission message <id> --text \"<change>\"` when applicable. One fix including tests, merge and rollout stays one task. Large features, migrations, redesigns, dependent deliverables or three related engineering tasks require a mission. Reuse or create it now and report its ID or blocker. Respect scope, approvals and safety checks. Verify after interruption. For waits reuse or register a worker, watch or wake.\n");
     }
     if session_id == crate::chat::manager_brief::GLOBAL_MANAGER {
         out.push_str("Prefer Forge manager_consult for evidence, support_search and support_ticket for read-only Support access, support_handoff for explicit ticket assignments, and manager route for other authorized assignments.\n");
@@ -267,7 +271,7 @@ fn manager_jobs_section(jobs: &[ChatSpawnedJob]) -> String {
         out.push_str(":\n");
         finished[skipped..].iter().for_each(|j| out.push_str(&j.prompt_line()));
     }
-    out.push_str("Missions are not listed here: `tendril mission list` has them.\n---\n\n");
+    out.push_str("This block covers plan jobs only.\n---\n\n");
     out
 }
 
@@ -559,5 +563,13 @@ fn mission_routing_reaches_resumed_project_managers_only() {
     for (session, expected) in [("manager-shop",true),("manager-shop--tab-a",true),("manager-_global",false),("manager-shop--ticket-1",false),("worker",false)] {
         let text = build_chat_agent_prompt(&[], "redesign checkout", session, "user", &[]);
         assert_eq!(text.contains("require a mission"), expected);
+        assert_eq!(text.contains("Default to one short sentence"), expected);
+        assert_eq!(text.contains("mission message <id> --text"), expected);
+        let wake = build_chat_agent_prompt(&[], "Patrol", session, "system", &[]);
+        assert!(!wake.contains("Default to one short sentence"));
+        for turn in [text, wake] {
+            assert_eq!(turn.contains("A reminder alone is insufficient"), expected);
+            assert_eq!(turn.contains("Never extend scope"), expected);
+        }
     }
 }

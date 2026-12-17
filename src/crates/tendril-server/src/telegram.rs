@@ -668,6 +668,32 @@ pub fn enabled(tendril_home: &Path) -> bool {
     load(tendril_home).paired()
 }
 
+/// A paused mission elsewhere in the project doesn't make this reply a question.
+fn decision(content: &str) -> Option<String> {
+    if tendril_core::chat::manager_brief::is_quiet(content) { return None; }
+    let request = content.lines().find_map(|line| {
+        let (_, detail) = line.split_once("· Needs attention ·")?;
+        Some(detail.trim().to_owned())
+    }).or_else(|| crate::push::pending_question(content))?;
+    let text = plain_text(request.trim());
+    (!text.is_empty()).then_some(text)
+}
+
+fn manager_text(content: &str) -> Option<String> {
+    if let Some(question) = decision(content) {
+        if content.contains("· Needs attention ·") || content.contains("```questions") {
+            return Some(question);
+        }
+    }
+    let text = plain_text(content.trim());
+    let lines = text.lines().filter(|line| {
+        let line = line.trim();
+        !(line.starts_with("Job ") && (line.contains("· Recovering ·") || line.contains("· Recovered ·")))
+    }).collect::<Vec<_>>().join("\n");
+    let remaining = lines.trim();
+    (!remaining.is_empty() && !remaining.ends_with("Execution was cancelled.")).then(|| remaining.to_owned())
+}
+
 /// A manager needs the operator. Not sent while the chat is bound to that
 /// manager: its reply has already arrived as part of the conversation.
 pub async fn notify(state: &AppState, project: &str, title: &str, body: &str) {
@@ -675,12 +701,13 @@ pub async fn notify(state: &AppState, project: &str, title: &str, body: &str) {
     if !settings.paired() || settings.bound.as_deref().is_some_and(|b| b.eq_ignore_ascii_case(project)) {
         return;
     }
+    let Some(question) = decision(body) else { return };
     // Already brought back as the answer to a one-off reply.
     if was_sent(project, body) {
         return;
     }
     remember_sent(project, body);
-    send_notice(state, &settings, project, title, body).await;
+    send_notice(state, &settings, project, title, &question).await;
 }
 
 /// Something on a support ticket: a new one, the partner writing, a reply sent, one left to the
@@ -721,7 +748,7 @@ async fn send_notice(state: &AppState, settings: &Settings, project: &str, title
 pub fn forwarded(role: &str, content: &str) -> Option<String> {
     match role {
         "assistant" if tendril_core::chat::manager_brief::is_quiet(content) => None,
-        "assistant" => Some(plain_text(content.trim())).filter(|t| !t.is_empty()),
+        "assistant" => manager_text(content),
         _ => None,
     }
 }
@@ -741,17 +768,25 @@ async fn forward_chat(state: Arc<AppState>) {
         if !settings.paired() {
             continue;
         }
-        // The answer to a one-off reply: brought back once, as a notice, and the chat stays unbound.
+        if message.role != "assistant" || message.content.trim().is_empty() { continue; }
         let answered = AWAITING_ANSWER.lock().ok().and_then(|awaiting| {
             awaiting.iter().find(|p| manager_session_id(p) == session_id).cloned()
         });
-        if let Some(project) = answered.filter(|p| settings.bound.as_deref() != Some(p.as_str())) {
-            if message.role == "assistant" && !message.content.trim().is_empty() && sent.insert(message.id.clone()) {
-                if let Ok(mut awaiting) = AWAITING_ANSWER.lock() {
-                    awaiting.retain(|p| p != &project);
-                }
+        if answered.is_none() && settings.bound.as_deref().is_none_or(|p| manager_session_id(p) != session_id) {
+            continue;
+        }
+        let direct = state.chat_manager.inspect_session(&session_id, |s| {
+            s.messages.iter().rev().skip_while(|m| m.id != message.id).nth(1).is_some_and(|m| m.role == "user")
+        }).await.unwrap_or(false);
+        // The answer to a one-off reply: brought back once, as a notice, and the chat stays unbound.
+        if let Some(project) = answered.filter(|p| direct && settings.bound.as_deref() != Some(p.as_str())) {
+            if let Ok(mut awaiting) = AWAITING_ANSWER.lock() {
+                awaiting.retain(|p| p != &project);
+            }
+            let Some(text) = forwarded(&message.role, &message.content) else { continue };
+            if sent.insert(message.id.clone()) {
                 remember_sent(&project, &message.content);
-                send_notice(&state, &settings, &project, &project, message.content.trim()).await;
+                send_notice(&state, &settings, &project, &project, &text).await;
             }
             continue;
         }
@@ -761,7 +796,7 @@ async fn forward_chat(state: Arc<AppState>) {
         }
         // A reply is announced twice, as an empty stub when its turn starts and whole when it ends;
         // only the whole one has anything to send, and it is sent once.
-        let Some(text) = forwarded(&message.role, &message.content) else { continue };
+        let Some(text) = (if direct { forwarded(&message.role, &message.content) } else { decision(&message.content) }) else { continue };
         if !sent.insert(message.id.clone()) {
             continue;
         }
@@ -943,6 +978,19 @@ mod tests {
         let shown = status_json(&unpaired);
         assert!(shown.get("token").is_none() && shown["pairCode"] == "123456");
         assert!(status_json(&s)["pairCode"].is_null());
+    }
+
+    #[test]
+    fn recovery_chatter_stays_in_forge() {
+        for status in ["Recovering", "Recovered"] {
+            let text = format!("Job 154023565210 · {status} · Retry scheduled.");
+            assert!(decision(&text).is_none());
+            assert!(forwarded("assistant", &text).is_none());
+        }
+        assert!(decision("Eight missions started.").is_none());
+        assert!(forwarded("assistant", "Checking.\nExecution was cancelled.").is_none());
+        assert_eq!(decision("Job 00977 · Needs attention · Which region?").as_deref(), Some("Which region?"));
+        assert_eq!(decision("PR 29 passed.\n\nDeploy to test?").as_deref(), Some("Deploy to test?"));
     }
 
     #[test]

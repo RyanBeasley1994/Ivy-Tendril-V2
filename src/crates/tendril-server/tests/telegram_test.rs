@@ -180,6 +180,12 @@ async fn the_bot_pairs_one_account_talks_to_a_manager_and_answers_nobody_else() 
     says(&fake, 7, 7, "private", "/end");
     until(&fake, "unbound", |f| f.sent.iter().any(|(_, t)| t.starts_with("Stopped talking to Demo-App"))).await;
 
+    let before = fake.lock().unwrap().sent.len();
+    for update in ["Job 00977 · Recovering · Next check at 04:36 UTC.", "Job 00977 · Recovered · PR 30 merged.", "I've started eight missions."] {
+        tendril_server::telegram::notify(&state, "Demo-App", "Demo-App · needs you", update).await;
+    }
+    assert_eq!(fake.lock().unwrap().sent.len(), before);
+
     // A manager's notice arrives while not in a conversation. Replying to it sends that one message
     // and brings back the one answer, without starting a conversation.
     tendril_server::telegram::notify(&state, "Demo-App", "Demo-App · needs you", "**Which** database?").await;

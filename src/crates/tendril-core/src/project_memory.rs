@@ -20,6 +20,9 @@
 //! [`MemoryEntry::stale`]. Writes upsert by slug, so correcting a memory replaces it instead of
 //! adding a contradicting one.
 
+mod bugs;
+pub use bugs::open_bugs;
+
 use crate::error::{Result, TendrilError};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -302,7 +305,11 @@ pub fn write(tendril_home: &Path, project: &str, input: MemoryInput) -> Result<M
     let dir = memory_dir(tendril_home, project);
     std::fs::create_dir_all(&dir)?;
     let now = Utc::now();
-    let created = get(tendril_home, project, &slug).map(|e| e.created).unwrap_or(now);
+    let previous = get(tendril_home, project, &slug);
+    if slug == "goals" && dir.join("goals.md").exists() {
+        bugs::validate(&previous.as_ref().map_err(|_| TendrilError::Validation("Cannot read existing Goals".into()))?.body, &input.body)?;
+    }
+    let created = previous.map(|e| e.created).unwrap_or(now);
     let clean = |v: &[String]| -> Vec<String> {
         let mut seen = HashSet::new();
         v.iter()
@@ -633,12 +640,65 @@ mod tests {
     }
 }
 
+/// Summarise structured open goals without letting a long release log hide later requests.
+/// The index is for finding work, never a replacement for checking scope and holds.
+pub fn open_goal_index(body: &str, query: &str, limit: usize) -> String {
+    let mut goals: Vec<(&str, &str)> = Vec::new();
+    let mut open = false;
+    for line in body.lines() {
+        if line.trim().starts_with("## ") {
+            if open { break; }
+            open = line.trim().eq_ignore_ascii_case("## Open");
+        } else if open {
+            if let Some(title) = line.strip_prefix("- ") {
+                goals.push((title.trim(), ""));
+            } else if let Some(status) = line.trim().strip_prefix("Now: ") {
+                if let Some((_, current)) = goals.last_mut() {
+                    if current.is_empty() { *current = status.trim(); }
+                }
+            }
+        }
+    }
+    let terms: HashSet<_> = tokens(query).into_iter().collect();
+    let mut rows = Vec::new();
+    for (title, status) in goals {
+        let title: String = title.chars().take(140).collect();
+        let status: String = status.chars().take(135).collect();
+        let row = format!("- {title} | Now: {status}");
+        let hits = tokens(&row).into_iter().filter(|t| terms.contains(t)).collect::<HashSet<_>>().len();
+        if query.is_empty() || hits > 0 {
+            let ready = status.split_whitespace().next() == Some("ready");
+            rows.push((std::cmp::Reverse((hits, ready)), row));
+        }
+    }
+    rows.sort_by_key(|(rank, _)| *rank);
+    rows.into_iter().take(limit).map(|(_, row)| row).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn long_release_logs_do_not_hide_open_requests() {
+    let body = format!("## Open\n- Release\n  Now: waiting {}\n- Restore trade history\n  Now: ready — verify\n  Now: obsolete\n## Done\n- Old trade history", "界".repeat(8000));
+    let index = open_goal_index(&body, "trade history", 2);
+    assert_eq!(index, "- Restore trade history | Now: ready — verify");
+    assert_eq!(open_goal_index(&body, "", 1), index);
+    assert!(open_goal_index(&body, "unrelated", 2).is_empty());
+}
+
 /// Short recall for interactive turns. Keep long entries out of the repeated conversation.
 pub fn turn_context(home: &Path, project: &str, query: &str) -> String {
-    let entries = list(home, project);
+    let mut entries = list(home, project);
     let mut out = String::new();
+    if let Some(goals) = entries.iter_mut().find(|e| e.slug == "goals") {
+        let matches = open_goal_index(&goals.body, query, 3);
+        if !matches.is_empty() {
+            out.push_str(&format!("\nMatching open requests (excerpts only, verify scope and holds before action):\n{matches}\n"));
+            entries.retain(|e| e.slug != "goals");
+        }
+    }
+    let mut header = false;
     for (_, entry) in recall(&entries, query, &paths_in(query), 3) {
-        if out.is_empty() {
+        if !header {
+            header = true;
             out.push_str("\nProject notes relevant to this turn (verify against current code)\n");
         }
         let note = if entry.body.is_empty() { &entry.description } else { &entry.body };
