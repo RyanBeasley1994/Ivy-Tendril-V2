@@ -38,7 +38,7 @@
     "pending": "Waiting for the remote branch. Check Git access on the build server.",
     "build": "Test build",
     "publish": "Build & release",
-    "confirm": "Publish {{revision}} to {{channel}}? The publishing server and updated Mac daemons restart immediately, even during active work. Some jobs and sessions may be interrupted. Desktop apps restart when idle.",
+    "confirm": "Publish {{revision}} to {{channel}}? The server, Mac apps and daemons restart as soon as updates are ready. Save drafts first. Active jobs and sessions may be interrupted.",
     "accept": "Confirm release",
     "cancel": "Cancel",
     "history": "Build history",

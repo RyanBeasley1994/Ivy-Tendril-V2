@@ -245,7 +245,7 @@ test("provider pins the checkout, rejects duplicates and only publishes on reque
 });
 
 test(
-  "desktop supervisor waits for idle, then relaunches the signed app",
+  "desktop supervisor restarts a focused app that ignores the exit request",
   { skip: !process.env.TEST_TENDRIL || process.platform === "win32" },
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), "release-desktop-"));
@@ -263,13 +263,12 @@ test(
     writeFileSync(
       join(dir, mac ? "tendril-app" : "Forge.AppImage"),
       `#!/usr/bin/env node
-const fs = require("node:fs");
 async function beat(){
   const response=await fetch("http://127.0.0.1:"+process.env.TENDRIL_DESKTOP_PORT+"/heartbeat",{
     method:"POST", headers:{authorization:"Bearer "+process.env.TENDRIL_DESKTOP_TOKEN},
-    body:JSON.stringify({pid:process.pid,idle:fs.existsSync("idle")})
+    body:JSON.stringify({pid:process.pid,idle:false})
   });
-  if(response.status===202) process.exit(0);
+  if(response.status===202) require("node:fs").writeFileSync("requested","yes");
   setTimeout(beat,200);
 }
 beat();
@@ -300,10 +299,8 @@ beat();
     });
     await waitFor(() => existsSync(join(root, "11")));
     const state = join(root, "installed.json");
-    await delay(1400);
-    assert.equal(existsSync(state), false);
-    writeFileSync(join(root, "idle"), "");
     await waitFor(() => read(state)?.id === 11);
+    assert.ok(existsSync(join(root, "requested")));
   },
 );
 

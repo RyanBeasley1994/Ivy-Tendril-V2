@@ -88,7 +88,7 @@ let child,
   restarting = false,
   stopping = false,
   lastBeat = 0,
-  requestExit = false;
+  exitDeadline = 0;
 const token = randomBytes(32).toString("hex");
 const builder = repository ? provider(config, root) : null;
 const cliFile = bundledCli
@@ -125,8 +125,7 @@ const controller = createServer(async (req, res) => {
       const beat = JSON.parse(raw);
       if (beat.pid !== child?.pid) return reply(403);
       lastBeat = Date.now();
-      requestExit = !!(healthy && pending && beat.idle === true);
-      return reply(requestExit ? 202 : 200);
+      return reply(healthy && pending ? 202 : 200);
     }
     if (desktop || req.url !== "/releases") return reply(404);
     if (req.method === "POST") {
@@ -192,7 +191,7 @@ for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => void shutdo
 async function launch(id) {
   healthy = false;
   lastBeat = 0;
-  requestExit = false;
+  exitDeadline = 0;
   const dir = id ? join(root, String(id)) : bootstrap;
   if ((!dir && !automatic) || stopping) return false;
   const executable = desktop
@@ -288,7 +287,10 @@ async function check() {
     if (existsSync(dest)) rmSync(dest, { recursive: true, force: true });
     renameSync(dir, dest);
     pending = next.id;
-    update = (desktop ? "Waiting for idle to install " : "Installing build ") + next.id;
+    // Allow a clean heartbeat-driven exit. Older focused or suspended apps may
+    // ignore the request, so the supervisor also enforces a bounded restart.
+    if (desktop) exitDeadline = Date.now() + 3000;
+    update = "Installing build " + next.id;
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
@@ -341,7 +343,7 @@ while (!stopping) {
       })
       .finally(() => {
         checking = false;
-        nextCheck = Date.now() + (builder ? 1000 : desktop ? 300000 : 15000);
+        nextCheck = Date.now() + (builder ? 1000 : 15000);
       });
   }
   const exited = child && (child.exitCode !== null || child.signalCode);
@@ -351,8 +353,9 @@ while (!stopping) {
     else if (!(await launch(installed.id))) await shutdown(1);
     continue;
   }
-  if (exited && !(desktop && requestExit && pending)) await shutdown(desktop ? 0 : 1);
+  if (exited && !(desktop && pending)) await shutdown(desktop ? 0 : 1);
   if (web && (web.exitCode !== null || web.signalCode)) await shutdown(1);
-  if (pending && (!desktop || exited) && !builder?.state.busy) await activate();
+  if (pending && (!desktop || exited || Date.now() >= exitDeadline) && !builder?.state.busy)
+    await activate();
   await delay(1000);
 }

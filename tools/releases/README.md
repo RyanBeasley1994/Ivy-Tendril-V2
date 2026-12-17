@@ -78,9 +78,9 @@ After publishing, run `curl -fsS https://forge.beasley.dev:443/nightly.json` on 
 
 ## Update behaviour and recovery
 
-- Mac daemons with the new launcher check every 15 seconds and desktops every five minutes. The provider checks its local publication every second. Existing standalone daemons need the one-time CLI reinstall and restart to replace their original embedded launcher.
+- Mac daemons and desktops with the new launcher check every 15 seconds. The provider checks its local publication every second. Existing standalone daemons need the one-time CLI reinstall and restart to replace their original embedded launcher.
 - The launcher verifies the signature, channel, increasing build ID, target and SHA-256 before extraction. Servers restart immediately after verification. The provider uses its private build with the same ID and Git revision as the signed manifest. Live job processes can reconnect. Incomplete jobs whose processes exit can fail, and chats or terminal sessions can be interrupted.
-- Desktop restart requires five minutes unfocused with no open dialog or detected editor draft. Save work before deploying. The web UI restarts with the server and may require signing in again.
+- Desktop updates request a clean exit, then restart after three seconds if the app is still open. Save drafts before publishing. Older launchers poll every five minutes and may require one last idle update before the new app can accept immediate restarts. Reinstall the launcher with the one-time upgrade for faster polling. The web UI restarts with the server and may require signing in again.
 - A candidate must answer the daemon health probe with the expected process ID or report a mounted desktop shell. On startup failure the launcher restores the previous build and skips the failed ID. This rolls back executables only. Back up data before schema changes. Publish a new build to retry. A first install has no previous build to restore.
 - Settings shows the supervisor build ID. The CLI package version can remain unchanged across builds. Monitor disk space for the Cargo cache and feed archives. The provider retains published archives. The native client embeds the launcher. The provider uses the files in its working checkout.
 
