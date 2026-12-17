@@ -57,7 +57,7 @@ if [[ $kind == package ]]; then
   codesign --force --deep --sign - "$bundle"
   codesign --verify --deep --strict "$bundle"
   for bin in tendril tendril-app opencode; do
-    lipo -verify_arch arm64 "$bundle/Contents/MacOS/$bin"
+    lipo "$bundle/Contents/MacOS/$bin" -verify_arch arm64
   done
   COPYFILE_DISABLE=1 tar -czf "${2:?Missing output archive}" -C "$out/bundle/macos" Forge.app
   exit 0
