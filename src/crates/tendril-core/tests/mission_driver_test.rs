@@ -767,7 +767,7 @@ async fn a_chat_on_a_mission_plan_is_briefed_and_runs_in_its_worktree() {
 }
 
 /// Runs the open milestone through execute and an accepting judge, then the final phase to Review.
-async fn run_to_review(w: &World, folder: &Path) {
+async fn run_to_validation(w: &World, folder: &Path) {
     let branch = read_mission(folder).unwrap().branch.unwrap();
     while read_mission(folder).unwrap().state == MissionState::Running {
         let (job, args) = w.jobs.last();
@@ -784,8 +784,28 @@ async fn run_to_review(w: &World, folder: &Path) {
         }
         w.driver.reconcile(folder).await.unwrap();
     }
-    let (final_job, args) = w.jobs.last();
+    let (_, args) = w.jobs.last();
     assert!(matches!(&args, JobArgs::OrchestrateMission(a) if a.phase == "Final"));
+}
+
+#[tokio::test]
+async fn empty_final_replan_preserves_blocker_and_budget() {
+    let w = world();
+    let folder = approved_mission(&w, None, None).await;
+    run_to_validation(&w, &folder).await;
+    let (job, _) = w.jobs.last();
+    service::decide(&folder, DecisionAction::Replan, Some(&job), "Required check fails on clean main", None, None).unwrap();
+    w.jobs.finish(&job, JobStatus::Completed, 0.0);
+    w.driver.reconcile(&folder).await.unwrap();
+    let m = read_mission(&folder).unwrap();
+    assert_eq!(m.state, MissionState::Paused);
+    assert_eq!(m.replans, 0);
+    assert!(m.pause_reason.unwrap().contains("Required check fails on clean main"));
+}
+
+async fn run_to_review(w: &World, folder: &Path) {
+    run_to_validation(w, folder).await;
+    let (final_job, _) = w.jobs.last();
     service::decide(folder, DecisionAction::Accept, Some(&final_job), "green", None, None).unwrap();
     w.jobs.finish(&final_job, JobStatus::Completed, 0.0);
     w.driver.reconcile(folder).await.unwrap();

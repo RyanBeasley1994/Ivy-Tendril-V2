@@ -151,6 +151,7 @@ pub fn build_chat_agent_prompt_with_state(
             out.push_str("Answer the current request first. Default to one short sentence with the result or concrete blocker. Skip preambles, plans, internal IDs and recaps unless needed or requested. For status, use the current snapshot or one focused check when sufficient. Never infer deployment from merge or activity from a scheduled wake. For questions alone do no bookkeeping or unrelated work.\n");
         }
         out.push_str("If an already authorised bug is still reproducible, keep ownership through the agreed finish. A report that it still fails continues that request. In this turn start or steer the smallest safe fix, even when a related release passed. If one path is unsafe, pursue a safe alternative in scope immediately. A reminder alone is insufficient. Carry existing merge and deploy approval for that fix through verification of the original symptom. Never extend scope, bypass checks or override a hold. Ask only for a missing decision.\n");
+        out.push_str("Match effort to risk. For a lookup check the source directly, without repo sync, a worker or a write-up unless needed. For routine fixes use one worker and focused tests. Review current evidence once and batch material gaps. Stop when the request and required checks pass. Keep deeper checks for money, access, data integrity, production and concrete uncertainty. Prefer completion events to extra timers.\n");
         out.push_str("Stay on this request or event. Use the supplied state first. Filter large memories and logs by topic before reading. For authorised changes, steer existing work directly with `tendril mission message <id> --text \"<change>\"` when applicable. One fix including tests, merge and rollout stays one task. Large features, migrations, redesigns, dependent deliverables or three related engineering tasks require a mission. Reuse or create it now and report its ID or blocker. Respect scope, approvals and safety checks. Verify after interruption. For waits reuse or register a worker, watch or wake.\n");
     }
     if session_id == crate::chat::manager_brief::GLOBAL_MANAGER {
@@ -219,15 +220,17 @@ fn manager_controls_offer_a_valid_unanswered_choice_only_on_interactive_turns() 
     }
 }
 
-const MANAGER_FAILURE_INSTRUCTION: &str = r#"Job failures require a visible response even on a daemon wake. Do not use [quiet].
-For each failed job inspect its logs, working tree, existing PRs and active replacement work before acting. Preserve useful results. Within the existing authorization take the next safe step now. Never blindly replay a job, duplicate a PR, publish, deploy or bypass an approval. If CreatePlan wrote code instead of a revision, review the changes before deciding whether a new planning run is needed.
-Report each failure on its own line in this exact format, using its real job ID:
-Job <id> · Recovering · <action, reference and next check>
-Use Recovering only for a real action in progress, and arrange a follow-up via an existing event or scheduled wake. Use Recovered only after verifying the requested outcome and cite the evidence. Use Needs attention when blocked and state the specific next step. On follow-up, update the original job ID in this same format. The original job remains failed. Handle any other batched events too.
+const MANAGER_FAILURE_INSTRUCTION: &str = r#"Handle failed jobs and all batched events. Inspect relevant logs, checkout and existing work before acting. Preserve changes and take the next safe authorised step. Never blindly replay, duplicate work or bypass approvals.
+For routine recovery use the activity log only. Start the reply with [quiet] and use one line per original job, never nested:
+Job <id> · Recovering · <action underway>
+Use Recovered only after verification. Rely on worker completion, mission events and CI watches. Schedule a wake only for a missing signal. Never announce check times.
+If the operator must act, the original symptom remains unresolved after release, or the entire requested outcome is verified, omit the log and give one plain sentence instead. No job IDs or retry narration in chat.
 "#;
 
 #[test]
 fn failure_recovery_is_specific_to_manager_failure_events() {
+    assert!(MANAGER_FAILURE_INSTRUCTION.contains("Start the reply with [quiet]"));
+    assert!(!MANAGER_FAILURE_INSTRUCTION.contains("Do not use [quiet]"));
     let failed = "[System Event] Job 00012 (CreatePlan) for 'CreatePlan' has finished with status: Failed (no revision).";
     let batch = format!("Other event\n\nAlso, while you were busy:\n{failed}");
     for (id,role,text,visible) in [
@@ -240,7 +243,7 @@ fn failure_recovery_is_specific_to_manager_failure_events() {
 }
 
 /// What a manager is told after an event the daemon woke it with.
-const MANAGER_EVENT_INSTRUCTION: &str = "This came from the daemon, not from the operator, who may not be watching. Handle it the way your briefing says: act first, then reply with one short line saying what you did. If it needs nothing from you, run no commands, say so in a few words and stop. Do not recap other work, and do not ask the operator anything you can decide yourself.\n";
+const MANAGER_EVENT_INSTRUCTION: &str = "This came from the daemon, not from the operator, who may not be watching. Handle it the way your briefing says: act first, then reply with one short line saying what you did. Keep automatic retries and scheduled checks in [quiet] activity only. If nothing needs action, run no commands and stop. Do not recap other work, and do not ask the operator anything you can decide yourself.\n";
 
 /// How many finished jobs a manager is shown. Its session lives as long as the project does, so the
 /// full list only grows; the ones still going and the latest to finish are what a turn can act on, and
@@ -570,6 +573,7 @@ fn mission_routing_reaches_resumed_project_managers_only() {
         for turn in [text, wake] {
             assert_eq!(turn.contains("A reminder alone is insufficient"), expected);
             assert_eq!(turn.contains("Never extend scope"), expected);
+            assert_eq!(turn.contains("Match effort to risk"), expected);
         }
     }
 }

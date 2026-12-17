@@ -201,13 +201,12 @@ You are working in {place}. Stay in it: do not change files outside it, do not s
 or open a pull request unless the task says to.\n\n\
 # The task\n{instruction}\n\n\
 # Finishing\n\
-# Notes and findings\n\
+Answer routine lookups directly with the result and source. Write a separate report only if requested or needed for handoff.\n\
 Notes, findings and write-ups go in `{notes}`, a folder on this machine outside every repository: name the file for the \
 date and subject (`2026-11-21-sure-leverage-daily-reset.md`) and say its path in your report. Never put them in the \
 repository, never commit them. If the task only asks you to find something out (investigate, check, look up, trace), \
 change nothing in the repository and commit nothing.\n\n\
-When you did change code, check your work the way the task asks, or the quickest honest way if it does not say (build it, \
-run the tests it touches), and commit it with a clear message. Then end with a short report, a few lines at most: what you changed, how you \
+When you change code, run required checks and the smallest test that proves the fix. Expand coverage for concrete risks or failures. Then commit it with a clear message. End with a short report: what you changed, how you \
 checked it and what the check showed, and anything you did not do or are not sure of. Say plainly if you could not do it.",
         notes = notes.display(),
     )
@@ -331,7 +330,7 @@ async fn run_turn(state: &AppState, task: &Task, prompt: &str) -> Result<(), Str
     // A continuation has a fresh scope. Do not show completion from its previous turn.
     let _ = std::fs::remove_file(&checklist);
     let prompt = format!(
-        "{prompt}\n\nKeep a live checklist in `{}` outside the repo. Replace it at the start with 2-5 concrete, short Markdown steps including verification, one per line as - [ ] title. Change each to - [x] title only after doing it. Leave blocked checks open. No secrets, user data, commands or logs in titles. If the file is unavailable continue the task.\n\nIdentify the observable success condition before editing. If the same step fails twice with the same cause, inspect the failure and change approach or report the blocker. Include the exact check and observed result in your report. Distinguish what you verified from what remains uncertain.\n\nWhen you test in a browser, capture the rendered page at each important checkpoint, including any failure and the result after a fix. Use test data and mask secrets and personal information before capture. Save PNGs under `{}` (create it as needed, outside the repository). For a visual change capture matching before and after PNGs at the same viewport. For multi-step flows also save a short WebM recording when supported, using only masked test data. Use unique descriptive names including the step and outcome. Inspect the images and report what they show or why capture was unavailable. Never commit screenshots.",
+        "{prompt}\n\nFor a single lookup or one-step check, answer directly. For multi-step work keep a live checklist in `{}` outside the repo with 2-5 short steps including verification, one per line as - [ ] title. Change each to - [x] title only after doing it. Leave blocked checks open. No secrets, user data, commands or logs in titles. If the file is unavailable continue the task.\n\nStay within scope. Reuse current evidence for unchanged inputs. Group independent reads. Run independent checks together only where isolated. For slow tests use the runner’s completion signal or one bounded wait for the batch. Collect exit statuses and failure excerpts together. Avoid repeated log tails, polling loops and wait narration. Never restart a check just because it is quiet. Stop once the requested outcome and required checks are satisfied. Avoid unrelated cleanup and speculative edge cases. If the same step fails twice with the same cause, inspect the failure and change approach or report the blocker. Include the exact check and observed result in your report. Distinguish what you verified from what remains uncertain.\n\nWhen you test in a browser, capture the rendered page at each important checkpoint, including any failure and the result after a fix. Use test data and mask secrets and personal information before capture. Save PNGs under `{}` (create it as needed, outside the repository). For a visual change capture matching before and after PNGs at the same viewport. For multi-step flows also save a short WebM recording when supported, using only masked test data. Use unique descriptive names including the step and outcome. Inspect the images and report what they show or why capture was unavailable. Never commit screenshots.",
         checklist.display(), captures.display()
     );
     state
@@ -392,7 +391,7 @@ pub(crate) async fn resume_task(
         ).await.map_err(|_| "Private worker request failed".to_string())?;
     } else {
         let prompt = format!(
-            "The manager looked at your work and sent it back:\n\n{}\n\nSame place, same rules. Fix it, commit, and end with a short report.",
+            "The manager looked at your work and sent it back:\n\n{}\n\nSame place and scope. Address only the specific gap. For investigation, return the answer and source without repository changes. Commit only requested code changes. Report the delta briefly.",
             instruction.trim()
         );
         run_turn(state, &task, &prompt).await?;
@@ -420,6 +419,22 @@ pub struct Leftovers {
 fn dirty_count(dir: &Path) -> Option<usize> {
     git(dir, &["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"])
         .map(|s| s.lines().count())
+}
+
+/// A manager may run a lookup in the project's notes or evidence workspace.
+/// Never equate a failed Git inspection with a clean checkout.
+fn evidence_workspace(task: &Task, root: &Path) -> bool {
+    if task.own_worktree || task.branch.is_some() || task.base.is_some() {
+        return false;
+    }
+    let (Ok(dir), Ok(root)) = (Path::new(&task.dir).canonicalize(), root.canonicalize()) else {
+        return false;
+    };
+    if !dir.is_dir() || !(dir == root || dir.starts_with(root.join("TaskEvidence")) || dir.starts_with(root.join("Notes"))) {
+        return false;
+    }
+    dir.ancestors().all(|path| matches!(path.join(".git").try_exists(), Ok(false)))
+        && matches!(run_git(&["rev-parse", "--git-dir"], &dir), Ok((128, _, err)) if err.contains("not a git repository"))
 }
 
 /// Failed inspection must never be mistaken for an empty checkout.
@@ -630,9 +645,13 @@ pub async fn report_finished(state: &AppState) {
         }).await.ok().flatten().unwrap_or_default();
         let for_git = task.clone();
         let interrupted = task.stopped.is_some() || report.trim().is_empty();
+        let project_root = tendril_core::config::get_project_root_dir(&state.tendril_home, &task.project);
         let inspection = tokio::task::spawn_blocking(move || {
             if interrupted {
                 return Err("worker stopped or returned no report");
+            }
+            if evidence_workspace(&for_git, &project_root) {
+                return Ok(None);
             }
             let (left, evidence) = inspect_checkout(&for_git)?;
             if for_git.own_worktree && left.uncommitted > 0 {
@@ -641,13 +660,17 @@ pub async fn report_finished(state: &AppState) {
             if tidied_away(&for_git, &left) {
                 remove_empty(&for_git)?;
             }
-            Ok((left, evidence))
+            Ok(Some((left, evidence)))
         }).await.unwrap_or(Err("checkout inspection was interrupted"));
         let (removed, message) = match inspection {
-            Ok((left, evidence)) => {
+            Ok(None) => (false, format!(
+                "Task {} ({}) returned a report from a non-Git workspace. Check the cited evidence against the question. No checkout was inspected. If code changes were requested, verify them in the actual repository before accepting or publishing.\n{}",
+                task.id, task.title, report
+            )),
+            Ok(Some((left, evidence))) => {
                 let mut message = finished_message(&task, &report, &left);
                 if !evidence.is_empty() {
-                    message.push_str(&format!("\n{evidence} Verify the requested behavior using a focused test or other independent evidence before accepting this task. Report any checks you could not run."));
+                    message.push_str(&format!("\n{evidence} Check the relevant diff and existing test evidence for this revision. Run a focused check only for a gap or material risk."));
                 }
                 (tidied_away(&task, &left), message)
             }
@@ -958,6 +981,23 @@ mod tests {
     }
 
     #[test]
+    fn only_known_non_git_workspaces_skip_checkout_review() {
+        let root = tempfile::tempdir().unwrap();
+        let mut t = Task { branch: None, base: None, dir: root.path().display().to_string(), ..task("lookup", false) };
+        assert!(evidence_workspace(&t, root.path()));
+        t.own_worktree = true;
+        assert!(!evidence_workspace(&t, root.path()));
+        t.own_worktree = false;
+        let dir = root.path().join("TaskEvidence/run");
+        std::fs::create_dir_all(&dir).unwrap();
+        t.dir = dir.display().to_string();
+        assert!(evidence_workspace(&t, root.path()));
+        git(&dir, &["init", "-q"]).unwrap();
+        assert!(!evidence_workspace(&t, root.path()));
+        assert!(inspect_checkout(&t).is_err());
+    }
+
+    #[test]
     fn verify_real_worker_changes_and_reject_failed_checks() {
         let (_repo, mut t) = temporary_checkout();
         let dir = Path::new(&t.dir);
@@ -1026,6 +1066,7 @@ mod tests {
     fn the_worker_is_told_where_it_is_and_how_to_finish() {
         let text = worker_prompt("Acme", Path::new("/w"), Path::new("/home/Projects/Acme/Notes"), Some("b"), true, "Rename --foo to --bar");
         assert!(text.contains("Rename --foo to --bar"));
+        assert!(text.contains("smallest test that proves the fix"));
         assert!(text.contains("own branch `b`"));
         assert!(text.contains("do not push, merge"));
         assert!(text.contains("commit it with a clear message"));

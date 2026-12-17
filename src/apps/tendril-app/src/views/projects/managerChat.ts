@@ -1,3 +1,4 @@
+import { quietManagerReply } from "../../utils/managerReports";
 import type { ChatMessage } from "../../types/chat";
 
 /** What is worth asking a project manager, in place of the generic chat's suggestions. */
@@ -15,7 +16,7 @@ export const MANAGER_COMMANDS = [{ name: "/clear", description: "Start the conve
  * wake-ups, worker reports) is for the manager, and its `[quiet]` answers to those are not news.
  */
 export const isManagerNote = (m: ChatMessage): boolean =>
-  m.role === "system" || (m.role === "assistant" && /^`?\[quiet\]/i.test(m.content.trim()));
+  m.role === "system" || (m.role === "assistant" && quietManagerReply(m.content));
 
 /** The tab picked last on each project, so coming back opens the same one. A convenience only. */
 const ACTIVE_TAB_KEY = "forge.managerTab.";

@@ -1,3 +1,4 @@
+import { quietManagerReply } from "../utils/managerReports";
 import React from "react";
 import { chatApi } from "../api/chatApi";
 import { managerSessionId } from "./managerSessionId";
@@ -73,7 +74,7 @@ export const useManagerUnread = (activity: ManagerActivity, activeProject: strin
       const results = await Promise.all(pending.slice(0, 2).map(async ([project, a]) => {
         const session = await chatApi.getSession(managerSessionId(project), 12).catch(() => null);
         const reply = session?.messages.slice().reverse().find((m) =>
-          m.role === "assistant" && m.content.trim() && !/^`?\[quiet\]/i.test(m.content.trim()),
+          m.role === "assistant" && m.content.trim() && !quietManagerReply(m.content),
         );
         return [project, { updated: a.updatedAt!, reply: reply?.timestamp }] as const;
       }));

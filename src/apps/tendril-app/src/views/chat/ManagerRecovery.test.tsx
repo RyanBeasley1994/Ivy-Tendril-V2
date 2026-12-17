@@ -48,3 +48,18 @@ test("dismissal persists for a single manager and never sends a recovery request
   expect(draft).not.toHaveBeenCalled();
   localStorage.removeItem("forge.dismissed-jobs.manager-one");
 });
+
+test("quiet and legacy recovery lines stay out of chat without hiding decisions", async () => {
+  const { isManagerNote } = await import("../projects/managerChat");
+  const line = "Job 01217 · Recovered · Job f25739b9 · Recovered · PR #32 passed.";
+  expect(isManagerNote(msg("assistant", line))).toBe(true);
+  expect(isManagerNote(msg("assistant", "Job a827730f · Recovering · Next check at 10:09 UTC."))).toBe(true);
+  expect(isManagerNote(msg("user", line))).toBe(false);
+  expect(isManagerNote(msg("assistant", line+"\nDeployment complete."))).toBe(false);
+  expect(isManagerNote(msg("assistant", line+"\nJob 01218 · Needs attention · Missing access"))).toBe(false);
+  const history = ["01217","f25739b9"].map(id => msg("system", failed.content.replace("00946", id)));
+  const rows = recoveryRows([...history, msg("assistant", "[quiet] "+line)], [], false);
+  expect(rows).toHaveLength(2);
+  for (const row of rows) expect(row).toMatchObject({phase:"Recovered", update:"PR #32 passed."});
+  expect(render(<ManagerRecovery rows={rows} draft={vi.fn()}/>).container).toBeEmptyDOMElement();
+});

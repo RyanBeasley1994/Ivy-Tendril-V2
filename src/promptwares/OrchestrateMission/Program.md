@@ -45,12 +45,12 @@ Break the goal into milestones. You are the planner for the whole mission, so do
 
 1. `tendril job status TendrilJobId --message="Researching the goal..."`
 2. Read the goal and research the codebase in each repo: the modules involved, existing patterns, how the project builds and tests (`tendril project get <TendrilProject>`, `tendril verification get <Name>`).
-3. Split the goal into **2–8 milestones**, in execution order. Each milestone:
+3. Choose the fewest milestones that cover the goal safely. Default to **2–3 milestones**, up to 8 for genuine dependency or risk boundaries. Each adds a serial execution and review. Keep related implementation, tests and documentation together. Each milestone:
    - is one coherent step toward the feature that a single `ExecutePlan` run can finish. Choose boundaries by dependencies and verification needs, regardless of line count.
    - leaves the project building and its tests passing on its own, so it can be judged in isolation;
    - builds only on the milestones before it — milestones run strictly in order on one branch, never in parallel;
    - has **acceptance criteria** that can be checked by reading the diff and running the project's verifications (concrete behaviour, tests that must exist, commands that must pass — never "works well").
-   Put foundations first (data model, APIs), then features, then integration and polish.
+   Order by dependencies. Leave optional polish out.
    - is broken into **2–10 tasks**: small, ordered steps a worker can finish and check one at a time (roughly a function, a file, a test suite, a migration each). Every task gets a `doneWhen`: the concrete thing that shows it is finished. If a milestone needs more than 10 tasks, split the milestone.
    - declares its **contract**:
      - `provides`: every API, type, endpoint, schema, module, event or config key a later milestone will build on. Each item has a unique `name`, a `kind`, the exact `signature` (function signature, route with request/response shape, table columns, type definition) and, when it matters, its `location`. Be exact: later milestones and the judge hold the worker to exactly this.
@@ -133,7 +133,7 @@ The plan is written and waiting for the operator's approval, and they have sent 
 
 ## Phase: Judge
 
-Decide whether milestone **MilestoneId** is done. You are the reviewer; be as strict as a senior engineer approving a PR, and as specific as one asking for changes.
+Decide whether milestone **MilestoneId** is done. Review the agreed scope. Combine all material gaps in one decision. On retry focus on the changes and affected dependencies, reusing valid evidence for unchanged work. Keep optional polish out of retries.
 
 1. `tendril job status TendrilJobId --message="Judging <MilestoneId>..."`
 2. From `tendril mission get`, take the milestone's plan folder, its acceptance criteria, its attempt count and any feedback from earlier attempts. `tendril mission get` prints each milestone's branch and the mission branch; use those names exactly (they come from the configured branch-naming template).
@@ -176,7 +176,7 @@ Every milestone has passed and landed on the mission branch, which is checked ou
 4. Decide:
    - **accept** — verifications pass and the goal is delivered: `tendril mission decide <MissionId> --action=accept --job-id=TendrilJobId --reason="..." --summary="<what the mission delivered, for the PR description>"`. The integration plan moves to Review. In a stacked mission every milestone's pull request is already open, so there is nothing more to create; otherwise the operator creates the one pull request.
    - **replan** — something is broken or missing: add fix-up milestones (spec and acceptance criteria as in the Plan phase) with `tendril mission set-milestones <MissionId> --file=<file> --scope=pending`, then `--action=replan`. They run, get judged, and the mission comes back here.
-   - **fail** — only a human can resolve it.
+   - **fail** — a required check is blocked outside the requested change or needs a human decision. State the failing check, baseline evidence and next action. Preserve passing work. Never waive the check or request a replan without adding a concrete fix-up milestone.
    The final phase cannot retry: fixes are always new milestones, so they are planned, executed, verified and judged like everything else.
 5. Exit.
 

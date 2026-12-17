@@ -1437,11 +1437,15 @@ impl MissionDriver {
                 let has_open = mission.next_open_milestone().is_some();
                 update_mission(folder, |m| {
                     m.decision = None;
+                    // An external gate can block a release with no feature work left.
+                    // Keep the gate closed and give the manager the actual diagnosis.
+                    if !has_open {
+                        m.pause(format!("Validation blocked, no fix-up milestones added: {}", d.reason));
+                        return Ok(());
+                    }
                     m.replans += 1;
                     if m.replans > m.budget.max_replans {
                         m.pause(format!("Re-plan limit of {} reached: {}", m.budget.max_replans, d.reason));
-                    } else if !has_open {
-                        m.pause("The orchestrator asked for fix-up work but added no milestones");
                     } else {
                         m.state = MissionState::Running;
                         m.log(None, format!("Validation found gaps; running fix-up milestones: {}", d.reason));

@@ -88,6 +88,18 @@ pub async fn add_wake(
     };
     let _guard = FILE_LOCK.lock().await;
     let mut file = read_wakes(tendril_home);
+    // Two callers can schedule the same check while a manager is being steered.
+    // Only coalesce matching notes for the same tab and nearly identical deadlines.
+    let due = chrono::DateTime::parse_from_rfc3339(&wake.due_at).expect("generated RFC 3339");
+    if let Some(existing) = file.wakes.iter().find(|w| {
+        w.project == wake.project && w.manager_session == wake.manager_session
+            && !wake.note.is_empty() && w.note == wake.note
+            && chrono::DateTime::parse_from_rfc3339(&w.due_at).is_ok_and(|at| {
+                at > chrono::Utc::now() && (at - due).num_seconds().abs() < 30
+            })
+    }) {
+        return Ok(existing.clone());
+    }
     file.wakes.push(wake.clone());
     write_wakes(tendril_home, &file)?;
     Ok(wake)
@@ -506,24 +518,28 @@ pub fn spawn_manager_scheduler(state: Arc<AppState>) {
                 }
                 current.insert(file.id, mission.state);
             }
+            // Resolve the destination before batching: ticket and tab conversations
+            // must not be forwarded to another manager in the same project.
+            let mut batches = std::collections::BTreeMap::<String, Vec<String>>::new();
             for (project, messages) in changed {
                 let Some(manager) = manager_exists(&state, &project).await else { continue };
-                if let Err(e) = state.chat_manager.notify_event(&manager, &messages.join("\n\n")).await {
-                    tracing::debug!("Could not wake manager {manager}: {e}");
-                }
+                batches.entry(manager).or_default().extend(messages);
             }
             seen = Some(current);
 
-            // 2. Wake-ups the managers scheduled for themselves.
             for wake in take_due(&state.tendril_home).await {
                 let Some(manager) = crate::manager_tabs::deliver_to(&state, &wake.project, wake.manager_session.as_deref()).await else {
                     continue;
                 };
-                let message = format!(
-                    "Wake-up you scheduled for yourself: {}",
-                    if wake.note.is_empty() { "(no note)" } else { &wake.note }
-                );
-                if let Err(e) = state.chat_manager.notify_event(&manager, &message).await {
+                let note = if wake.note.is_empty() { "(no note)" } else { &wake.note };
+                let message = format!("Wake-up you scheduled for yourself: {note}");
+                let batch = batches.entry(manager).or_default();
+                if !batch.contains(&message) {
+                    batch.push(message);
+                }
+            }
+            for (manager, messages) in batches {
+                if let Err(e) = state.chat_manager.notify_event(&manager, &messages.join("\n\nAlso, while you were busy:\n")).await {
                     tracing::debug!("Could not wake manager {manager}: {e}");
                 }
             }
@@ -672,6 +688,17 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tendril-wakes-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[tokio::test]
+    async fn duplicate_wakes_share_a_turn_but_separate_tabs_and_deadlines_do_not() {
+        let home = tempfile::tempdir().unwrap();
+        let schedule = |delay, session| add_wake(home.path(), "Acme", delay, "check CI", session);
+        let first = schedule(120, None).await.unwrap();
+        assert_eq!(schedule(121, None).await.unwrap().id, first.id);
+        assert_ne!(schedule(120, Some("manager-acme--tab-a".into())).await.unwrap().id, first.id);
+        assert_ne!(schedule(300, None).await.unwrap().id, first.id);
+        assert_eq!(read_wakes(home.path()).wakes.len(), 3);
     }
 
     #[tokio::test]

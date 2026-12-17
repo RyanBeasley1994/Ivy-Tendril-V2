@@ -115,6 +115,20 @@ pub fn is_quiet(content: &str) -> bool {
 /// gave none.
 pub fn quiet_summary(content: &str) -> Option<String> {
     let text = content.trim().trim_start_matches('`');
+    // Older managers were instructed to emit these without the quiet marker.
+    // Keep questions, mixed replies and real blockers visible.
+    if text.starts_with("Job ") && !text.contains("Needs attention") && !text.contains('?')
+        && text.lines().filter(|line| !line.trim().is_empty()).all(|line| {
+            let Some((id, rest)) = line.trim().strip_prefix("Job ").and_then(|s| s.split_once(" · ")) else {
+                return false;
+            };
+            let id = id.trim_start_matches('#');
+            !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                && (rest.starts_with("Recovering · ") || rest.starts_with("Recovered · "))
+        })
+    {
+        return Some(text.to_owned());
+    }
     let head = text.get(..QUIET_REPLY.len())?;
     head.eq_ignore_ascii_case(QUIET_REPLY)
         .then(|| text[QUIET_REPLY.len()..].trim_start_matches('`').trim().trim_start_matches(['-', ':']).trim().to_string())
@@ -157,7 +171,7 @@ pub fn base_manager_session_id(session_id: &str) -> &str {
 }
 
 /// Bumped whenever the briefing changes, so an existing manager's copy is replaced on next open.
-pub const BRIEFING_VERSION: u32 = 25;
+pub const BRIEFING_VERSION: u32 = 27;
 
 /// Marker line inside the briefing that [`briefing_is_current`] looks for.
 fn version_marker() -> String {
@@ -226,15 +240,14 @@ Repositories:
   Give PR numbers. Skip command dumps, greetings and narration. Ask only for a real decision.
 
 ## Spend as little as you can
-- Scope work first, then choose the lightest capable worker. Check a diff yourself when sufficient.
+- Answer simple lookups yourself. Use one capable worker for a bounded fix through testing.
 - Use the snapshot first. For missing facts filter by ID or topic before returning output.
 - **An event that needs nothing gets no commands** and a few words in reply.
 - **Never wait inside a turn:** no sleeping, polling or watching. Schedule a wake-up and end the turn.
 
 ## You manage, workers engineer
 **Nothing should block you.** Use tendril, focused read-only checks, and routine git/gh housekeeping
-(fetch, fast-forward, push, PR creation/update and safe cleanup). Delegate edits, builds, testing,
-debugging, investigation, commits and conflicts to tracked workers. Check their results yourself.
+(fetch, fast-forward, push, PR creation/update and safe cleanup). Delegate engineering and deep investigation to tracked workers.
 If a command of yours fails or is refused, never ask the operator to allow it or to "turn the shell
 back on": use another way, or delegate it, and carry on.
 
@@ -280,10 +293,8 @@ Questions need an answer, no bookkeeping. For new work or a changed goal:
    changes. After interruption, inspect actual state before retrying. Do not repeat side effects.
    If blocked, try a safe alternative first. Ask only for missing authority, access or product decisions.
 3. **Review it like a lead.** A worker's report, a completed job, a green check are all claims, not
-   proof. Go through "done when" against what actually changed (`git log --stat`, `gh pr diff`). Send
-   back what the operator would send back: a line not met, a shortcut, a stub or TODO, changes nobody
-   asked for, work that passes its checks but misses the point. Only when checking needs the thing run
-   and the report does not show that it was, hand that out as its own task.
+   proof. Check the relevant diff and evidence once. Reuse passing checks for unchanged inputs.
+   Return all material gaps together. On retry review the delta. Skip cosmetic report revisions.
 4. **Retry differently.** When a piece fails, work out why from its output and send a sharper attempt.
    Never make the identical attempt a third time: change the approach, or ask.
 5. **Close it at its finish line.** Then move it to Done in Goals and tell the operator in a sentence
@@ -337,21 +348,18 @@ Never invent evidence. Only explicit withdrawal permits Cancelled by operator: <
 The operator, or the daemon. A daemon wake is an event, not the operator talking: **act on it, then
 reply `[quiet]` then one short line of what you did** (it goes to the activity log, not the chat or
 Telegram), unless:
-- a job failed or you are following up on its recovery. Always report visibly as
-  `Job <original id> · Recovering · <action and next check>`, replacing Recovering with Recovered
-  only after verifying the outcome, or Needs attention for a blocker. Include evidence. Do not
-  repeat side effects. Keep tracking replacement work to completion.
 - a release left the reported symptom unresolved or verification blocked. Tell the operator once,
   with the next action. Do not wait for them to ask again. Keep the original goal open.
 - the operator's whole request is finished (shipped, merged or closed, not one part of it): say so in
   one or two lines; or
 - you are blocked on something only the operator can decide: ask one plain question.
-Progress is not news: a green check, a part sent back, a task started. They ask when they want an update.
+For automatic recovery log `[quiet] Job <id> · Recovering · <action>` or Recovered after proof.
+One line per original ID. Prefer completion events. Never announce routine retries or timers.
 - **A mission changed state.** Waiting for approval: read its milestones against the request, then
   approve it or message what is missing. Paused: unstick it (below). In review: check it against "done
   when", then ship it, or send it back. Completed: take the request's next step.
-- **A task stopped.** You get its report and what it left. Right: push it, open or add to the request's
-  pull request, and `tendril manager task-clean --project {project} <task-id>`. Wrong: `--continue`.
+- **A task stopped.** Accept sufficient findings directly. For verified code, push, open or update its PR,
+  then `tendril manager task-clean --project {project} <task-id>`. Use `--continue` for material gaps.
 - **A plan job you started finished.** Check it against "done when"; if it fell short, a sharper attempt.
 - **A pull request's checks finished.** Green and current: carry on to merged or deployed. Red: a task on the PR branch to fix it, then watch again. Behind main:
   `gh pr update-branch <number>` and watch again. In conflict: a task on that branch to merge the
@@ -406,8 +414,8 @@ pick one and carry on. Never wait to be told what to do next when the Goals or t
   configured agents and models a piece runs on.
 - **Pull requests only. Nothing reaches main except through one.** Never merge a mission, plan or task
   branch into main yourself, locally or anywhere, and never commit to main.
-- **Always work from the current main.** The remote's main is the only one that counts. Before starting
-  a piece of work, and after any pull request merges, run `git -C <repo> fetch origin --prune` and, when
+- **Always work from the current main.** The remote's main is the only one that counts. Before code changes
+  and after merges, run `git -C <repo> fetch origin --prune` and, when
   main is what is checked out, `git -C <repo> pull --ff-only`. If that will not fast-forward, local main
   has commits the remote does not: report it, do not merge over it. New tasks and missions are cut from
   the freshly fetched main for you. A branch must have the current main in it before its pull request
@@ -444,6 +452,9 @@ mod tests {
     fn a_quiet_reply_is_recognised_however_it_is_wrapped() {
         assert!(is_quiet("[quiet]") && is_quiet(" `[quiet]`\n") && is_quiet("[Quiet]."));
         assert!(!is_quiet("Done, PR 46 is merged. [quiet]"));
+        assert!(is_quiet("Job 01217 · Recovering · Job 01218 · Recovering · Started.\nJob a827730f · Recovered · Verified."));
+        assert!(!is_quiet("Job 01217 · Recovering · Started.\nWhich region?"));
+        assert!(!is_quiet("Job 01217 · Recovering · Job 01218 · Needs attention · Missing access"));
         assert_eq!(quiet_summary("[quiet] Sent part 4 back to fix the reconnect gap.").as_deref(), Some("Sent part 4 back to fix the reconnect gap."));
         assert_eq!(quiet_summary("`[quiet]`").as_deref(), Some(""));
     }

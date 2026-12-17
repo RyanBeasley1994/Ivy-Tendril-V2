@@ -1,5 +1,6 @@
+import { recoveryReport } from "../../utils/managerReports";
 import { useState } from "react";
-import { AlertCircle, CheckCircle2, ChevronDown, History, LoaderCircle } from "lucide-react";
+import { AlertCircle, ChevronDown, History } from "lucide-react";
 import type { ChatMessage } from "../../types/chat";
 import type { Job } from "../../types/api";
 
@@ -29,7 +30,7 @@ export function recoveryRows(history: ChatMessage[], jobs: Job[], generating: bo
     if (message.role === "system") {
       const events = message.content.split("\n\nAlso, while you were busy:\n");
       for (const event of events) {
-        const match = /^\[System Event\] Job (\d+) \(([^)]+)\) for '.*?' has finished with status: (Failed|Timeout)(?: \((.*?)\))?\./is.exec(event);
+        const match = /^\[System Event\] Job ([a-z0-9-]+) \(([^)]+)\) for '.*?' has finished with status: (Failed|Timeout)(?: \((.*?)\))?\./is.exec(event);
         if (!match) continue;
         const [, id, type, status, reason] = match;
         const job = current.get(id);
@@ -49,16 +50,17 @@ export function recoveryRows(history: ChatMessage[], jobs: Job[], generating: bo
     if (message.role !== "assistant" || (generating && i === history.length - 1)) continue;
     if (!message.content.includes(" · ")) continue;
     for (const line of message.content.split("\n")) {
-      const report = /^Job #?(\d+) · (Recovering|Recovered|Needs attention) · (.+)$/.exec(line.trim());
-      if (!report) continue;
-      const row = rows.get(report[1]);
-      if (row && report[3].trim()) {
-        row.phase = report[2] as Phase;
-        row.update = report[3];
+      const { jobs: reported, detail } = recoveryReport(line);
+      for (const { id, phase } of reported) {
+        const row = rows.get(id);
+        if (row && detail) {
+          row.phase = phase;
+          row.update = detail;
+        }
       }
     }
   }
-  return Array.from(rows.values()).sort((a,b) => Number(b.id) - Number(a.id));
+  return Array.from(rows.values()).sort((a,b) => b.id.localeCompare(a.id, "en", { numeric: true }));
 }
 
 export function ManagerRecovery({ rows: incidents, draft, sessionId }: { rows: Incident[]; draft: (text: string) => void; sessionId?: string }) {
@@ -77,18 +79,17 @@ export function ManagerRecovery({ rows: incidents, draft, sessionId }: { rows: I
       if (sessionId) localStorage.setItem(storageKey, JSON.stringify(next));
     } catch { /* Still hidden for this visit. */ }
   };
-  const rows = incidents.filter(row => !dismissed.includes(row.id));
+  // Routine retries stay in Activity. Keep actionable failures and unclassified reports dismissible.
+  const rows = incidents.filter(row => !dismissed.includes(row.id) && row.phase !== "Recovering" && row.phase !== "Recovered");
   if (!rows.length) return null;
   const [latest] = rows;
   const olderBlocked = rows.slice(1).filter(r => r.phase === "Needs attention").length;
-  const Icon = latest.live ? LoaderCircle : latest.phase === "Recovered" ? CheckCircle2 :
-    latest.phase === "Needs attention" ? AlertCircle : History;
-  const color = latest.phase === "Needs attention" ? "text-destructive" :
-    latest.phase === "Recovered" ? "text-emerald-500" : "text-primary";
+  const Icon = latest.phase === "Needs attention" ? AlertCircle : History;
+  const color = latest.phase === "Needs attention" ? "text-destructive" : "text-primary";
   return (
     <details className="group mx-4 my-2 shrink-0 overflow-hidden rounded-xl border border-border bg-card text-xs">
       <summary className="flex cursor-pointer list-none items-center gap-2.5 px-3 py-2.5">
-        <Icon aria-hidden className={`size-4 shrink-0 ${color} ${latest.live ? "animate-spin" : ""}`} />
+        <Icon aria-hidden className={`size-4 shrink-0 ${color}`} />
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-x-2">
             <strong className={color}>{latest.phase}</strong>
