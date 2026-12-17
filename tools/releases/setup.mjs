@@ -49,7 +49,6 @@ if (provider) {
     repository,
     branch,
     channel,
-    desktop: true,
     publicKey,
     signingKey,
     feedPort: 5011,

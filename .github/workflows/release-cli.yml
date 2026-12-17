@@ -11,9 +11,6 @@ on:
         description: 'Version override (e.g. 0.1.0)'
         type: string
         required: false
-  push:
-    tags:
-      - 'cli-v*'
 
 permissions:
   contents: write

@@ -29,7 +29,7 @@ const config = automatic
       root: join(homedir(), ".local", "share", "tendril-" + kind + "-nightly"),
     }
   : read(process.argv[2]);
-// Ignore legacy subscriber feed URLs. The provider reads its own local channel.
+// Ignore legacy subscriber feed URLs.
 const { channel, repository, bootstrap } = config;
 const desktop = config.kind === "desktop";
 const cliOnly = automatic && kind === "cli";
@@ -90,7 +90,7 @@ let child,
   lastBeat = 0,
   requestExit = false;
 const token = randomBytes(32).toString("hex");
-const builder = repository ? provider(config, root, target) : null;
+const builder = repository ? provider(config, root) : null;
 const cliFile = bundledCli
   ? process.platform === "darwin"
     ? "Forge.app/Contents/MacOS/tendril"
@@ -242,11 +242,15 @@ async function launch(id) {
 }
 
 async function check() {
+  if (builder) {
+    update = "Mac release provider";
+    return;
+  }
   const temp = mkdtempSync(join(root, "incoming-"));
   try {
     const pointer = channel + ".json";
-    if (!repository) await download(pointer, join(temp, pointer));
-    const envelope = read(join(repository ? join(root, "feed") : temp, pointer));
+    await download(pointer, join(temp, pointer));
+    const envelope = read(join(temp, pointer));
     if (!envelope) {
       update = "Waiting for first release";
       return;
@@ -260,10 +264,6 @@ async function check() {
       update = "Rolled back failed build " + next.id;
       return;
     }
-    if (builder && Date.now() - next.published < 120000) {
-      update = "Allowing subscribers to update first";
-      return;
-    }
     if (cliOnly && process.argv[4] === "--check") {
       update = "Available build " + next.id;
       return;
@@ -271,10 +271,10 @@ async function check() {
     const dest = join(root, String(next.id));
     update = "Downloading build " + next.id;
     const name = next.hash + ".tgz";
-    if (!repository) await download(name, join(temp, name));
+    await download(name, join(temp, name));
     const dir = join(temp, "bundle");
     mkdirSync(dir);
-    await unpack(join(repository ? join(root, "feed") : temp, name), dir, next.hash);
+    await unpack(join(temp, name), dir, next.hash);
     if (existsSync(dest)) rmSync(dest, { recursive: true, force: true });
     renameSync(dir, dest);
     pending = next.id;

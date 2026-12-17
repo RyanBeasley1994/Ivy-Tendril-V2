@@ -1,21 +1,21 @@
 # Managed updates
 
-Open **Settings → Advanced → Updates** in Forge, connected to the build server. The web app and desktop use the same authenticated daemon API. Only a server running the provider offers **Test build** and **Build & release**. A test build runs the same build steps without updating the feed. Publishing asks you to confirm the channel and commit. Open a history row for timestamps and stages. Full compiler output stays in the service log.
+Open **Settings → Advanced → Updates** in Forge, connected to the build server. The web app and desktop use the same authenticated daemon API. Only a server running the provider offers **Test build** and **Build & release**. A test build runs the same build steps without updating the feed. Publishing asks you to confirm the channel and commit. Open a history row for timestamps and stages. Compiler output stays in `~/.local/share/forge-builder/build.log` on the Mac Studio.
 
-The provider checks the configured remote branch once a minute. Push changes first. If the branch moves before checkout or the GitHub build uses a different commit, the build fails. The running app and working checkout remain in place during a build.
+The provider checks the configured remote branch once a minute. Push changes first. If the branch moves before the Studio checks out the approved commit, the build fails. The running app and working checkout remain in place during a build.
 
 ## Provision the coding-env VPS
 
 Use a trusted single-operator environment. **Everyone with full daemon access can publish** when this is enabled. Protect the branch, restrict server access, configure the operator password and use a private network or TLS. A fresh Git checkout isolates edits, but build scripts and agents still run as the same OS account and can access that account's signing key. Use an isolated signer before enabling this on an untrusted or multi-user host.
 
-1. Put this revision in the VPS checkout at `/workspace/Ivy-Tendril-V2`. The first start builds the local checkout once. Future releases use the configured Git remote. The regular coding-env image supplies Node, Git, tar, pnpm and Rust. Check Git access as the service user. With desktop builds enabled, also check `gh auth status` and Actions read/write access. The updated workflow must exist on the selected branch and be registered on the default branch.
+1. Put this revision in the VPS checkout at `/workspace/Ivy-Tendril-V2`. The first start builds the local checkout once. Future releases use the configured Git remote. The regular coding-env image supplies Node, Git, tar, pnpm and Rust. Check Git access as the service user. The Apple Silicon Mac Studio builds the app natively. The provider signs and serves it. Settings never dispatches GitHub Actions. Keep the development branch trusted since build scripts run as the logged-in Mac user.
 2. From the host's `coding-env` directory, run the following once. Skip this if the provider is already configured. Setup expects your existing signing key pair in the persistent dev home under `~/.config/tendril-release/`. It verifies the keys match the public key embedded in clients and never overwrites configuration.
 
 ```sh
 ./scripts/compose.sh exec --user dev coder node /workspace/Ivy-Tendril-V2/tools/releases/setup.mjs provider
 ```
 
-3. Check the printed GitHub origin and branch. They come from the VPS checkout. The generated `~/.config/tendril-release/provider.json` uses the nightly channel, port 5011 and desktop builds. Set `desktop` to false for a server-only trial. Keep a secure backup of `release.key`. Do not regenerate the signing key. A key rotation requires a client trust update. Each provider manages one branch and channel.
+3. Check the printed GitHub origin and branch. They come from the VPS checkout. The generated `~/.config/tendril-release/provider.json` uses the nightly channel, port 5011 and a Mac-only build queue. The host worker pins the Ivy-Tendril-V2 development branch independently. Keep a secure backup of `release.key`. Do not regenerate the signing key. A key rotation requires a client trust update. Leave the default root and container name in place so the worker can find the queue.
 
 4. Merge this command into the existing `coding-env/docker-compose.override.yml` on the host. Keep the existing network and volumes. Recreate the tendril service during an idle window. The supervisor owns the daemon and web process. The environment variables `TENDRIL_HOME` and `TENDRIL_PORT` retain their usual meanings. If the daemon requires a separate API key, provide `TENDRIL_API_KEY` for local readiness probes.
 
@@ -31,7 +31,17 @@ services:
 ```
 
 5. Route `https://forge.beasley.dev:443/nightly.json` and `/<64 lowercase hex digits>.tgz` without redirects to `127.0.0.1:5011` **inside the shared coder network namespace**. The feed serves the channel JSON and hashed archives to anyone who can reach it. Restrict access at the proxy or tailnet. The release control port is separate, random and loopback-only. Leave it private.
-6. Log in, run **Test build**, inspect its stages, then publish to the test channel. Fleet desktop builds use Actions artifacts only. The workflow skips npm and GitHub release publishing. Actions artifacts are visible to repository readers.
+6. Install the native worker once on the Studio as the logged-in Docker Desktop user. Ensure Xcode Command Line Tools are installed and Git can clone the repository without a prompt. From the host repository root run
+
+```sh
+brew install node@24 rustup
+export PATH="/opt/homebrew/opt/node@24/bin:/opt/homebrew/opt/rustup/bin:$PATH"
+npm install --prefix "$HOME/.local/share/forge-builder" pnpm@11.25.0
+rustup toolchain install 1.98.1 --profile minimal
+bash tools/releases/install-mac-worker.sh
+```
+
+The LaunchAgent polls every 15 seconds while this user is logged in. Run the installer again when the worker changes and no build is active. The worker reads only the job number and commit, checks out a fresh copy and streams the verified app bundle back through Docker. Run **Test build** before publishing. The Docker daemon and web UI keep their bootstrap version. Upgrade those separately during maintenance.
 
 ## One-time client upgrade
 
@@ -42,7 +52,7 @@ git pull --ff-only origin development
 bash tools/releases/update.sh
 ```
 
-The script builds and installs `/Applications/Forge.app`, keeps a backup, and opens it. Forge also provisions its bundled CLI in the Tendril home. If `command -v tendril` points to a separate standalone install, upgrade that too. For standalone CLI or Linux server installs run
+The script builds and installs `/Applications/Forge.app`, keeps a backup, and opens it. Forge also provisions its bundled CLI in the Tendril home. If `command -v tendril` points to a separate standalone install, upgrade that too. For a standalone Apple Silicon CLI run
 
 ```sh
 git pull --ff-only origin development
@@ -55,7 +65,7 @@ No client config, key file or login item is needed. Keep Node 22+ and tar instal
 
 Short CLI commands check in the background at most every five minutes on use. A healthy signed CLI is selected on the next invocation. `tendril update --check` checks without installing. `tendril update --yes` updates the CLI immediately. Service registration stays bound to the original executable.
 
-Desktop targets are Apple Silicon and Intel macOS, Linux x64 AppImage and Windows x64 with WebView2. Mac and Windows CLI clients use the companion within the matching desktop archive, so enable desktop builds. Linux CLI clients need the provider's architecture and compatible runtime libraries.
+The only published target is `darwin-arm64`. Apple Silicon CLI clients use the executable in the same app archive. Intel Macs, Linux and Windows receive no packages.
 
 ## Verify the feed
 
@@ -68,7 +78,7 @@ After publishing, run `curl -fsS https://forge.beasley.dev:443/nightly.json` on 
 
 ## Update behaviour and recovery
 
-- Servers check every minute and desktops every five minutes. The provider gives other machines a two-minute head start after publication. There is no fleet acknowledgement barrier.
+- Mac daemons check every minute and desktops every five minutes. The Docker provider skips client updates.
 - The launcher verifies the signature, channel, increasing build ID, target and SHA-256 before extraction. It waits for no non-terminal jobs, active chat generation or terminal sessions on a server. This is a point-in-time check. Avoid scheduling new work while a restart is pending.
 - Desktop restart requires five minutes unfocused with no open dialog or detected editor draft. Save work before deploying. The web UI restarts with the server and may require signing in again.
 - A candidate must answer the daemon health probe with the expected process ID or report a mounted desktop shell. On startup failure the launcher restores the previous build and skips the failed ID. This rolls back executables only. Back up data before schema changes. Publish a new build to retry. A first install has no previous build to restore.

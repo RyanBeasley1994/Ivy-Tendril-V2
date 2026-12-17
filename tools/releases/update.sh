@@ -5,9 +5,10 @@ cd "$(dirname "$0")/../.."
 case "${1:-}" in
   "") if [[ "$(uname -s)" == Darwin ]]; then kind=desktop; else kind=cli; fi ;;
   cli|desktop) kind=$1 ;;
+  package) kind=package ;;
   *) echo 'Usage: bash tools/releases/update.sh [cli|desktop]' >&2; exit 2 ;;
 esac
-if [[ $kind == desktop && "$(uname -s)" != Darwin ]]; then
+if [[ $kind != cli && "$(uname -s)" != Darwin ]]; then
   echo "Desktop source installation is for macOS. Install the packaged Forge release on this platform." >&2
   exit 2
 fi
@@ -51,6 +52,16 @@ mkdir -p src/apps/tendril-app/src-tauri/binaries
 install -m 755 "$out/tendril" "src/apps/tendril-app/src-tauri/binaries/tendril-$target"
 ./src/apps/tendril-app/scripts/release/fetch-opencode-sidecar.sh
 pnpm --filter @ivy-interactive/tendril-app exec tauri build --bundles app
+if [[ $kind == package ]]; then
+  bundle="$out/bundle/macos/Forge.app"
+  codesign --force --deep --sign - "$bundle"
+  codesign --verify --deep --strict "$bundle"
+  for bin in tendril tendril-app opencode; do
+    lipo -verify_arch arm64 "$bundle/Contents/MacOS/$bin"
+  done
+  COPYFILE_DISABLE=1 tar -czf "${2:?Missing output archive}" -C "$out/bundle/macos" Forge.app
+  exit 0
+fi
 stage=$(mktemp -d /Applications/.forge-update.XXXXXX)
 ditto "$out/bundle/macos/Forge.app" "$stage/Forge.app"
 codesign --force --deep --sign - "$stage/Forge.app"

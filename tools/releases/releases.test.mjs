@@ -173,13 +173,7 @@ test("provider pins the checkout, rejects duplicates and only publishes on reque
   const repository = join(root, "repo");
   const branch = "development";
   const signingKey = join(root, "key");
-  const original = { ...process.env };
-  t.after(() => {
-    process.env.PATH = original.PATH;
-    if (original.CARGO_TARGET_DIR) process.env.CARGO_TARGET_DIR = original.CARGO_TARGET_DIR;
-    else delete process.env.CARGO_TARGET_DIR;
-    rmSync(root, { recursive: true, force: true });
-  });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(signingKey, privateKey.export({ type: "pkcs8", format: "pem" }));
   const vendor = join(repository, "src/crates/tendril-wireframe/pipeline/vendor");
   mkdirSync(vendor, { recursive: true });
@@ -200,38 +194,45 @@ test("provider pins the checkout, rejects duplicates and only publishes on reque
     "fixture",
   );
   const revision = await run(repository, "git", "rev-parse", "HEAD");
-  // Substitute just the long compiler steps, keep checkout, tar, signature and channel real.
-  process.env.PATH = root + ":" + process.env.PATH;
-  delete process.env.CARGO_TARGET_DIR;
-  writeFileSync(
-    join(root, "cargo"),
-    "#!/bin/sh\nmkdir -p target/release && git rev-parse HEAD >target/release/tendril\n",
-    { mode: 0o755 },
-  );
-  writeFileSync(join(root, "pnpm"), "#!/bin/sh\nmkdir -p src/apps/tendril-app/dist\n", {
-    mode: 0o755,
-  });
+  const target = "darwin-arm64";
+  async function deliver() {
+    const request = join(root, "mac-build/request.json");
+    await waitFor(() => existsSync(request));
+    const job = read(request);
+    assert.equal(job.revision, revision);
+    const dir = join(root, "mac-build", String(job.id));
+    const mac = join(dir, "Forge.app/Contents/MacOS");
+    mkdirSync(mac, { recursive: true });
+    for (const name of ["tendril-app", "tendril", "opencode"])
+      writeFileSync(join(mac, name), revision);
+    await run(dir, "tar", "-czf", "Forge.tgz", "Forge.app");
+  }
   writeFileSync(join(root, "pub"), publicKey.export({ type: "spki", format: "pem" }));
   const service = provider(
     { repository, branch, signingKey, channel, publicKey: join(root, "pub") },
     root,
-    target,
   );
   t.after(() => service.close());
   await waitFor(() => service.state.revision === revision);
+  assert.deepEqual(service.state.targets, [target]);
   const pointer = join(root, "feed/nightly.json");
   assert.equal(service.start({ revision: "b".repeat(40), publish: true }), false);
   assert.equal(service.start({ revision, publish: false }), true);
   assert.equal(service.start({ revision, publish: true }), false);
+  await deliver();
   await waitFor(() => !service.state.busy);
   assert.equal(service.state.history[0].stage, "Test passed");
   assert.equal(existsSync(pointer), false);
   assert.equal(service.start({ revision, publish: true }), true);
+  await deliver();
   await waitFor(() => !service.state.busy);
   assert.equal(service.state.history[0].stage, "Published");
   const bundle = authenticate(read(pointer), publicKey, channel, target, 0);
   await unpack(join(root, "feed", bundle.hash + ".tgz"), root, bundle.hash);
-  assert.equal(readFileSync(join(root, "tendril"), "utf8").trim(), revision);
+  assert.equal(
+    readFileSync(join(root, "Forge.app/Contents/MacOS/tendril"), "utf8").trim(),
+    revision,
+  );
 });
 
 test(
