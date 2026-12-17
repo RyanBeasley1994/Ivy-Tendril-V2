@@ -27,6 +27,16 @@ pub struct AgentSession {
     /// Where it was opened. Claude Code files a session under the directory it started in, so it can
     /// only be resumed from there.
     pub directory: String,
+    /// A fingerprint of the briefing the session was opened with. Claude gets its briefing as a system
+    /// prompt on every turn; Codex has no such flag, so its briefing lives inside the thread, and a
+    /// changed briefing means opening a new thread. `None` for sessions saved before this existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub briefing: Option<u64>,
+}
+
+/// A stable fingerprint of a briefing (FNV-1a), to tell whether it has changed since a session opened.
+pub fn briefing_key(text: &str) -> u64 {
+    text.bytes().fold(0xcbf29ce484222325, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
 }
 
 fn path(tendril_home: &Path) -> PathBuf {
@@ -42,6 +52,17 @@ fn read(tendril_home: &Path) -> HashMap<String, AgentSession> {
 
 fn write(tendril_home: &Path, all: &HashMap<String, AgentSession>) {
     let _ = std::fs::write(path(tendril_home), serde_json::to_vec_pretty(all).unwrap_or_default());
+}
+
+/// Whether a chat session is a manager task's worker. A worker the manager sends back lives in one
+/// agent session too, so the second round resumes what the first one already read instead of starting
+/// cold and reading the same files again.
+pub fn is_task_worker(tendril_home: &Path, chat_session: &str) -> bool {
+    std::fs::read_to_string(tendril_home.join("manager-tasks.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|v| v["tasks"].as_array().map(|tasks| tasks.iter().any(|t| t["sessionId"].as_str() == Some(chat_session))))
+        .unwrap_or(false)
 }
 
 /// The agent session a chat session is living in, if it has one.
@@ -71,6 +92,11 @@ pub const MAX_CONTEXT_TOKENS: u64 = 120_000;
 /// The context one model request carried, from a Claude Code `assistant` stream line's usage: input,
 /// cache reads and cache writes together are what the model read for that call.
 pub fn context_tokens_in(raw_line: &str) -> Option<u64> {
+    if raw_line.contains("\"turn.completed\"") {
+        // Codex: `input_tokens` is what the turn's last request read, cached part included.
+        let value: serde_json::Value = serde_json::from_str(raw_line.trim()).ok()?;
+        return value["usage"]["input_tokens"].as_u64();
+    }
     if !raw_line.contains("\"usage\"") || !raw_line.contains("\"assistant\"") {
         return None;
     }
@@ -89,6 +115,11 @@ pub fn context_tokens_in(raw_line: &str) -> Option<u64> {
 /// The session id Claude Code reports on a line of its stream, when the line carries one. Read every
 /// turn rather than assumed, because a resumed session is not guaranteed to keep the id it was resumed by.
 pub fn session_id_in(raw_line: &str) -> Option<String> {
+    if raw_line.contains("\"thread.started\"") {
+        // Codex names its session a thread.
+        let value: serde_json::Value = serde_json::from_str(raw_line.trim()).ok()?;
+        return value["thread_id"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
+    }
     if !raw_line.contains("\"session_id\"") {
         return None;
     }
@@ -101,15 +132,34 @@ pub fn session_id_in(raw_line: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn codex_threads_are_read_like_claude_sessions() {
+        assert_eq!(super::session_id_in(r#"{"type":"thread.started","thread_id":"t-1"}"#).as_deref(), Some("t-1"));
+        assert_eq!(
+            super::context_tokens_in(r#"{"type":"turn.completed","usage":{"input_tokens":900,"cached_input_tokens":128,"output_tokens":47}}"#),
+            Some(900)
+        );
+        assert_ne!(super::briefing_key("a"), super::briefing_key("b"));
+    }
+
+    #[test]
+    fn a_session_is_a_task_worker_only_when_a_task_names_it() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(!super::is_task_worker(home.path(), "s1"));
+        std::fs::write(home.path().join("manager-tasks.json"), r#"{"tasks":[{"id":"a","sessionId":"s1"}]}"#).unwrap();
+        assert!(super::is_task_worker(home.path(), "s1"));
+        assert!(!super::is_task_worker(home.path(), "s2"));
+    }
+
     use super::*;
 
     #[test]
     fn a_session_is_remembered_until_it_is_forgotten() {
         let home = tempfile::tempdir().unwrap();
         assert_eq!(get(home.path(), "manager-acme"), None);
-        let s = AgentSession { id: "abc".into(), directory: "/home".into() };
+        let s = AgentSession { id: "abc".into(), directory: "/home".into(), briefing: None };
         set(home.path(), "manager-acme", s.clone());
-        set(home.path(), "manager-other", AgentSession { id: "xyz".into(), directory: "/home".into() });
+        set(home.path(), "manager-other", AgentSession { id: "xyz".into(), directory: "/home".into(), briefing: None });
         assert_eq!(get(home.path(), "manager-acme"), Some(s));
         forget(home.path(), "manager-acme");
         assert_eq!(get(home.path(), "manager-acme"), None);

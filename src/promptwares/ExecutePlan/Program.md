@@ -51,8 +51,6 @@ If `plan.yaml` has a `dependsOn` list, for each entry:
 
 4. If any dependency is unmet (not completed or PRs not merged), **fail immediately** with a clear message explaining which dependency isn't ready and why.
 
-**Note:** The JobService also performs this check before launching ExecutePlan, but this step acts as a safety net in case the dependency state changed between job launch and execution.
-
 ### 1.6. Validate Worktree Isolation
 
 Before creating worktrees, verify the execution environment is safe:
@@ -294,9 +292,7 @@ Worktrees start with a clean checkout and may be missing build artifacts (e.g. `
 #### Default Path (No Changes to Build-Dependent Code)
 
 If the plan does **NOT** modify code in directories with build artifacts, follow the rules below in
-order. This repo's `node_modules` is ~1.2 GB across ~1373 `.pnpm` entries and `target/` is ~15 GB. A
-recursive copy of either is the most common cause of an ExecutePlan job exceeding its tool timeout.
-Obey every rule below.
+order. A recursive copy of `node_modules` or `target/` is the most common cause of an ExecutePlan job exceeding its tool timeout, so never deep-copy either.
 
 1. **Scope the copy and the build.** A plan that changes no build-dependent code needs neither
    sibling worktrees nor a whole-workspace build. Scope both the copy and the build to what the plan
@@ -395,7 +391,7 @@ Work exclusively in the worktree directories. Follow the plan's latest revision:
 
 **One feature per pull request.** Complete the full scope of the feature regardless of line count. Include its tests and documentation. Leave unrelated changes for separate plans. Never defer required work just to reduce the diff.
 
-**Status cadence:** During implementation, if any sub-task takes longer than 90 seconds, issue an intermediate status update describing the current activity (e.g., `"Implementing: writing tests..."`, `"Implementing: fixing lint errors..."`, `"Implementing: reading reference code..."`). The user should never see the same status message for more than ~90 seconds.
+**Status:** update `tendril job status` when the phase changes, and at least every 5 minutes of silence. Each call is a model round trip, so no more often than that.
 
 ### 5. Commit
 

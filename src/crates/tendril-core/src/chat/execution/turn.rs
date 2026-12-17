@@ -295,29 +295,38 @@ impl ChatExecutionManager {
                     .clone()
                     .or_else(|| plan_context.as_ref().and_then(|c| c.working_directory.clone()))
                     .unwrap_or_else(|| mgr.tendril_home.clone());
-                let lives_in_one_session = private.is_none() && is_manager && used.agent.eq_ignore_ascii_case("claude");
-                let briefing = current_history
+                let is_task_worker = !is_manager && crate::chat::agent_session::is_task_worker(&mgr.tendril_home, &s_id);
+                let is_claude = used.agent.eq_ignore_ascii_case("claude");
+                let is_codex = used.agent.eq_ignore_ascii_case("codex");
+                // Claude and Codex managers and task workers live in one agent session the same way.
+                let lives_in_one_session = private.is_none() && (is_manager || is_task_worker) && (is_claude || is_codex);
+                let briefing_text = current_history
                     .iter()
                     .find(|m| m.role == "system" && super::super::manager_brief::is_briefing(&m.content))
                     .map(|m| m.content.clone())
                     .filter(|_| lives_in_one_session);
+                // Only Claude takes the briefing as a system prompt; a Codex thread holds it in its
+                // first prompt, so a changed briefing is what ends a Codex thread.
+                let briefing = briefing_text.clone().filter(|_| is_claude);
+                let briefing_fingerprint = briefing_text.as_deref().map(crate::chat::agent_session::briefing_key);
                 let resumed = if lives_in_one_session {
                     crate::chat::agent_session::get(&mgr.tendril_home, &s_id)
                         .filter(|a| a.directory == turn_directory.to_string_lossy())
+                        .filter(|a| !is_codex || a.briefing == briefing_fingerprint)
                 } else {
                     None
                 };
-                let opened = (lives_in_one_session && resumed.is_none()).then(|| Uuid::new_v4().to_string());
+                let opened = (is_claude && lives_in_one_session && resumed.is_none()).then(|| Uuid::new_v4().to_string());
                 let filtered: Vec<ChatMessage>;
                 let replayed: &[ChatMessage] = match (&resumed, &briefing) {
                     // Resumed: Claude Code already holds the conversation.
                     (Some(_), _) => &[],
                     // Opening: the latest messages once, so a new session picks up where the last left off.
-                    (None, Some(b)) => {
+                    (None, Some(b)) if is_claude => {
                         filtered = current_history.iter().filter(|m| &m.content != b).cloned().collect();
                         &filtered
                     }
-                    (None, None) => &current_history,
+                    (None, _) => &current_history,
                 };
                 let mut built_prompt = super::prompt::build_chat_agent_prompt_with_state(
                     replayed,
@@ -337,7 +346,7 @@ impl ChatExecutionManager {
                 if let Some(b) = &briefing {
                     session_arguments.extend(["--append-system-prompt".to_string(), b.clone()]);
                 }
-                if let Some(a) = &resumed {
+                if let Some(a) = resumed.as_ref().filter(|_| is_claude) {
                     session_arguments.extend(["--resume".to_string(), a.id.clone()]);
                 }
                 let mut agent_session_id = resumed.as_ref().map(|a| a.id.clone()).or_else(|| opened.clone());
@@ -347,6 +356,7 @@ impl ChatExecutionManager {
 
                 let launch_config = AgentLaunchConfig {
                     session_id: opened.clone(),
+                    resume_session: resumed.as_ref().filter(|_| is_codex).map(|a| a.id.clone()),
                     extra_arguments: session_arguments,
                     prompt: match &plan_context {
                         Some(ctx) => format!("{}{}", ctx.briefing, built_prompt),
@@ -598,7 +608,7 @@ impl ChatExecutionManager {
                 // it: a turn on another agent, which leaves a gap the session knows nothing about, and a
                 // resume that died by itself without a word, which means the session cannot be resumed
                 // (cleaned up, moved, corrupted) and must not be tried again.
-                if is_manager {
+                if is_manager || is_task_worker {
                     let dead_resume = resumed.is_some()
                         && !outcome.is_success()
                         && outcome.ended_by_itself()
@@ -614,7 +624,7 @@ impl ChatExecutionManager {
                         crate::chat::agent_session::set(
                             &mgr.tendril_home,
                             &s_id,
-                            crate::chat::agent_session::AgentSession { id, directory: turn_directory.to_string_lossy().to_string() },
+                            crate::chat::agent_session::AgentSession { id, directory: turn_directory.to_string_lossy().to_string(), briefing: briefing_fingerprint },
                         );
                     }
                     // Run the request a dead resume swallowed again: with the session forgotten, that

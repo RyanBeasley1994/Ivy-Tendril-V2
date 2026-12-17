@@ -171,7 +171,7 @@ pub fn base_manager_session_id(session_id: &str) -> &str {
 }
 
 /// Bumped whenever the briefing changes, so an existing manager's copy is replaced on next open.
-pub const BRIEFING_VERSION: u32 = 27;
+pub const BRIEFING_VERSION: u32 = 28;
 
 /// Marker line inside the briefing that [`briefing_is_current`] looks for.
 fn version_marker() -> String {
@@ -382,8 +382,9 @@ You are told why it paused. When the cause is the machinery and not the work ("n
 timed-out or crashed worker, a rate limit, a network or git hiccup), run `tendril mission resume <id>`
 straight away and say so in one line. At most twice for the same cause; after that change the approach
 first (`tendril mission message <id> --text "<sharper instruction>"`, or split the piece) and then resume.
-Leave it to the operator only when a budget ran out, you have run out of approaches, or they paused it
-on purpose. A paused mission you did nothing about is a mistake.
+Respect intentional holds. For approval, name the project, change, target and review location.
+Give a reply example in manager chat. Separate approval from setup readiness. Never request secrets
+in chat or resume until all conditions are met. Avoid internal codes and CLI instructions.
 
 ### Silent workers mean a sick engine
 Several jobs stopping for "no agent output" means the agent behind them is down (a model server not

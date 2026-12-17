@@ -1,3 +1,7 @@
+import { MissionHold } from "./projects/MissionHold";
+import { missionHold } from "../utils/missionHold";
+import { rememberTab } from "./projects/managerChat";
+import { setProjectIntent } from "../state/projectIntent";
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Ban,
@@ -580,7 +584,7 @@ const MissionList: React.FC<{
                         {t(`state.${m.state}`)}
                       </Pill>
                     </span>
-                    {m.currentJob ? (
+                    {m.currentJob && m.state !== "Paused" ? (
                       <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-success">
                         <span
                           className="size-1.5 shrink-0 animate-pulse rounded-full bg-success"
@@ -639,7 +643,7 @@ const MissionMenu: React.FC<{
       <ExternalLink aria-hidden="true" />
       {t("menu.open")}
     </ContextMenuItem>
-    {m.currentJob && (
+    {m.currentJob && m.state !== "Paused" && (
       <ContextMenuItem onSelect={() => onSelectJob(m.currentJob!.jobId)}>
         <Eye aria-hidden="true" />
         {t("live.watch")}
@@ -657,7 +661,7 @@ const MissionMenu: React.FC<{
         {t("actions.pause")}
       </ContextMenuItem>
     )}
-    {m.state === "Paused" && (
+    {m.state === "Paused" && !missionHold(m) && (
       <ContextMenuItem onSelect={() => onAction("resume")}>
         <Play aria-hidden="true" />
         {t("actions.resume")}
@@ -801,7 +805,7 @@ const MissionDetail: React.FC<{
 }) => {
   const passed = mission.milestones.filter((m) => m.state === "Passed").length;
   const live = mission.milestones.filter((m) => m.state !== "Skipped");
-  const current = mission.currentJob;
+  const current = mission.state === "Paused" ? undefined : mission.currentJob;
   const cap = mission.budget.maxCost;
   const overCap = cap != null && mission.cost >= cap;
   const finished = isTerminal(mission.state) || mission.state === "Review";
@@ -857,7 +861,7 @@ const MissionDetail: React.FC<{
                 {t("actions.pause")}
               </GhostButton>
             )}
-            {mission.state === "Paused" && (
+            {mission.state === "Paused" && !missionHold(mission) && (
               <PrimaryButton
                 disabled={busy !== null}
                 onClick={() => onAction("resume")}
@@ -934,7 +938,13 @@ const MissionDetail: React.FC<{
           })}
         </Banner>
       )}
-      {mission.state === "Paused" && mission.pauseReason && (
+      {missionHold(mission) ? (
+        <MissionHold mission={mission} onPlan={onSelectPlan} onDraft={(draft) => {
+          rememberTab(mission.project, "main");
+          setProjectIntent({ project: mission.project, draft });
+          uiStore.setActiveNav(`project-${mission.project}`);
+        }} />
+      ) : mission.state === "Paused" && mission.pauseReason && (
         <Banner tone="warn" testId="mission-paused">
           {t("banner.paused", { reason: mission.pauseReason })}
         </Banner>
@@ -1781,7 +1791,7 @@ const OrchestratorThread: React.FC<{
   const messages = mission.messages ?? [];
   const inReview =
     mission.state === "Review" || (mission.state === "Paused" && mission.pausedFrom === "Review");
-  const hint = inReview
+  const hint = missionHold(mission) ? "This thread waits until the mission resumes. Use the project manager chat for a reply now." : inReview
     ? t("thread.hint.review")
     : mission.state === "AwaitingApproval"
       ? t("thread.hint.approval")
@@ -1939,7 +1949,7 @@ const MissionsOverview: React.FC<{
   const active = missions.filter((m) => !isTerminal(m.state));
   const finished = missions.filter((m) => isTerminal(m.state)).slice(0, 6);
   const projects = new Set(active.map((m) => m.project)).size;
-  const running = active.filter((m) => m.currentJob).length;
+  const running = active.filter((m) => m.currentJob && m.state !== "Paused").length;
   const spend = active.reduce((s, m) => s + m.cost, 0);
 
   const card = (m: Mission) => {
@@ -1985,7 +1995,7 @@ const MissionsOverview: React.FC<{
             {passed}/{total} · {money(m.cost)}
           </span>
         </div>
-        {m.currentJob ? (
+        {m.currentJob && m.state !== "Paused" ? (
           <button
             type="button"
             onClick={() => onSelectJob(m.currentJob!.jobId)}
@@ -2018,6 +2028,10 @@ const MissionsOverview: React.FC<{
             className="rounded-lg border border-warning/25 bg-warning/[0.07] px-3 py-2 text-left text-[12.5px] text-warning hover:bg-warning/[0.12]"
           >
             {t("overview.needsApproval")}
+          </button>
+        ) : missionHold(m) ? (
+          <button type="button" className="rounded-lg border border-warning/25 bg-warning/[0.07] px-3 py-2 text-left text-xs hover:bg-warning/10" onClick={() => onOpen(m.id)}>
+            {missionHold(m)?.summary} <strong>Review hold</strong>
           </button>
         ) : m.state === "Paused" ? (
           <span className="rounded-lg border border-warning/25 bg-warning/[0.07] px-3 py-2 text-[12.5px] text-warning">

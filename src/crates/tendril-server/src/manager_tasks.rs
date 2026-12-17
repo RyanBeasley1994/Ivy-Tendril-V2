@@ -322,6 +322,15 @@ pub async fn start(
     Ok(task)
 }
 
+/// Whether a task is about something a person sees, which is what the browser-capture rules are for.
+/// Everything else is spared that paragraph on every turn of its session.
+fn looks_like_ui_work(prompt: &str) -> bool {
+    let text = prompt.to_ascii_lowercase();
+    ["browser", "screenshot", "playwright", "frontend", "front-end", " ui ", "ui:", "visual", "css", "layout", "dashboard", "portal", "modal", "render"]
+        .iter()
+        .any(|k| text.contains(k))
+}
+
 async fn run_turn(state: &AppState, task: &Task, prompt: &str) -> Result<(), String> {
     let captures = tendril_core::config::get_project_root_dir(&state.tendril_home, &task.project)
         .join("TaskEvidence").join(&task.id).join("Artifacts");
@@ -330,9 +339,16 @@ async fn run_turn(state: &AppState, task: &Task, prompt: &str) -> Result<(), Str
     // A continuation has a fresh scope. Do not show completion from its previous turn.
     let _ = std::fs::remove_file(&checklist);
     let prompt = format!(
-        "{prompt}\n\nFor a single lookup or one-step check, answer directly. For multi-step work keep a live checklist in `{}` outside the repo with 2-5 short steps including verification, one per line as - [ ] title. Change each to - [x] title only after doing it. Leave blocked checks open. No secrets, user data, commands or logs in titles. If the file is unavailable continue the task.\n\nStay within scope. Reuse current evidence for unchanged inputs. Group independent reads. Run independent checks together only where isolated. For slow tests use the runner’s completion signal or one bounded wait for the batch. Collect exit statuses and failure excerpts together. Avoid repeated log tails, polling loops and wait narration. Never restart a check just because it is quiet. Stop once the requested outcome and required checks are satisfied. Avoid unrelated cleanup and speculative edge cases. If the same step fails twice with the same cause, inspect the failure and change approach or report the blocker. Include the exact check and observed result in your report. Distinguish what you verified from what remains uncertain.\n\nWhen you test in a browser, capture the rendered page at each important checkpoint, including any failure and the result after a fix. Use test data and mask secrets and personal information before capture. Save PNGs under `{}` (create it as needed, outside the repository). For a visual change capture matching before and after PNGs at the same viewport. For multi-step flows also save a short WebM recording when supported, using only masked test data. Use unique descriptive names including the step and outcome. Inspect the images and report what they show or why capture was unavailable. Never commit screenshots.",
-        checklist.display(), captures.display()
+        "{prompt}\n\nFor a single lookup or one-step check, answer directly. For multi-step work keep a live checklist in `{}` outside the repo with 2-5 short steps including verification, one per line as - [ ] title. Change each to - [x] title only after doing it. Leave blocked checks open. No secrets, user data, commands or logs in titles. If the file is unavailable continue the task.\n\nStay within scope. Reuse current evidence for unchanged inputs. Group independent reads. Run independent checks together only where isolated. For slow tests use the runner’s completion signal or one bounded wait for the batch. Collect exit statuses and failure excerpts together. Avoid repeated log tails, polling loops and wait narration. Never restart a check just because it is quiet. Stop once the requested outcome and required checks are satisfied. Avoid unrelated cleanup and speculative edge cases. If the same step fails twice with the same cause, inspect the failure and change approach or report the blocker. Include the exact check and observed result in your report. Distinguish what you verified from what remains uncertain.",
+        checklist.display()
     );
+    let prompt = if looks_like_ui_work(&prompt) {
+        format!("{prompt}\n\nWhen you test in a browser, capture the rendered page at each important checkpoint, including any failure and the result after a fix. Use test data and mask secrets and personal information before capture. Save PNGs under `{captures}` (create it as needed, outside the repository). For a visual change capture matching before and after PNGs at the same viewport. For multi-step flows also save a short WebM recording when supported, using only masked test data. Use unique descriptive names including the step and outcome. Inspect the images and report what they show or why capture was unavailable. Never commit screenshots.",
+            captures = captures.display()
+        )
+    } else {
+        prompt
+    };
     state
         .chat_manager
         .start_session_turn(
@@ -908,6 +924,14 @@ pub async fn loose_ends(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_capture_rules_are_only_for_ui_work() {
+        let backend = worker_prompt("Acme", Path::new("/w"), Path::new("/n"), Some("b"), true, "Fix the refund rounding bug in the ledger service");
+        assert!(!looks_like_ui_work(&backend), "the worker boilerplate must not read as UI work");
+        assert!(looks_like_ui_work("Fix the layout of the checkout page in the browser"));
+        assert!(looks_like_ui_work("Take a screenshot of the dashboard"));
+    }
 
     #[test]
     fn capture_retention_protects_live_tasks_and_other_files() {

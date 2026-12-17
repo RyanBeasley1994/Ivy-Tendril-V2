@@ -118,6 +118,28 @@ pub fn cites_wireframes(program: &str) -> bool {
     program.to_ascii_lowercase().contains("wireframe")
 }
 
+/// `program` without the `## Phase: <Other>` sections this run does not follow. The Plan phase stays
+/// in every run: Judge, Final, Revise and Steer send the agent back to it for how to write milestones.
+/// A program with no phase sections, or none for this phase, is returned whole.
+pub fn keep_only_phase(program: &str, phase: &str) -> String {
+    let wanted = format!("## Phase: {}", phase.trim());
+    let has_wanted = program.lines().any(|l| l.trim_end() == wanted);
+    if !has_wanted {
+        return program.to_string();
+    }
+    let mut out = String::with_capacity(program.len());
+    let mut skipping = false;
+    for line in program.split_inclusive('\n') {
+        if line.starts_with("## ") {
+            skipping = line.starts_with("## Phase: ") && line.trim_end() != wanted && line.trim_end() != "## Phase: Plan";
+        }
+        if !skipping {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
 pub fn compile_firmware(program_folder: &Path, values: &HashMap<String, String>) -> Result<String> {
     compile_firmware_with_skills(program_folder, values, &[])
 }
@@ -155,6 +177,13 @@ pub fn compile_firmware_with_skills(
         std::fs::read_to_string(&program_md_path)?
     } else {
         "(no Program.md found)".to_string()
+    };
+
+    // A mission run follows one phase, so the other phases' sections are only tokens to read again on
+    // every tool call.
+    let program_content = match values.get("MissionPhase") {
+        Some(phase) => keep_only_phase(&program_content, phase),
+        None => program_content,
     };
 
     let project_skills = render_project_skills(skills);
@@ -244,5 +273,22 @@ fn list_directory_files(dir: &Path, empty_placeholder: &str) -> String {
             .map(|f| format!("- {}", f))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+}
+
+#[cfg(test)]
+mod phase_tests {
+    use super::keep_only_phase;
+
+    #[test]
+    fn a_mission_run_keeps_only_its_own_phase() {
+        let program = "# M\nintro\n## Phase: Plan\nplan text\n## Phase: Judge\njudge text\n## Phase: Final\nfinal text\n## Rules\nrules\n";
+        let judge = keep_only_phase(program, "Judge");
+        assert!(judge.contains("judge text") && judge.contains("intro") && judge.contains("## Rules"));
+        assert!(judge.contains("plan text"), "replans are written as the Plan phase says");
+        assert!(!judge.contains("final text"));
+        // Unknown phase, or a program without phases: untouched.
+        assert_eq!(keep_only_phase(program, "Nope"), program);
+        assert_eq!(keep_only_phase("plain", "Plan"), "plain");
     }
 }

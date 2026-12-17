@@ -1,3 +1,4 @@
+import { missionHold } from "../../utils/missionHold";
 import { ProjectSummaryStrip } from "./ProjectSummaryStrip";
 import { TaskChecklist, StagePath, jobStages } from "./TaskProgress";
 import { projectUsage } from "../../utils/projectUsage";
@@ -37,6 +38,7 @@ import {
   MANAGER_COMMANDS,
   MANAGER_PROMPTS,
   rememberedTab,
+  requestManagerTab,
   rememberTab,
   subscribeManagerTabRequests,
 } from "./managerChat";
@@ -141,7 +143,7 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
   // A palette jump can arrive before this page mounts or while it is open.
   React.useEffect(() => {
     const apply = () => {
-      const intent = takeProjectIntent();
+      const intent = takeProjectIntent(project.name);
       if (!intent) return;
       if (intent.draft) {
         setSide("chat");
@@ -154,7 +156,7 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
     };
     apply();
     return subscribeProjectIntent(apply);
-  }, []);
+  }, [project.name]);
 
   const openRun = (id: string) => {
     setTab("missions");
@@ -274,6 +276,13 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
                   onBack={() => setRunId(null)}
                   onOpenJob={onOpenJob}
                   onOpenFull={onOpenMission}
+                  onPlan={onOpenPlan}
+                  onDraft={(text) => {
+                    setSide("chat");
+                    rememberTab(project.name, "main");
+                    requestManagerTab(project.name, "main");
+                    setDraft({ text, token: Date.now() });
+                  }}
                 />
               ) : (
                 <MissionsPanel project={project} missions={missions} onOpen={openRun} />
@@ -447,16 +456,16 @@ const OverviewPanel: React.FC<{
             <div key={m.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
               <div className="min-w-0 flex-1 basis-40">
                 <div className="truncate text-[13px] font-medium text-foreground">{m.title}</div>
-                <div className="truncate text-[12px] text-muted-foreground">
-                  {m.state === "Paused" ? m.pauseReason || "Paused" : "Planned and waiting for approval."}
+                <div className="text-[12px] text-muted-foreground">
+                  {m.state === "Paused" ? missionHold(m)?.summary || m.pauseReason || "Paused" : "Planned and waiting for approval."}
                 </div>
               </div>
               {m.state === "AwaitingApproval" ? (
                 <PrimaryButton size="sm" onClick={() => void bridge.missionAction(m.id, "approve")}>Approve</PrimaryButton>
-              ) : (
+              ) : missionHold(m) ? null : (
                 <GhostButton size="sm" onClick={() => void bridge.missionAction(m.id, "resume")}>Resume</GhostButton>
               )}
-              <GhostButton size="sm" onClick={() => onOpenFull(m.id)}>Review</GhostButton>
+              <GhostButton size="sm" onClick={() => onOpenFull(m.id)}>{missionHold(m) ? "Review hold" : "Review"}</GhostButton>
             </div>
           ))}
         </Card>

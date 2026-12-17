@@ -5,6 +5,7 @@
 export type ProjectTab = "overview" | "missions" | "tasks" | "models" | "runtime" | "memory" | "artifacts" | "operations";
 
 export interface ProjectIntent {
+  project?: string;
   tab?: ProjectTab;
   missionId?: string;
   /** Text to draft into the manager's composer, not send. */
@@ -19,7 +20,8 @@ export const setProjectIntent = (intent: ProjectIntent): void => {
   listeners.forEach((l) => l());
 };
 
-export const takeProjectIntent = (): ProjectIntent | null => {
+export const takeProjectIntent = (project?: string): ProjectIntent | null => {
+  if (pending?.project && pending.project !== project) return null;
   const taken = pending;
   pending = null;
   return taken;

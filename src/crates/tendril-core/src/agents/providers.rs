@@ -26,6 +26,9 @@ pub struct AgentLaunchConfig {
     pub denied_tools: Vec<String>,
     pub writable_directories: Vec<String>,
     pub session_id: Option<String>,
+    /// An earlier session of this agent to carry on in (Codex: `exec resume <thread id>`). Claude is
+    /// resumed through `extra_arguments` instead.
+    pub resume_session: Option<String>,
     pub environment_variables: HashMap<String, String>,
     pub extra_arguments: Vec<String>,
     pub system_prompt: Option<String>,
@@ -659,6 +662,12 @@ fn build_claude_spec(config: &AgentLaunchConfig) -> AgentProcessSpec {
     args.push("-".to_string());
 
     let mut env = default_environment();
+    // Every tool call re-reads the whole context, so a session that is never compacted gets dearer
+    // with each call (plan jobs reached 400k+ tokens). Compact at a 200k window instead, and keep one
+    // command's output from putting tens of thousands of characters into every later call. The job's
+    // own environment, applied below, wins over both.
+    env.insert("CLAUDE_CODE_AUTO_COMPACT_WINDOW".to_string(), "200000".to_string());
+    env.insert("BASH_MAX_OUTPUT_LENGTH".to_string(), "15000".to_string());
     for (k, v) in &config.environment_variables {
         env.insert(k.clone(), v.clone());
     }
@@ -682,19 +691,42 @@ fn build_codex_spec(config: &AgentLaunchConfig) -> AgentProcessSpec {
     // `Some("Enabled")` both keep today's `workspace-write` default.
     let sandboxed = config.sandbox_mode.as_deref() != Some("Disabled");
 
-    let mut args = vec!["exec".to_string(), "--sandbox".to_string()];
-    if sandboxed {
-        args.push("workspace-write".to_string());
+    // `exec resume` takes neither `--sandbox` nor `--add-dir`, so a resumed turn states the same
+    // sandbox and writable folders as `-c` config overrides.
+    let resume = config.resume_session.as_deref().filter(|id| !id.is_empty());
+    let writable = merge_dirs(&config.writable_directories, &extract_write_edit_dirs(&config.allowed_tools));
+    let mut args = vec!["exec".to_string()];
+    if let Some(id) = resume {
+        args.push("resume".to_string());
+        args.push(id.to_string());
+        args.push("--json".to_string());
+        args.push("--skip-git-repo-check".to_string());
         args.push("-c".to_string());
-        args.push(format!(
-            "sandbox_workspace_write.network_access={}",
-            config.network_access.unwrap_or(true)
-        ));
+        args.push(format!("sandbox_mode=\"{}\"", if sandboxed { "workspace-write" } else { "danger-full-access" }));
+        if sandboxed {
+            args.push("-c".to_string());
+            args.push(format!("sandbox_workspace_write.network_access={}", config.network_access.unwrap_or(true)));
+            if !writable.is_empty() {
+                let roots: Vec<String> = writable.iter().map(|d| serde_json::Value::String(d.clone()).to_string()).collect();
+                args.push("-c".to_string());
+                args.push(format!("sandbox_workspace_write.writable_roots=[{}]", roots.join(",")));
+            }
+        }
     } else {
-        args.push("danger-full-access".to_string());
+        args.push("--sandbox".to_string());
+        if sandboxed {
+            args.push("workspace-write".to_string());
+            args.push("-c".to_string());
+            args.push(format!(
+                "sandbox_workspace_write.network_access={}",
+                config.network_access.unwrap_or(true)
+            ));
+        } else {
+            args.push("danger-full-access".to_string());
+        }
+        args.push("--json".to_string());
+        args.push("--skip-git-repo-check".to_string());
     }
-    args.push("--json".to_string());
-    args.push("--skip-git-repo-check".to_string());
 
     if let Some(m) = &config.model {
         if !m.is_empty() {
@@ -722,16 +754,16 @@ fn build_codex_spec(config: &AgentLaunchConfig) -> AgentProcessSpec {
 
     // Codex has no tool allowlist, so a `Write(<dir>/**)` rule can only be honoured as a writable
     // directory. Explicit directories come first, then the extracted ones in allowlist order.
-    for dir in merge_dirs(
-        &config.writable_directories,
-        &extract_write_edit_dirs(&config.allowed_tools),
-    ) {
-        args.push("--add-dir".to_string());
-        args.push(dir);
+    if resume.is_none() {
+        for dir in writable {
+            args.push("--add-dir".to_string());
+            args.push(dir);
+        }
     }
 
     let mut temp_files = Vec::new();
-    if let Some(mcp_file) = write_mcp_config(&config.mcp_servers) {
+    // `exec resume` has no `--mcp-config`.
+    if let Some(mcp_file) = write_mcp_config(&config.mcp_servers).filter(|_| resume.is_none()) {
         args.push("--mcp-config".to_string());
         args.push(mcp_file.to_string_lossy().to_string());
         temp_files.push(mcp_file);
@@ -2669,5 +2701,43 @@ mod cursor_model_tests {
         assert_eq!(translate_cursor_tool("Write(/tmp/**)"), "edit_tool_call");
         // Something already in Cursor's vocabulary is left alone.
         assert_eq!(translate_cursor_tool("mcp_tool_call"), "mcp_tool_call");
+    }
+}
+
+#[cfg(test)]
+mod codex_resume_tests {
+    use super::{build_agent_spec, AgentLaunchConfig};
+
+    fn spec(resume: Option<&str>, sandbox: Option<&str>) -> Vec<String> {
+        build_agent_spec(
+            "codex",
+            &AgentLaunchConfig {
+                prompt: "hi".into(),
+                model: Some("gpt-x".into()),
+                resume_session: resume.map(str::to_string),
+                sandbox_mode: sandbox.map(str::to_string),
+                writable_directories: vec!["/notes".into()],
+                ..Default::default()
+            },
+        )
+        .args
+    }
+
+    #[test]
+    fn a_fresh_codex_turn_is_unchanged() {
+        let args = spec(None, None).join(" ");
+        assert!(args.starts_with("exec --sandbox workspace-write"), "{args}");
+        assert!(args.contains("--add-dir /notes") && !args.contains("resume"));
+    }
+
+    #[test]
+    fn a_resumed_codex_turn_states_its_sandbox_as_config() {
+        let args = spec(Some("t-1"), None).join(" ");
+        assert!(args.starts_with("exec resume t-1 --json --skip-git-repo-check"), "{args}");
+        assert!(args.contains("sandbox_mode=\"workspace-write\"") && args.contains("writable_roots=[\"/notes\"]"), "{args}");
+        assert!(!args.contains("--sandbox") && !args.contains("--add-dir"), "resume accepts neither: {args}");
+        assert!(args.ends_with(" -"));
+        let open = spec(Some("t-1"), Some("Disabled")).join(" ");
+        assert!(open.contains("sandbox_mode=\"danger-full-access\""), "{open}");
     }
 }

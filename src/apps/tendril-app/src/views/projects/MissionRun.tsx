@@ -1,3 +1,4 @@
+import { MissionHold } from "./MissionHold";
 import React from "react";
 import { ArrowLeft, Check, ExternalLink } from "lucide-react";
 import type { Milestone, Mission } from "../../types/api";
@@ -120,7 +121,9 @@ export const MissionRun: React.FC<{
   onBack: () => void;
   onOpenJob: (jobId: string) => void;
   onOpenFull: (missionId: string) => void;
-}> = ({ missionId, onBack, onOpenJob, onOpenFull }) => {
+  onPlan: (id: string) => void;
+  onDraft: (text: string) => void;
+}> = ({ missionId, onBack, onOpenJob, onOpenFull, onPlan, onDraft }) => {
   const [mission, setMission] = React.useState<Mission | null>(null);
 
   React.useEffect(() => {
@@ -162,6 +165,7 @@ export const MissionRun: React.FC<{
         </GhostButton>
       </div>
 
+      <MissionHold mission={mission} onPlan={onPlan} onDraft={onDraft} />
       <Card title="Mission" bodyClassName="gap-3 p-4">
         <p className="m-0 text-[13px] leading-relaxed text-muted-foreground">{mission.goal}</p>
         <div className="h-1.5 overflow-hidden rounded-full bg-muted">
@@ -184,7 +188,7 @@ export const MissionRun: React.FC<{
           {jobs.length === 0 && <div className="px-4 py-6 text-center text-[12.5px] text-muted-foreground">No jobs yet.</div>}
           {jobs.map((j) => {
             const ms = mission.milestones.find((m) => m.id === j.milestone);
-            const current = mission.currentJob?.jobId === j.jobId;
+            const current = mission.state !== "Paused" && mission.currentJob?.jobId === j.jobId;
             return (
               <button
                 key={j.jobId}
