@@ -41,7 +41,7 @@ rustup toolchain install 1.98.1 --profile minimal
 bash tools/releases/install-mac-worker.sh
 ```
 
-The LaunchAgent polls every 15 seconds while this user is logged in. Run the installer again when the worker changes and no build is active. The worker reads only the job number and commit, checks out a fresh copy and streams the verified app bundle back through Docker. Run **Test build** before publishing. The Docker daemon and web UI keep their bootstrap version. Upgrade those separately during maintenance.
+The LaunchAgent polls every 15 seconds while this user is logged in. Run the installer again when the worker changes and no build is active. The worker reads only the job number and commit, checks out a fresh copy and streams the verified app bundle back through Docker. Run **Test build** before publishing. Each release also builds the local Tendril server and web UI from the pinned commit. Only the Mac archive goes into the public feed. The supervisor switches the daemon and web UI together after publication, keeping the Docker container running. A test build leaves the running server unchanged.
 
 ## One-time client upgrade
 
@@ -78,8 +78,8 @@ After publishing, run `curl -fsS https://forge.beasley.dev:443/nightly.json` on 
 
 ## Update behaviour and recovery
 
-- Mac daemons check every minute and desktops every five minutes. The Docker provider skips client updates.
-- The launcher verifies the signature, channel, increasing build ID, target and SHA-256 before extraction. It waits for no non-terminal jobs, active chat generation or terminal sessions on a server. This is a point-in-time check. Avoid scheduling new work while a restart is pending.
+- Mac daemons with the new launcher check every 15 seconds and desktops every five minutes. The provider checks its local publication every second. Existing standalone daemons need the one-time CLI reinstall and restart to replace their original embedded launcher.
+- The launcher verifies the signature, channel, increasing build ID, target and SHA-256 before extraction. Servers restart immediately after verification. The provider uses its private build with the same ID and Git revision as the signed manifest. Live job processes can reconnect. Incomplete jobs whose processes exit can fail, and chats or terminal sessions can be interrupted.
 - Desktop restart requires five minutes unfocused with no open dialog or detected editor draft. Save work before deploying. The web UI restarts with the server and may require signing in again.
 - A candidate must answer the daemon health probe with the expected process ID or report a mounted desktop shell. On startup failure the launcher restores the previous build and skips the failed ID. This rolls back executables only. Back up data before schema changes. Publish a new build to retry. A first install has no previous build to restore.
 - Settings shows the supervisor build ID. The CLI package version can remain unchanged across builds. Monitor disk space for the Cargo cache and feed archives. The provider retains published archives. The native client embeds the launcher. The provider uses the files in its working checkout.

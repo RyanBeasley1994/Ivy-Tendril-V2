@@ -9,14 +9,7 @@ bootstrap="$HOME/.local/share/tendril-bootstrap"
 export CARGO_TARGET_DIR="$HOME/.cache/tendril-fleet-target"
 if [[ ! -f "$bootstrap/ready" ]]; then
   cd "$repo"
-  (cd src/crates/tendril-wireframe/pipeline/vendor && pnpm install --frozen-lockfile && node build-all.mjs)
-  pnpm install --frozen-lockfile --filter '@ivy-interactive/tendril-app...'
-  pnpm --filter @ivy-interactive/components build
-  pnpm --filter @ivy-interactive/tendril-app build
-  cargo build --release --locked -p tendril-cli
-  mkdir -p "$bootstrap/dist"
-  cp "$CARGO_TARGET_DIR/release/tendril" "$bootstrap/tendril"
-  cp -R src/apps/tendril-app/dist/. "$bootstrap/dist/"
+  bash tools/releases/build-server.sh "$bootstrap"
   touch "$bootstrap/ready"
 fi
 mkdir -p "$HOME/.local/bin"

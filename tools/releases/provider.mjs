@@ -25,7 +25,7 @@ export function provider(config, root) {
     Object.assign(history[0], { running: false, stage: "Interrupted" });
     atomic(historyFile, history);
   }
-  const targets = [target];
+  const targets = [target, "local server + web"];
   const state = { branch, targets, revision: null, busy: false, history };
   async function refresh() {
     try {
@@ -55,7 +55,24 @@ export function provider(config, root) {
     const temp = join(queue, String(job.id));
     try {
       mkdirSync(temp);
+      step("Check out server source");
+      const repo = join(temp, "source");
+      await run(
+        temp,
+        "git",
+        "clone",
+        "--depth",
+        "1",
+        "--single-branch",
+        "--branch",
+        branch,
+        repository,
+        repo,
+      );
+      if ((await run(repo, "git", "rev-parse", "HEAD")) !== job.revision)
+        throw Error("Branch moved. Refresh and retry.");
       step("Waiting for Mac Studio");
+      const requested = Date.now();
       atomic(request, { id: job.id, revision: job.revision });
       const result = join(temp, "Forge.tgz");
       const deadline = Date.now() + 3 * 60 * 60 * 1000;
@@ -63,7 +80,7 @@ export function provider(config, root) {
         const status = read(join(temp, "status.json"));
         if (status?.failed) throw Error("Mac build failed. See the Mac Studio builder log.");
         if (status?.stage && status.stage !== job.stage) step(status.stage);
-        if (Date.now() > deadline || (!status && Date.now() - job.id > 120000))
+        if (Date.now() > deadline || (!status && Date.now() - requested > 120000))
           throw Error("Mac builder timed out");
         await delay(1000);
       }
@@ -72,11 +89,18 @@ export function provider(config, root) {
       for (const binary of ["tendril-app", "tendril", "opencode"])
         if (!listing.includes("Forge.app/Contents/MacOS/" + binary))
           throw Error("Incomplete Mac archive");
+      step("Build local server and web UI");
+      const runtime = join(temp, "runtime");
+      await run(repo, "bash", "tools/releases/build-server.sh", runtime);
       const files = { [target]: await digest(result) };
       const destination = join(feed, files[target] + ".tgz");
       if (job.publish && !existsSync(destination)) renameSync(result, destination);
       if (job.publish) {
         step("Sign and publish");
+        // Keep the native server off the public feed. Only a matching, signed
+        // Mac publication commits the staged runtime for local activation.
+        atomic(join(runtime, "revision.json"), { revision: job.revision });
+        renameSync(runtime, join(root, String(job.id)));
         atomic(
           pointer(feed, channel),
           signed(

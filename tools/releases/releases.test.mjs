@@ -51,6 +51,7 @@ function launcherArgs(root, feed, cfg) {
     globalThis.fetch = (input, options) => {
       const url = new URL(input);
       if (url.origin === "https://forge.beasley.dev") return original(${JSON.stringify(feed)} + url.pathname.slice(1), options);
+      if (url.pathname === "/api/releases/idle") return Response.json({idle:false});
       if (url.hostname !== "127.0.0.1") throw Error("Unexpected feed");
       return original(input, options);
     };
@@ -175,9 +176,12 @@ test("provider pins the checkout, rejects duplicates and only publishes on reque
   const signingKey = join(root, "key");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(signingKey, privateKey.export({ type: "pkcs8", format: "pem" }));
-  const vendor = join(repository, "src/crates/tendril-wireframe/pipeline/vendor");
+  const vendor = join(repository, "tools/releases");
   mkdirSync(vendor, { recursive: true });
-  writeFileSync(join(vendor, "build-all.mjs"), "");
+  writeFileSync(
+    join(vendor, "build-server.sh"),
+    'mkdir -p "$1/dist" && git rev-parse HEAD > "$1/tendril" && touch "$1/dist/index.html"',
+  );
   await run(repository, "git", "init", "-b", branch);
   await run(repository, "git", "add", ".");
   await run(
@@ -214,7 +218,7 @@ test("provider pins the checkout, rejects duplicates and only publishes on reque
   );
   t.after(() => service.close());
   await waitFor(() => service.state.revision === revision);
-  assert.deepEqual(service.state.targets, [target]);
+  assert.deepEqual(service.state.targets, [target, "local server + web"]);
   const pointer = join(root, "feed/nightly.json");
   assert.equal(service.start({ revision: "b".repeat(40), publish: true }), false);
   assert.equal(service.start({ revision, publish: false }), true);
@@ -228,6 +232,11 @@ test("provider pins the checkout, rejects duplicates and only publishes on reque
   await waitFor(() => !service.state.busy);
   assert.equal(service.state.history[0].stage, "Published");
   const bundle = authenticate(read(pointer), publicKey, channel, target, 0);
+  assert.deepEqual(Object.keys(JSON.parse(read(pointer).payload).files), [target]);
+  const runtime = join(root, String(bundle.id));
+  assert.equal(readFileSync(join(runtime, "tendril"), "utf8").trim(), revision);
+  assert.equal(read(join(runtime, "revision.json")).revision, revision);
+  assert.ok(existsSync(join(runtime, "dist/index.html")));
   await unpack(join(root, "feed", bundle.hash + ".tgz"), root, bundle.hash);
   assert.equal(
     readFileSync(join(root, "Forge.app/Contents/MacOS/tendril"), "utf8").trim(),

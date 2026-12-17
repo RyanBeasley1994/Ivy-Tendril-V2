@@ -130,7 +130,8 @@ const controller = createServer(async (req, res) => {
     }
     if (desktop || req.url !== "/releases") return reply(404);
     if (req.method === "POST") {
-      if (!builder || !healthy || restarting || !builder.start(JSON.parse(raw))) return reply(409);
+      if (!builder || !healthy || restarting || pending || !builder.start(JSON.parse(raw)))
+        return reply(409);
     } else if (req.method !== "GET") return reply(405);
     reply(200, {
       channel,
@@ -153,29 +154,17 @@ const env = {
 const master = join(process.env.TENDRIL_HOME || join(homedir(), ".tendril"), ".master");
 const port = Number(process.env.TENDRIL_PORT || 5010);
 
-async function probe(idle) {
+async function probe() {
   if (!child?.pid || child.exitCode !== null || child.signalCode) return false;
   if (desktop) return lastBeat > 0;
   try {
     const info = read(master);
     if (info.pid !== child.pid || info.port !== port) return false;
-    if (!idle) {
-      const response = await fetch("http://127.0.0.1:" + port + "/api/health", {
-        redirect: "error",
-        signal: AbortSignal.timeout(3000),
-      });
-      return response.ok && (await response.json()).pid === child.pid;
-    }
-    const headers = { Authorization: "Bearer " + info.secret };
-    if (process.env.TENDRIL_API_KEY) headers["X-Api-Key"] = process.env.TENDRIL_API_KEY;
-    const response = await fetch("http://127.0.0.1:" + port + "/api/releases/idle", {
-      headers,
+    const response = await fetch("http://127.0.0.1:" + port + "/api/health", {
       redirect: "error",
       signal: AbortSignal.timeout(3000),
     });
-    if (!response.ok) return false;
-    const result = await response.json();
-    return result.pid === child.pid && result.idle === true;
+    return response.ok && (await response.json()).pid === child.pid;
   } catch {
     return false;
   }
@@ -225,7 +214,7 @@ async function launch(id) {
   for (let attempt = 0; attempt < 60; attempt++) {
     await delay(1000);
     if (!child.pid || child.exitCode !== null || child.signalCode || stopping) return false;
-    if (await probe(false)) {
+    if (await probe()) {
       if (config.web) {
         web = startChild(process.execPath, [config.web], {
           env: { ...process.env, TENDRIL_WEB_DIST: join(dir, "dist") },
@@ -233,7 +222,7 @@ async function launch(id) {
         await delay(1500);
         if (!web.pid || web.exitCode !== null || web.signalCode) return false;
       }
-      if (!(await probe(false))) return false;
+      if (!(await probe())) return false;
       healthy = true;
       return true;
     }
@@ -243,7 +232,28 @@ async function launch(id) {
 
 async function check() {
   if (builder) {
-    update = "Mac release provider";
+    if (builder.state.busy) return;
+    const envelope = read(join(root, "feed", channel + ".json"));
+    if (!envelope) {
+      update = "Waiting for first release";
+      return;
+    }
+    const next = authenticate(envelope, publicKey, channel, "darwin-arm64", installed.id);
+    if (!next) {
+      update = "Up to date";
+      return;
+    }
+    if (next.id === installed.failed) {
+      update = "Rolled back failed build " + next.id;
+      return;
+    }
+    const runtime = read(join(root, String(next.id), "revision.json"));
+    if (!runtime || runtime.revision !== JSON.parse(envelope.payload).revision) {
+      update = "Waiting for first server build";
+      return;
+    }
+    pending = next.id;
+    update = "Restarting server for build " + pending;
     return;
   }
   const temp = mkdtempSync(join(root, "incoming-"));
@@ -278,7 +288,7 @@ async function check() {
     if (existsSync(dest)) rmSync(dest, { recursive: true, force: true });
     renameSync(dir, dest);
     pending = next.id;
-    update = "Waiting for idle to install " + next.id;
+    update = (desktop ? "Waiting for idle to install " : "Installing build ") + next.id;
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
@@ -312,8 +322,8 @@ function recordHealthy() {
 
 if (installed.id || bootstrap || automatic) {
   if (!(await launch(installed.id))) {
-    if (!automatic || !installed.id || stopping) await shutdown(1);
-    await stop(child);
+    if ((!automatic && !bootstrap) || !installed.id || stopping) await shutdown(1);
+    await Promise.all([stop(child), stop(web)]);
     installed = { id: installed.previous || 0, failed: installed.id };
     atomic(installedFile, installed);
     if (!(await launch(installed.id))) await shutdown(1);
@@ -331,7 +341,7 @@ while (!stopping) {
       })
       .finally(() => {
         checking = false;
-        nextCheck = Date.now() + (desktop ? 300000 : 60000);
+        nextCheck = Date.now() + (builder ? 1000 : desktop ? 300000 : 15000);
       });
   }
   const exited = child && (child.exitCode !== null || child.signalCode);
@@ -343,7 +353,6 @@ while (!stopping) {
   }
   if (exited && !(desktop && requestExit && pending)) await shutdown(desktop ? 0 : 1);
   if (web && (web.exitCode !== null || web.signalCode)) await shutdown(1);
-  if (pending && (!child || (desktop ? exited : await probe(true))) && !builder?.state.busy)
-    await activate();
+  if (pending && (!desktop || exited) && !builder?.state.busy) await activate();
   await delay(1000);
 }
