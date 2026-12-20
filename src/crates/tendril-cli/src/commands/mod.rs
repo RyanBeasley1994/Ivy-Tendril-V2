@@ -25,6 +25,7 @@ pub mod promptware;
 pub mod report_bug;
 pub mod reset;
 pub mod run;
+pub mod secret;
 pub mod serve;
 pub mod service;
 pub mod set_password;

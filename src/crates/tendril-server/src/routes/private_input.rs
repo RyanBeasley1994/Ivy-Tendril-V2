@@ -10,7 +10,8 @@ use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
 };
-use tendril_core::chat::manager_brief::is_manager_session;
+use tendril_core::chat::manager_brief::{base_manager_session_id, is_manager_session};
+use tendril_core::secrets::SecretError;
 use tokio::sync::Mutex;
 
 pub(crate) type Inputs = Arc<Mutex<HashMap<String, BTreeMap<String, String>>>>;
@@ -39,6 +40,15 @@ pub enum Request {
     },
 }
 
+fn status_of(e: SecretError) -> StatusCode {
+    match e {
+        SecretError::BadName | SecretError::BadValue => StatusCode::BAD_REQUEST,
+        SecretError::Exists | SecretError::TooMany => StatusCode::CONFLICT,
+        SecretError::Missing => StatusCode::NOT_FOUND,
+        SecretError::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
 pub async fn handle(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -54,7 +64,11 @@ pub async fn handle(
     {
         return Err(StatusCode::NOT_FOUND);
     }
-    let mut inputs = state.manager_inputs.lock().await;
+    // Saved secrets live in the encrypted store, so they survive a daemon restart. The lock only keeps
+    // two requests from writing the store at once.
+    let inputs = state.manager_inputs.lock().await;
+    let store = tendril_core::secrets::SecretStore::open(&state.tendril_home);
+    let scope = base_manager_session_id(&id);
     let launch = match request {
         Request::Workers => {
             drop(inputs);
@@ -72,33 +86,11 @@ pub async fn handle(
         }
         Request::List => None,
         Request::Save { name, value } => {
-            if name.is_empty()
-                || name.len() > 48
-                || name.trim() != name
-                || !name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b" ._-".contains(&b))
-                || value.trim().is_empty()
-                || value.contains('\0')
-                || value.len() > 16384
-                || name.contains(&value)
-            {
-                return Err(StatusCode::BAD_REQUEST);
-            }
-            let entries = inputs.entry(id.clone()).or_default();
-            if entries.len() >= 20 || entries.contains_key(&name) {
-                return Err(StatusCode::CONFLICT);
-            }
-            entries.insert(name, value);
+            store.set(scope, &name, &value).map_err(status_of)?;
             None
         }
         Request::Remove { name } => {
-            if let Some(entries) = inputs.get_mut(&id) {
-                entries.remove(&name);
-                if entries.is_empty() {
-                    inputs.remove(&id);
-                }
-            }
+            store.remove(scope, &name).map_err(status_of)?;
             None
         }
         Request::Use {
@@ -106,11 +98,8 @@ pub async fn handle(
             instruction,
             worker,
         } => {
-            let value = inputs
-                .get(&id)
-                .and_then(|e| e.get(&name))
-                .ok_or(StatusCode::NOT_FOUND)?;
-            Some((instruction, value.clone(), worker))
+            let value = store.get(scope, &name).map_err(status_of)?;
+            Some((instruction, value, worker))
         }
         Request::Once {
             value,
@@ -118,10 +107,7 @@ pub async fn handle(
             worker,
         } => Some((instruction, value, worker)),
     };
-    let labels = inputs
-        .get(&id)
-        .map(|e| e.keys().cloned().collect())
-        .unwrap_or_default();
+    let labels = store.names(scope).map_err(status_of)?;
     drop(inputs);
     if let Some((instruction, value, worker)) = launch {
         if let Some(worker) = worker {

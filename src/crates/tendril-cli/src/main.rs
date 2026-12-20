@@ -71,6 +71,8 @@ enum Commands {
         about = "What a project has hosted: URLs and test logins, shown on its project page"
     )]
     Link(commands::link::LinkCommands),
+    #[command(subcommand, about = "Saved secrets an agent can use but never reads")]
+    Secret(commands::secret::SecretCommands),
 
     #[command(
         subcommand,
@@ -355,6 +357,7 @@ async fn dispatch(
         Commands::ApiKey(cmd) => commands::api_key::handle_api_key_command(cmd, tendril_home).await?,
         Commands::Memory(cmd) => commands::memory::handle_memory_command(cmd, tendril_home).await?,
         Commands::Link(cmd) => commands::link::handle_link_command(cmd, tendril_home).await?,
+        Commands::Secret(cmd) => commands::secret::handle_secret_command(cmd, tendril_home)?,
         Commands::Support(cmd) => commands::support::handle_support_command(cmd, tendril_home).await?,
         Commands::Chat(cmd) => commands::chat::handle_chat_command(cmd, tendril_home).await?,
         Commands::Project(cmd) => {

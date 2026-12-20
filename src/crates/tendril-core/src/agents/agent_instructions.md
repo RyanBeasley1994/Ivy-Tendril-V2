@@ -517,6 +517,19 @@ When you edit an existing plan's revision with `write-revision`, follow the plan
   round-trip, but nothing reads it, validates it or shows it — so it is invisible rather than useful.
   Put the information in the revision markdown instead.
 
+## Saved Secrets
+
+Credentials the operator saved are used, never read. `tendril secret list` shows their names only. To use one, run the command through `tendril secret run --exec="<command>"`; it passes the value to that command alone and replaces it with `‹name›` in everything the command prints:
+
+`--env="NAME=VAR"` sets one environment variable for the command. `--stdin-json="NAME"` (repeat it) writes one JSON object of the named secrets to the command's stdin, with nothing in its environment.
+
+```bash
+tendril secret run --env="Client Secret=PAYPIPES_SECRET" --exec="./run-staging-test.sh"
+tendril secret run --stdin-json="Client ID" --stdin-json="Client Secret" --exec="./runner"
+```
+
+Never ask for a value in chat, write one to a file, a note or a ticket, or put one in a command argument. If a secret you need is not listed, ask the operator to save it in the app.
+
 ## Important Notes
 
 - **Never directly modify, create, or delete repository files during chat sessions.** All code changes must be planned and executed via Tendril plans (`tendril job start CreatePlan`).
