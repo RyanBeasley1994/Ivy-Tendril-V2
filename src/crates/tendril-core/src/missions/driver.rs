@@ -753,6 +753,15 @@ impl MissionDriver {
                             m.pause(format!("{} was stopped", milestone));
                             Ok(())
                         })?;
+                    } else if let Some(feedback) = Self::certain_retry(&mission, &milestone, &job) {
+                        // Nothing for a judge to weigh: it would send this straight back, after a
+                        // minute or two of reading. Go to the retry now.
+                        let ms = mission.milestone(&milestone).cloned().ok_or_else(|| TendrilError::Mission(format!("Milestone {} is missing", milestone)))?;
+                        update_mission(folder, |m| {
+                            m.log(Some(&milestone), "Execution failed with nothing committed and tasks undone; retrying without a judging pass");
+                            Ok(())
+                        })?;
+                        return self.start_retry(folder, &ms, feedback).await;
                     } else {
                         update_mission(folder, |m| {
                             if let Some(ms) = m.milestone_mut(&milestone) {
@@ -795,6 +804,7 @@ impl MissionDriver {
             // No job behind an executing or judging milestone: a resume, or a restart that lost the
             // job. The orchestrator looks at whatever is there and decides.
             MilestoneState::Executing | MilestoneState::Judging => {
+                let _ = crate::missions::judge_packet::write(&self.paths, folder, mission, &open.id);
                 let args = self.orchestrator_args(folder, mission, "Judge", Some(&open.id))?;
                 let id = open.id.clone();
                 self.start_job(folder, args, MissionStep::Judge, Some(&open.id), "Orchestrator judging".into(), move |m| {
@@ -964,6 +974,61 @@ impl MissionDriver {
         Ok(folder)
     }
 
+    /// Starts the retry of `ms` with `feedback` as its change request.
+    async fn start_retry(&self, folder: &Path, ms: &Milestone, feedback: String) -> Result<bool> {
+        let milestone_id = ms.id.as_str();
+        let plan_folder = ms
+            .plan
+            .as_ref()
+            .map(|p| self.paths.plans_dir.join(p))
+            .filter(|p| p.is_dir())
+            .ok_or_else(|| TendrilError::Mission(format!("{} has no plan to retry", milestone_id)))?;
+        let args = JobArgs::RetryPlan(RetryPlanArgs {
+            folder_path: plan_folder.to_string_lossy().to_string(),
+            change_request: format!("{}\n\n{}", Self::retry_preamble(folder), feedback),
+        });
+        let id = milestone_id.to_string();
+        self.start_job(folder, args, MissionStep::Retry, Some(milestone_id), format!("Retrying (attempt {})", ms.attempts + 1), move |m| {
+            if let Some(ms) = m.milestone_mut(&id) {
+                ms.state = MilestoneState::Executing;
+                ms.attempts += 1;
+                ms.feedback = Some(feedback);
+            }
+        })
+        .await
+    }
+
+    /// The change request for a first attempt a judge could only send back: it did not finish, left
+    /// no commit, and tasks are undone. `None` for anything a judge might weigh differently (it
+    /// finished, something was committed, every task is ticked), for a second failure (a judge may
+    /// choose to re-plan or give up, which a blind retry would never do), and when no attempt is left
+    /// (the judge's own path reports that).
+    fn certain_retry(mission: &MissionYaml, milestone_id: &str, job: &JobItem) -> Option<String> {
+        if job.status == JobStatus::Completed {
+            return None;
+        }
+        let ms = mission.milestone(milestone_id)?;
+        if ms.attempts != 1 || ms.attempts >= mission.budget.max_attempts || ms.base_commits.is_empty() {
+            return None;
+        }
+        let undone: Vec<&str> = ms.tasks.iter().filter(|t| !t.done).map(|t| t.id.as_str()).collect();
+        if undone.is_empty() {
+            return None;
+        }
+        let branch = mission.branch.as_deref()?;
+        let committed = ms.base_commits.iter().any(|(repo, base)| {
+            branch_tip(Path::new(repo), branch).is_none_or(|tip| !commits_between(Path::new(repo), base, &tip).is_empty())
+        });
+        if committed {
+            return None;
+        }
+        Some(format!(
+            "The previous attempt did not finish ({}). It left no commit, and tasks {} are not done. Whatever it changed is still in the shared worktree: start from `git status` and `git diff` there instead of redoing it, finish the remaining tasks, verify, and commit the milestone once.",
+            Self::job_failure(job),
+            undone.join(", ")
+        ))
+    }
+
     async fn apply_judgement(&self, folder: &Path, mission: &MissionYaml, milestone_id: &str, job: &JobItem) -> Result<bool> {
         let decision = mission
             .decision
@@ -999,26 +1064,8 @@ impl MissionDriver {
                     })?;
                     return Ok(true);
                 }
-                let plan_folder = ms
-                    .plan
-                    .as_ref()
-                    .map(|p| self.paths.plans_dir.join(p))
-                    .filter(|p| p.is_dir())
-                    .ok_or_else(|| TendrilError::Mission(format!("{} has no plan to retry", milestone_id)))?;
                 let feedback = decision.feedback.clone().unwrap_or_else(|| decision.reason.clone());
-                let args = JobArgs::RetryPlan(RetryPlanArgs {
-                    folder_path: plan_folder.to_string_lossy().to_string(),
-                    change_request: format!("{}\n\n{}", Self::retry_preamble(folder), feedback),
-                });
-                let id = milestone_id.to_string();
-                self.start_job(folder, args, MissionStep::Retry, Some(milestone_id), format!("Retrying (attempt {})", ms.attempts + 1), move |m| {
-                    if let Some(ms) = m.milestone_mut(&id) {
-                        ms.state = MilestoneState::Executing;
-                        ms.attempts += 1;
-                        ms.feedback = Some(feedback);
-                    }
-                })
-                .await
+                self.start_retry(folder, &ms, feedback).await
             }
             DecisionAction::Replan => {
                 let still_open = mission

@@ -10,7 +10,7 @@ use tendril_core::jobs::firmware_values::{
     resolve_working_directory,
 };
 use tendril_core::models::{
-    AddProjectArgs, CreateIssueArgs, CreatePlanArgs, CreatePrArgs, ExecutePlanArgs, ExpandPlanArgs,
+    AddProjectArgs, CreateIssueArgs, OrchestrateMissionArgs, CreatePlanArgs, CreatePrArgs, ExecutePlanArgs, ExpandPlanArgs,
     JobArgs, JobItem, PlanStatus, ProjectConfig, RepoRef, RetryPlanArgs, SetupProjectArgs,
     SplitPlanArgs, SyncRepoArgs, UpdatePlanArgs, VerificationStatus,
 };
@@ -881,4 +881,33 @@ fn create_pr_target_branch_overrides_every_plan_repo_base() {
     let v = values(&job, &home);
     assert!(!v.contains_key("PrBaseBranch"));
     assert!(v.get("RepoConfigs").unwrap().contains("baseBranch: main"));
+}
+
+#[test]
+fn a_judge_is_told_where_its_packet_is_only_when_there_is_one() {
+    let home = HomeFixture::new("judge-packet");
+    let mission = home.path.join("Missions").join("00007-Thing");
+    std::fs::create_dir_all(&mission).unwrap();
+    let integration = home.write_plan("00100-Integration", &plan_with(PlanStatus::Blocked, &[]));
+    let args = |phase: &str, milestone: Option<&str>| {
+        JobArgs::OrchestrateMission(OrchestrateMissionArgs {
+            folder_path: integration.to_string_lossy().to_string(),
+            mission_folder: mission.to_string_lossy().to_string(),
+            phase: phase.to_string(),
+            milestone: milestone.map(str::to_string),
+        })
+    };
+    let judge = job_for(args("Judge", Some("M2")), "");
+
+    // No packet written: the judge gathers the facts itself, as before.
+    assert!(!values(&judge, &home).contains_key("JudgePacket"));
+
+    std::fs::write(mission.join("judge-M2.md"), "facts").unwrap();
+    let v = values(&judge, &home);
+    assert_eq!(v.get("JudgePacket").unwrap(), &mission.join("judge-M2.md").to_string_lossy().to_string());
+    assert_eq!(v.get("MilestoneId").unwrap(), "M2");
+
+    // Another milestone's packet is not this one's, and other phases never get one.
+    assert!(!values(&job_for(args("Judge", Some("M3")), ""), &home).contains_key("JudgePacket"));
+    assert!(!values(&job_for(args("Final", None), ""), &home).contains_key("JudgePacket"));
 }

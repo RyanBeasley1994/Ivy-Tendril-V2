@@ -234,6 +234,14 @@ fn add_plan_scoped_values(
             }
             if let Some(milestone) = a.milestone.as_ref().filter(|m| !m.is_empty()) {
                 values.insert("MilestoneId".to_string(), milestone.clone());
+                // The facts the driver already gathered, so the judge reads one file instead of
+                // running a dozen commands. Absent when it could not be written.
+                if a.phase == "Judge" {
+                    let packet = crate::missions::judge_packet::path_for(Path::new(&a.mission_folder), milestone);
+                    if packet.is_file() {
+                        values.insert("JudgePacket".to_string(), packet.to_string_lossy().to_string());
+                    }
+                }
             }
         }
         _ => {}

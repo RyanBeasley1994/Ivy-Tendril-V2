@@ -628,7 +628,9 @@ async fn a_real_failure_is_not_mistaken_for_a_rate_limit() {
     w.driver.reconcile(&folder).await.unwrap();
     let m = read_mission(&folder).unwrap();
     assert!(m.rate_limit.is_none());
-    assert_eq!(m.milestone("M1").unwrap().state, MilestoneState::Judging, "a failure still goes to the judge");
+    // Not parked as a rate limit: a first failure with nothing committed is retried at once.
+    assert_eq!(m.milestone("M1").unwrap().state, MilestoneState::Executing);
+    assert_eq!(m.milestone("M1").unwrap().attempts, 2);
 }
 
 #[tokio::test]
@@ -1097,4 +1099,81 @@ async fn interrupted_planning_retries_once_then_pauses() {
         assert_eq!(read_mission(&folder).unwrap().state, expected);
     }
     assert_eq!(w.jobs.count(), 2);
+}
+
+#[tokio::test]
+async fn a_judge_is_handed_a_packet_of_the_facts_instead_of_gathering_them() {
+    let w = world();
+    let folder = approved_mission(&w, None, None).await;
+    let (exec, args) = w.jobs.last();
+    let plan = plan_folder_of(&args);
+    let branch = read_mission(&folder).unwrap().branch.unwrap();
+    execute(&w, &plan, &branch, "Only: delivered");
+    w.jobs.finish(&exec, JobStatus::Completed, 0.0);
+    w.driver.reconcile(&folder).await.unwrap();
+    let (_, judge) = w.jobs.last();
+    assert!(matches!(&judge, JobArgs::OrchestrateMission(a) if a.phase == "Judge"));
+
+    let packet = std::fs::read_to_string(tendril_core::missions::judge_packet::path_for(&folder, "M1")).expect("the packet was written");
+    for expected in ["# Judging packet: M1 Only", "## Tasks", "Only part one", "## Acceptance", "Only works", "Commits since the base (1)", "Only: delivered", "Uncommitted files: none"] {
+        assert!(packet.contains(expected), "missing {expected:?} in:\n{packet}");
+    }
+    assert!(!packet.to_lowercase().contains("accept the milestone"), "facts, not a verdict");
+}
+
+#[tokio::test]
+async fn a_first_failure_with_nothing_committed_goes_straight_to_a_retry() {
+    let w = world();
+    let folder = approved_mission(&w, None, None).await;
+    let (exec, _) = w.jobs.last();
+    let before = w.jobs.count();
+    w.jobs.fail_with(&exec, "agent crashed");
+    w.driver.reconcile(&folder).await.unwrap();
+
+    assert_eq!(w.jobs.count(), before + 1);
+    let (_, args) = w.jobs.last();
+    let JobArgs::RetryPlan(retry) = &args else { panic!("expected a retry, got {args:?}") };
+    assert!(retry.change_request.contains("did not finish") && retry.change_request.contains("agent crashed"), "{}", retry.change_request);
+    assert!(retry.change_request.contains("M1.1"), "names the undone tasks: {}", retry.change_request);
+    let m = read_mission(&folder).unwrap();
+    assert_eq!(m.milestone("M1").unwrap().attempts, 2);
+    assert!(m.log.iter().any(|e| e.message.contains("without a judging pass")));
+
+    // The second failure is a judge's to weigh: it may re-plan or give up, which a blind retry never would.
+    let (retry_job, _) = w.jobs.last();
+    w.jobs.fail_with(&retry_job, "agent crashed again");
+    w.driver.reconcile(&folder).await.unwrap();
+    let (_, args) = w.jobs.last();
+    assert!(matches!(&args, JobArgs::OrchestrateMission(a) if a.phase == "Judge"), "got {args:?}");
+}
+
+#[tokio::test]
+async fn a_failure_that_left_a_commit_or_finished_is_still_judged() {
+    // Committed something before failing: a judge decides whether it is enough.
+    let w = world();
+    let folder = approved_mission(&w, None, None).await;
+    let (exec, args) = w.jobs.last();
+    let branch = read_mission(&folder).unwrap().branch.unwrap();
+    execute(&w, &plan_folder_of(&args), &branch, "Only: partway");
+    w.jobs.fail_with(&exec, "agent crashed");
+    w.driver.reconcile(&folder).await.unwrap();
+    assert!(matches!(&w.jobs.last().1, JobArgs::OrchestrateMission(a) if a.phase == "Judge"));
+
+    // Finished without a commit: also a judge's call (it may be a milestone that changes nothing).
+    let w = world();
+    let folder = approved_mission(&w, None, None).await;
+    let (exec, _) = w.jobs.last();
+    w.jobs.finish(&exec, JobStatus::Completed, 0.0);
+    w.driver.reconcile(&folder).await.unwrap();
+    assert!(matches!(&w.jobs.last().1, JobArgs::OrchestrateMission(a) if a.phase == "Judge"));
+}
+
+#[tokio::test]
+async fn no_blind_retry_when_the_attempt_budget_is_one() {
+    let w = world();
+    let folder = approved_mission(&w, Some(1), None).await;
+    let (exec, _) = w.jobs.last();
+    w.jobs.fail_with(&exec, "agent crashed");
+    w.driver.reconcile(&folder).await.unwrap();
+    assert!(matches!(&w.jobs.last().1, JobArgs::OrchestrateMission(a) if a.phase == "Judge"), "the judge's path reports the exhausted budget");
 }

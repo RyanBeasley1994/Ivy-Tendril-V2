@@ -11,6 +11,7 @@
 
 pub mod driver;
 pub mod git;
+pub mod judge_packet;
 pub mod model;
 pub mod parts;
 pub mod portfolio;
