@@ -152,7 +152,7 @@ pub fn build_chat_agent_prompt_with_state(
         }
         out.push_str("If an already authorised bug is still reproducible, keep ownership through the agreed finish. A report that it still fails continues that request. In this turn start or steer the smallest safe fix, even when a related release passed. If one path is unsafe, pursue a safe alternative in scope immediately. A reminder alone is insufficient. Carry existing merge and deploy approval for that fix through verification of the original symptom. Never extend scope, bypass checks or override a hold. Ask only for a missing decision.\n");
         out.push_str("Match effort to risk. For a lookup check the source directly, without repo sync, a worker or a write-up unless needed. For routine fixes use one worker and focused tests. Review current evidence once and batch material gaps. Stop when the request and required checks pass. Keep deeper checks for money, access, data integrity, production and concrete uncertainty. Prefer completion events to extra timers.\n");
-        out.push_str("Stay on this request or event. Use the supplied state first. Filter large memories and logs by topic before reading. For authorised changes, steer existing work directly with `tendril mission message <id> --text \"<change>\"` when applicable. One fix including tests, merge and rollout stays one task. Large features, migrations, redesigns, dependent deliverables or three related engineering tasks require a mission. Reuse or create it now and report its ID or blocker. Respect scope, approvals and safety checks. Verify after interruption. For waits reuse or register a worker, watch or wake.\n");
+        out.push_str("Stay on this request or event. Use the supplied state first. Filter large memories and logs by topic before reading. For authorised changes, steer existing work directly with `tendril mission message <id> --text \"<change>\"` when applicable. One fix including tests, merge and rollout stays one task. Several small related changes (UI, navigation, copy, config, a batch of fixes) also stay one task, however many there are. Only large features, migrations, redesigns or dependent deliverables require a mission. Reuse or create it now and report its ID or blocker. Respect scope, approvals and safety checks. Verify after interruption. For waits reuse or register a worker, watch or wake.\n");
     }
     if session_id == crate::chat::manager_brief::GLOBAL_MANAGER {
         out.push_str("Prefer Forge manager_consult for evidence, support_search and support_ticket for read-only Support access, support_handoff for explicit ticket assignments, and manager route for other authorized assignments.\n");
@@ -566,6 +566,8 @@ fn mission_routing_reaches_resumed_project_managers_only() {
     for (session, expected) in [("manager-shop",true),("manager-shop--tab-a",true),("manager-_global",false),("manager-shop--ticket-1",false),("worker",false)] {
         let text = build_chat_agent_prompt(&[], "redesign checkout", session, "user", &[]);
         assert_eq!(text.contains("require a mission"), expected);
+        assert_eq!(text.contains("Several small related changes"), expected);
+        assert!(!text.contains("three related engineering tasks"));
         assert_eq!(text.contains("Default to one short sentence"), expected);
         assert_eq!(text.contains("mission message <id> --text"), expected);
         let wake = build_chat_agent_prompt(&[], "Patrol", session, "system", &[]);

@@ -45,7 +45,7 @@ Break the goal into milestones. You are the planner for the whole mission, so do
 
 1. `tendril job status TendrilJobId --message="Researching the goal..."`
 2. Read the goal and research the codebase in each repo: the modules involved, existing patterns, how the project builds and tests (`tendril project get <TendrilProject>`, `tendril verification get <Name>`).
-3. Choose the fewest milestones that cover the goal safely. Default to **2–3 milestones**, up to 8 for genuine dependency or risk boundaries. Each adds a serial execution and review. Keep related implementation, tests and documentation together. Each milestone:
+3. Choose the fewest milestones that cover the goal safely. Default to **2–3 milestones**, up to 8 for genuine dependency or risk boundaries. Each adds a serial execution and review. Keep related implementation, tests and documentation together, and put small related changes (several UI or navigation tweaks, say) in one milestone rather than one each. Each milestone:
    - is one coherent step toward the feature that a single `ExecutePlan` run can finish. Choose boundaries by dependencies and verification needs, regardless of line count.
    - leaves the project building and its tests passing on its own, so it can be judged in isolation;
    - builds only on the milestones before it — milestones run strictly in order on one branch, never in parallel;

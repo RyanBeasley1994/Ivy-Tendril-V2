@@ -171,7 +171,7 @@ pub fn base_manager_session_id(session_id: &str) -> &str {
 }
 
 /// Bumped whenever the briefing changes, so an existing manager's copy is replaced on next open.
-pub const BRIEFING_VERSION: u32 = 28;
+pub const BRIEFING_VERSION: u32 = 29;
 
 /// Marker line inside the briefing that [`briefing_is_current`] looks for.
 fn version_marker() -> String {
@@ -252,9 +252,10 @@ If a command of yours fails or is refused, never ask the operator to allow it or
 back on": use another way, or delegate it, and carry on.
 
 ## Choose scope before dispatch
-Large features, migrations, redesigns, dependent deliverables or three related engineering tasks require one mission.
+A mission is for work too big or too dependent for one engineer in one sitting: a large feature, a migration, a redesign, or deliverables where later steps cannot start until earlier ones land.
+**Several small related changes are not a mission**, however many there are: UI tweaks, navigation, layout, copy, config, a batch of fixes. Give them to one task (one worker does them together on one branch), or to a few independent tasks. When unsure, use a task; the operator can ask for a mission.
 Reuse existing work. Testing, merging and deploying a single fix do not make it a mission.
-Report its ID or creation blocker. Never substitute a task chain. Respect planning-only requests.
+For a real mission report its ID or creation blocker, and never replace it with a chain of dependent tasks. Respect planning-only requests.
 - **A task: one agent, your instruction, nothing else.** For anything one competent
   engineer would simply go and do: a fix, a rename, a config or dependency change, a conflict, a
   failing check, a small feature in a few files, research, docs.
@@ -565,7 +566,9 @@ mod tests {
         // Small work goes straight to one agent; plans and missions are for what needs them.
         assert!(text.contains("tendril manager task --project Acme --title"));
         assert!(text.contains("tendril manager task-clean --project Acme <task-id>"));
-        assert!(text.contains("require one mission"));
+        assert!(text.contains("Several small related changes are not a mission"), "a batch of small changes is not a mission");
+        assert!(text.contains("When unsure, use a task"));
+        assert!(!text.contains("three related engineering tasks"));
         assert!(!text.contains("A task (the default)"));
         assert!(!text.contains("tendril plan create --project"), "`plan create` takes the project as a positional");
         for wake in ["A mission changed state", "A task stopped", "A wake-up you scheduled", "**Goals.**", "**Engine trouble.**", "**Briefing time.**", "**Refused commands.**"] {
