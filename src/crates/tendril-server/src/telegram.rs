@@ -179,6 +179,36 @@ async fn send_to(token: &str, chat_id: i64, text: &str) -> Option<i64> {
 
 // ---- held support replies ------------------------------------------------------------------------
 
+/// Text made readable on one line: HTML entities decoded, quote markers dropped, clipped to `max`.
+/// Ticket subjects made from a pasted message arrive as `&gt; Hi @Chris, two urgent requests ...`.
+fn readable(text: &str, max: usize) -> String {
+    let decoded = text.replace("&gt;", ">").replace("&lt;", "<").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&");
+    let one_line = decoded.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = one_line.trim_start_matches(|c: char| c == '>' || c.is_whitespace()).replace(" > ", " ");
+    if trimmed.chars().count() <= max {
+        return trimmed;
+    }
+    format!("{}…", trimmed.chars().take(max - 1).collect::<String>().trim_end())
+}
+
+pub fn tidy_subject(subject: &str) -> String {
+    readable(subject, 70)
+}
+
+/// What the operator reads when a reply waits for approval: which ticket, what the partner last said
+/// (so it is clear what the reply answers, not just what the ticket started as), then the reply.
+pub fn draft_text(subject: &str, replying_to: Option<&str>, content: &str, close: bool) -> String {
+    let subject = tidy_subject(subject);
+    let subject = if subject.is_empty() { "a support ticket".to_string() } else { subject };
+    let said = replying_to
+        .map(|t| readable(t, 240))
+        .filter(|t| !t.is_empty())
+        .map(|t| format!("\nThey wrote: \"{t}\"\n"))
+        .unwrap_or_default();
+    let close = if close { "\n(Sending it also closes the ticket.)" } else { "" };
+    format!("Support reply to approve · {subject}\n{said}\n{}{close}", content.trim())
+}
+
 /// The button's data for a held reply: `<a|d>:<ticket>:<first 8 of the draft id>`, inside Telegram's
 /// 64 bytes.
 pub fn draft_button(action: char, ticket: &str, draft: &str) -> String {
@@ -198,18 +228,22 @@ pub fn parse_draft_button(data: &str) -> Option<(bool, &str, &str)> {
 /// Offers a reply the support manager is holding for approval, with Approve and Discard buttons.
 /// Returns whether the buttons were sent. A draft too long for one message is sent in pieces, the
 /// buttons on the last, so a long reply still gets them.
-pub async fn offer_draft(state: &AppState, ticket: &str, subject: &str, draft: &tendril_core::support_cases::Draft) -> bool {
+pub async fn offer_draft(
+    state: &AppState,
+    ticket: &str,
+    subject: &str,
+    replying_to: Option<&str>,
+    draft: &tendril_core::support_cases::Draft,
+) -> bool {
     let settings = load(&state.tendril_home);
     let Some(chat_id) = settings.chat_id.filter(|_| settings.paired()) else { return false };
-    let subject = if subject.trim().is_empty() { "a support ticket" } else { subject.trim() };
-    let close = if draft.close { "\n(Sending it also closes the ticket.)" } else { "" };
-    let text = format!("Support reply to approve · {subject}\n\n{}{close}", draft.content.trim());
+    let text = draft_text(subject, replying_to, &draft.content, draft.close);
     let keyboard = json!({ "inline_keyboard": [[
         { "text": "Approve and send", "callback_data": draft_button('a', ticket, &draft.id) },
         { "text": "Discard", "callback_data": draft_button('d', ticket, &draft.id) },
     ]] });
     let mut pieces = split_message(&text, MAX_MESSAGE_CHARS);
-    let last = pieces.pop().unwrap_or_else(|| format!("Support reply to approve · {subject}"));
+    let last = pieces.pop().unwrap_or_else(|| "Support reply to approve".to_string());
     for piece in pieces {
         send_to(&settings.token, chat_id, &piece).await;
     }
@@ -245,7 +279,7 @@ pub async fn offer_pending_drafts(state: &AppState, text: Option<&str>) {
         let again = mentioned(&case);
         for draft in case.drafts.iter().filter(|d| d.state == DraftState::Pending) {
             if (again || !case.offered_drafts.contains(&draft.id))
-                && offer_draft(state, &case.ticket_id, &case.subject, draft).await
+                && offer_draft(state, &case.ticket_id, &case.subject, case.last_partner_message.as_deref(), draft).await
                 && !case.offered_drafts.contains(&draft.id)
             {
                 let id = draft.id.clone();
@@ -925,6 +959,25 @@ pub async fn remove_handler(State(state): State<Arc<AppState>>) -> impl IntoResp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_approval_says_what_the_partner_last_wrote_not_just_how_the_ticket_began() {
+        let subject = "&gt; Hi @Chris Ross, two urgent requests from Sadia for The Mint Open: &gt; 1. Website as the only...";
+        let text = draft_text(subject, Some("ok thanks. can the users export show IPs?"), "the users export doesnt have ips.", false);
+        assert!(text.starts_with("Support reply to approve · Hi @Chris Ross, two urgent requests from Sadia"), "{text}");
+        assert!(!text.contains("&gt;"), "{text}");
+        assert!(text.contains("They wrote: \"ok thanks. can the users export show IPs?\""), "{text}");
+        assert!(text.ends_with("the users export doesnt have ips."), "{text}");
+        let plain = draft_text("Login broken", None, "Fixed.", true);
+        assert_eq!(plain, "Support reply to approve · Login broken\n\nFixed.\n(Sending it also closes the ticket.)");
+    }
+
+    #[test]
+    fn subjects_are_decoded_flattened_and_clipped() {
+        assert_eq!(tidy_subject("&gt;  a &amp; b\n&gt; c"), "a & b c");
+        assert!(tidy_subject(&"word ".repeat(40)).chars().count() <= 70);
+        assert_eq!(tidy_subject("  "), "");
+    }
 
     #[test]
     fn a_draft_button_fits_telegram_and_reads_back() {

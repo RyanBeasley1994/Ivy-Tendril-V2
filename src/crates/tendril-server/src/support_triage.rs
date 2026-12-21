@@ -126,7 +126,11 @@ async fn pass(state: &Arc<AppState>) -> Result<(), String> {
                     );
                     // Not on Telegram: only a ticket's first message goes there, not each reply.
                     if send_to_session(state, session, prompt).await.is_ok() {
-                        let _ = support_cases::update_case(home, id, |c| c.last_forwarded = Some(print));
+                        let said = clip(text, 400);
+                        let _ = support_cases::update_case(home, id, |c| {
+                            c.last_forwarded = Some(print);
+                            c.last_partner_message = Some(said);
+                        });
                     }
                 }
             }
@@ -152,11 +156,13 @@ async fn triage(state: &Arc<AppState>, project: &str, id: &str) {
     };
     let subject = ticket["subject"].as_str().unwrap_or_default().to_string();
     let last = ticket["messages"].as_array().and_then(|m| m.last()).map(fingerprint);
+    let said = ticket["messages"].as_array().and_then(|m| m.iter().rev().find(|m| m["authorType"].as_str() == Some("PARTNER"))).and_then(|m| m["content"].as_str()).map(|t| clip(t, 400));
     // Marked first, so a failure below is not retried every minute into a pile of conversations.
     let _ = support_cases::update_case(home, id, |c| {
         c.triaged_at = Some(Utc::now());
         c.subject = subject.clone();
         c.last_forwarded = last;
+        c.last_partner_message = said;
     });
     let prompt = support::triage_prompt(home, &ticket, project);
     match start_ticket_conversation(state, project, id, &ticket, prompt, None).await {
@@ -301,6 +307,7 @@ async fn reopen(state: &Arc<AppState>, project: &str, id: &str, message: &Value)
         c.reopened = true;
         c.handed_over = false;
         c.last_forwarded = Some(print);
+        c.last_partner_message = Some(clip(text, 400));
     });
     let first = format!("{note}\n\n{}", support::triage_prompt(home, &ticket, project));
     let body = format!("{} ({})\n{}", ticket["subject"].as_str().unwrap_or("A ticket"), partner(&ticket), clip(text, 400));

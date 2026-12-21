@@ -370,6 +370,8 @@ pub struct Case {
     pub dry_notes: Vec<String>,
     /// Held replies already offered on Telegram for approval.
     pub offered_drafts: Vec<String>,
+    /// What the partner last wrote, clipped, so a reply held for approval can say what it answers.
+    pub last_partner_message: Option<String>,
     /// The partner wrote back after being told it was resolved; cleared by the next "resolved".
     pub reopened: bool,
     /// The waiting stretch (Operations' `waitingSince`) the operator was already nudged about.
