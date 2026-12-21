@@ -25,7 +25,7 @@ const status: PeerStatus = {
     online: true,
     overlaps: [{ path: "src/auth.rs", mine: ["Add SSO"], theirs: ["Fix login"] }],
     unread: 1,
-    feed: { name: "Sam", project: "Shop", missions: [], tasks: [{ id: "t", title: "Fix login", files: ["src/auth.rs", "src/ui.rs"] }] },
+    feed: { name: "Sam", project: "Shop", missions: [{ id: "9", title: "Old cleanup", state: "Completed", passed: 3, total: 3, files: [] }], tasks: [{ id: "t", title: "Fix login", files: ["src/auth.rs", "src/ui.rs"] }] },
   }],
   messages: [
     { id: "m1", peerId: "p1", at: new Date().toISOString(), fromMe: false, author: "Sam", kind: "message", text: "I'm in the login code", delivered: true, read: false },
@@ -35,11 +35,12 @@ const status: PeerStatus = {
 
 beforeEach(() => vi.clearAllMocks());
 
-test("shows both lanes, warns about the shared file, and marks the thread read", async () => {
+test("shows their lane only and no finished missions, warns about the shared file, and marks the thread read", async () => {
   const reload = vi.fn().mockResolvedValue(undefined);
   render(<Collaborators project="Shop" status={status} reload={reload} />);
-  screen.getByText("Add SSO");
   screen.getByText("Fix login");
+  expect(screen.queryByText("Add SSO")).toBeNull();
+  expect(screen.queryByText("Old cleanup")).toBeNull();
   expect(screen.getByRole("alert").textContent).toContain("src/auth.rs");
   screen.getByText("I'm in the login code");
   await waitFor(() => expect(peerRead).toHaveBeenCalledWith("Shop", "p1"));

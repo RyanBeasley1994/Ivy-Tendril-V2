@@ -69,7 +69,12 @@ export const PresenceChip: React.FC<{ status: PeerStatus | null; onOpen: () => v
 
 const stateTone = (s: string): Tone => (s === "Running" ? "ok" : s === "Paused" || s === "Review" ? "warn" : s === "Completed" ? "info" : "mute");
 
-const Lane: React.FC<{ title: string; feed?: PeerFeed | null; sub?: string; clashPaths: Set<string> }> = ({ title, feed, sub, clashPaths }) => (
+/** Missions that are over: nobody co-programming needs to watch them. */
+const FINISHED = new Set(["Completed", "Done", "Cancelled", "Canceled"]);
+
+const Lane: React.FC<{ title: string; feed?: PeerFeed | null; sub?: string; clashPaths: Set<string> }> = ({ title, feed: all, sub, clashPaths }) => {
+  const feed = all && { ...all, missions: all.missions.filter((m) => !FINISHED.has(m.state)) };
+  return (
   <div className="min-w-0 flex-1 basis-64 space-y-2">
     <div className="flex items-center gap-2"><Label>{title}</Label>{sub && <span className="text-[11px] text-muted-foreground">{sub}</span>}</div>
     {!feed || (feed.missions.length === 0 && feed.tasks.length === 0) ? (
@@ -102,7 +107,8 @@ const Lane: React.FC<{ title: string; feed?: PeerFeed | null; sub?: string; clas
       </>
     )}
   </div>
-);
+  );
+};
 
 const Touching: React.FC<{ files: string[]; clash: Set<string> }> = ({ files, clash }) =>
   files.length === 0 ? null : (
@@ -276,7 +282,6 @@ export const Collaborators: React.FC<{ project: string; status: PeerStatus | nul
             )}
             {entry.error && !entry.online && <div className="px-4 py-2 text-[12px] text-muted-foreground">{entry.error}. Last seen {entry.peer.lastSeen ? ago(entry.peer.lastSeen) : "never"}.</div>}
             <div className="flex flex-wrap gap-4 px-4 py-3">
-              <Lane title="You" feed={status?.mine} sub="read-only to them" clashPaths={clash} />
               <Lane title={entry.peer.name} feed={entry.feed} sub={entry.online ? "live" : "offline"} clashPaths={clash} />
             </div>
             {status && <Thread project={project} entry={entry} status={status} reload={reload} />}
