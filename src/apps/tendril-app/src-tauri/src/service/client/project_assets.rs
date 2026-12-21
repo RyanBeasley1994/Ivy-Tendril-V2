@@ -212,22 +212,25 @@ impl TendrilClient {
             .await
     }
 
-    /// A project's extra manager tabs: `list` them, `open` a new one, or `close` / `reopen` / `rename` one.
+    /// A project's extra manager tabs: `list` them, `open` a new one (`plain` for bare Claude Code), or `close` /
+    /// `reopen` / `rename` / `handoff` one (leave a plain chat to carry on alone toward `goal`).
     pub async fn manager_tabs(
         &self,
         project_name: &str,
         action: &str,
         tab_id: Option<&str>,
         title: Option<String>,
+        plain: bool,
+        goal: Option<String>,
     ) -> Result<serde_json::Value, BridgeError> {
         let base = format!("/api/projects/{}/manager/tabs", path_segment(project_name));
         let (method, path, body) = match (action, tab_id) {
             ("list", _) => (reqwest::Method::GET, base, None),
-            ("open", _) => (reqwest::Method::POST, base, Some(serde_json::json!({ "title": title }))),
-            ("close" | "reopen" | "rename", Some(id)) => (
+            ("open", _) => (reqwest::Method::POST, base, Some(serde_json::json!({ "title": title, "plain": plain }))),
+            ("close" | "reopen" | "rename" | "handoff", Some(id)) => (
                 reqwest::Method::POST,
                 format!("{base}/{}", path_segment(id)),
-                Some(serde_json::json!({ "action": action, "title": title })),
+                Some(serde_json::json!({ "action": action, "title": title, "goal": goal })),
             ),
             (other, _) => {
                 return Err(BridgeError::new("MANAGER_TABS_FAILED", format!("'{other}' is not something a manager tab can do")))

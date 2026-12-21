@@ -1326,12 +1326,12 @@ export const tauriClient = {
   },
 
   /** Opens one more manager for the project, briefed like the main one. */
-  async openManagerTab(this: void, projectName: string, title?: string): Promise<ManagerTab> {
+  async openManagerTab(this: void, projectName: string, title?: string, plain = false): Promise<ManagerTab> {
     return invokeOrFetch<ManagerTab>(
       "cmd_manager_tabs",
-      { projectName, action: "open", tabId: null, title: title ?? null },
+      { projectName, action: "open", tabId: null, title: title ?? null, plain },
       `/api/projects/${encodeURIComponent(projectName)}/manager/tabs`,
-      { method: "POST", body: JSON.stringify({ title: title ?? null }) },
+      { method: "POST", body: JSON.stringify({ title: title ?? null, plain }) },
     );
   },
 
@@ -1340,14 +1340,15 @@ export const tauriClient = {
     this: void,
     projectName: string,
     tabId: string,
-    action: "close" | "reopen" | "rename",
+    action: "close" | "reopen" | "rename" | "handoff",
     title?: string,
+    goal?: string,
   ): Promise<ManagerTab> {
     return invokeOrFetch<ManagerTab>(
       "cmd_manager_tabs",
-      { projectName, action, tabId, title: title ?? null },
+      { projectName, action, tabId, title: title ?? null, goal: goal ?? null },
       `/api/projects/${encodeURIComponent(projectName)}/manager/tabs/${encodeURIComponent(tabId)}`,
-      { method: "POST", body: JSON.stringify({ action, title: title ?? null }) },
+      { method: "POST", body: JSON.stringify({ action, title: title ?? null, goal: goal ?? null }) },
     );
   },
 

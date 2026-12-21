@@ -101,8 +101,10 @@ pub async fn cmd_manager_tabs(
     action: String,
     tab_id: Option<String>,
     title: Option<String>,
+    plain: Option<bool>,
+    goal: Option<String>,
 ) -> Result<serde_json::Value, BridgeError> {
-    get_client_from_master()?.manager_tabs(&project_name, &action, tab_id.as_deref(), title).await
+    get_client_from_master()?.manager_tabs(&project_name, &action, tab_id.as_deref(), title, plain.unwrap_or(false), goal).await
 }
 
 #[tauri::command]

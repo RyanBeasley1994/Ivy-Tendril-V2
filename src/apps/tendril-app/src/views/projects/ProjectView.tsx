@@ -47,7 +47,7 @@ import { MissionGraph, MissionRun } from "./MissionRun";
 import { ModelsPanel } from "./ModelsPanel";
 import { ArtifactsPanel } from "./ArtifactsPanel";
 import { HostedCard } from "./HostedCard";
-import { Avatar, Collaborators, PresenceChip, usePeers } from "./Collaborators";
+import { Avatar, Collaborators, OthersStrip, PresenceChip, usePeers } from "./Collaborators";
 import type { PeerEntry } from "../../types/projectAssets";
 
 interface Props {
@@ -263,6 +263,7 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
             </DropdownMenu>
           </nav>
           <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            {tab === "overview" && <OthersStrip status={peers.status} onOpen={() => pickTab("collab")} />}
             {tab === "overview" && (
               <OverviewPanel
                 project={project.name}
@@ -960,17 +961,32 @@ export const ManagerChat: React.FC<{
     });
   };
 
-  const addTab = async () => {
+  const addTab = async (plain = false) => {
     if (busy) return;
     setBusy(true);
     const initial = revision.current;
     try {
-      const tab = await bridge.openManagerTab(project.name);
+      const tab = await bridge.openManagerTab(project.name, undefined, plain);
       if (!tab?.id || !tab.sessionId) throw new Error("The server returned an incomplete conversation.");
       setTabs((all) => [...all, tab]);
       if (initial === revision.current) await show(tab.id, tab.sessionId, true);
     } catch (e) {
       if (initial === revision.current) fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const [goal, setGoal] = React.useState("");
+  const handOver = async (tab: ManagerTab) => {
+    if (busy || !goal.trim()) return;
+    setBusy(true);
+    try {
+      const done = await bridge.updateManagerTab(project.name, tab.id, "handoff", undefined, goal.trim());
+      setTabs((all) => all.map((t) => (t.id === tab.id ? done : t)));
+      setGoal("");
+    } catch (e) {
+      fail(e);
     } finally {
       setBusy(false);
     }
@@ -1106,6 +1122,9 @@ export const ManagerChat: React.FC<{
               <DropdownMenuItem disabled={busy} data-testid="manager-tab-new" onSelect={() => void addTab()}>
                 <Plus className="mr-2 size-3.5"/>New conversation
               </DropdownMenuItem>
+              <DropdownMenuItem disabled={busy} data-testid="manager-tab-new-plain" onSelect={() => void addTab(true)}>
+                <Plus className="mr-2 size-3.5"/>New plain chat (just Claude Code)
+              </DropdownMenuItem>
               {activeTab && <>
                 <DropdownMenuItem onSelect={() => { renameRequested.current = activeTab.id; }}>
                   <Pencil className="mr-2 size-3.5"/>Rename conversation
@@ -1145,6 +1164,18 @@ export const ManagerChat: React.FC<{
       </div>
       {alert}
       {activity}
+      {activeTab?.plain && ready && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-border/70 bg-card/60 px-3 py-2" data-testid="plain-handoff">
+          <input value={goal} onChange={(e) => setGoal(e.target.value)} aria-label="What to get done while you are away"
+            placeholder="Leaving? Say what to get done and it carries on as the manager"
+            onKeyDown={(e) => { if (e.key === "Enter") void handOver(activeTab); }}
+            className="h-8 min-w-0 flex-1 rounded-md border border-border/80 bg-background px-2.5 text-[12.5px] outline-none placeholder:text-muted-foreground focus:border-primary/60" />
+          <button type="button" disabled={busy || !goal.trim()} onClick={() => void handOver(activeTab)}
+            className="h-8 shrink-0 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground disabled:opacity-50">
+            Carry on without me
+          </button>
+        </div>
+      )}
       {!ready ? (error ? null : <PreviewPane name={project.name} tab={active}/>) : <ChatView
         key={sessionId ?? "main"}
         embedded

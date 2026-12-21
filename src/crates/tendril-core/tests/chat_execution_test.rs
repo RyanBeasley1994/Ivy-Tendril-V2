@@ -2521,3 +2521,97 @@ printf '{"type":"assistant","message":{"content":[{"type":"text","text":"Receive
         }
     }
 }
+
+/// A plain chat is Claude Code as it runs in a terminal: no briefing, no project snapshot, none of the
+/// manager framing, working in the checkout, resumed turn after turn. Handing it over to carry on alone
+/// briefs the same conversation as a manager from the next turn.
+#[tokio::test]
+async fn a_plain_chat_is_bare_claude_code_until_it_is_handed_over() {
+    use tendril_core::chat::manager_brief::{manager_briefing, tab_session_id};
+
+    let test_dir = std::env::temp_dir().join(format!("tendril-plain-chat-test-{}", uuid::Uuid::new_v4().simple()));
+    let repo = test_dir.join("checkout");
+    std::fs::create_dir_all(&repo).unwrap();
+
+    let launches: Arc<Mutex<Vec<AgentLaunchConfig>>> = Arc::default();
+    let seen = launches.clone();
+    let mgr = Arc::new(
+        ChatExecutionManager::new(test_dir.clone())
+            .with_spec_builder(Arc::new(move |_agent, config| {
+                seen.lock().unwrap().push(config.clone());
+                AgentProcessSpec {
+                    command: "sh".to_string(),
+                    args: vec![
+                        "-c".to_string(),
+                        r#"echo '{"type":"system","subtype":"init","session_id":"native-9"}'; echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Done."}]}}'; echo '{"type":"result","subtype":"success","is_error":false,"result":"Done.","session_id":"native-9"}'"#.to_string(),
+                    ],
+                    environment: HashMap::new(),
+                    working_directory: config.working_directory.clone(),
+                    stdin_content: None,
+                    redirect_stdin: false,
+                    temp_files: vec![],
+                }
+            }))
+            .with_persist_interval(Duration::from_millis(20)),
+    );
+
+    let id = tab_session_id("Acme", "ab12");
+    mgr.get_or_create_session_with_id(&id, "Chat · Acme").await.unwrap();
+    tendril_core::chat::plain::set(&test_dir, &id, &repo).unwrap();
+
+    let wait = |mgr: Arc<ChatExecutionManager>, id: String| async move {
+        for _ in 0..200 {
+            if !mgr.is_generating(&id).await {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the turn never ended");
+    };
+
+    mgr.start_session_turn(&id, "why is the login test flaky?", ChatTurnOptions::default()).await.unwrap();
+    wait(mgr.clone(), id.clone()).await;
+    mgr.start_session_turn(&id, "ok fix it", ChatTurnOptions::default()).await.unwrap();
+    wait(mgr.clone(), id.clone()).await;
+
+    // Handing over: briefed as a manager, then a turn.
+    tendril_core::chat::plain::clear(&test_dir, &id);
+    let briefing = manager_briefing("Acme", &[], "", None);
+    mgr.add_message(
+        &id,
+        tendril_core::chat::ChatMessage {
+            id: "briefing".into(),
+            role: "system".into(),
+            content: briefing.clone(),
+            timestamp: chrono::Utc::now(),
+            agent_id: None,
+            model_id: None,
+            raw_stream: None,
+            effort: None,
+        },
+    )
+    .await
+    .unwrap();
+    mgr.start_session_turn(&id, "I'm away, ship the flaky-test fix", ChatTurnOptions::default()).await.unwrap();
+    wait(mgr.clone(), id.clone()).await;
+
+    let all = launches.lock().unwrap().clone();
+    assert_eq!(all.len(), 3);
+    let (first, second, third) = (&all[0], &all[1], &all[2]);
+
+    // Bare: no system prompt, the request as typed, in the checkout, no tool guard.
+    assert!(first.extra_arguments.is_empty(), "{:?}", first.extra_arguments);
+    assert_eq!(first.prompt, "why is the login test flaky?");
+    assert_eq!(first.working_directory, repo);
+    assert!(first.allowed_tools.is_empty());
+    // Resumed on the id Claude reported, still bare.
+    assert_eq!(second.extra_arguments, vec!["--resume".to_string(), "native-9".to_string()]);
+    assert_eq!(second.prompt, "ok fix it");
+    // Handed over: the briefing is the system prompt and the framing is back.
+    assert_eq!(third.extra_arguments.iter().take(2).cloned().collect::<Vec<_>>(), vec!["--append-system-prompt".to_string(), briefing]);
+    assert!(third.prompt.contains("ship the flaky-test fix"));
+    assert!(third.prompt.contains("# Current User Request"), "{}", third.prompt);
+    assert!(third.prompt.contains("why is the login test flaky?"), "the conversation carries over: {}", third.prompt);
+
+    let _ = std::fs::remove_dir_all(&test_dir);
+}

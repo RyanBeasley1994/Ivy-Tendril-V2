@@ -129,10 +129,49 @@ pub struct TabRequest {
     /// For an existing tab: `close`, `reopen` or `rename`.
     #[serde(default)]
     pub action: Option<String>,
+    /// For a new tab: open it as a plain chat, bare Claude Code with no manager briefing.
+    #[serde(default)]
+    pub plain: bool,
+    /// For `handoff`: what to get done while the operator is away.
+    #[serde(default)]
+    pub goal: Option<String>,
 }
 
 fn tab_title(project: &str, tab: &crate::manager_tabs::Tab) -> String {
-    format!("Manager · {project} · {}", tab.title)
+    format!("{} · {project} · {}", if tab.plain { "Chat" } else { "Manager" }, tab.title)
+}
+
+/// Opens a tab's conversation: a manager briefed as usual, or for a plain tab a bare one that works in the
+/// project's first checkout and has no briefing at all.
+async fn open_tab_session(state: &AppState, project: &ProjectInfo, tab: &crate::manager_tabs::Tab) -> Result<(), Response> {
+    if !tab.plain {
+        return open_manager_session(state, &project.name, &tab.session_id, &tab_title(&project.name, tab)).await.map(|_| ());
+    }
+    let (_, created) = state
+        .chat_manager
+        .get_or_create_session_with_id(&tab.session_id, &tab_title(&project.name, tab))
+        .await
+        .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    if created {
+        if let Some(r) = tendril_core::agents::project_engine::ProjectEngine::load_effective(&state.tendril_home, &project.name).role("manager") {
+            let _ = state.chat_manager.set_session_agent(&tab.session_id, &r.agent, r.model.as_deref(), r.effort.as_deref()).await;
+        }
+    }
+    if tendril_core::chat::plain::directory(&state.tendril_home, &tab.session_id).is_none() {
+        let Some(dir) = project.repos.first() else {
+            return Err(error(StatusCode::BAD_REQUEST, "This project has no checkout for a chat to work in"));
+        };
+        tendril_core::chat::plain::set(&state.tendril_home, &tab.session_id, std::path::Path::new(dir))
+            .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+    Ok(())
+}
+
+/// What a plain chat is told when the operator leaves it to carry on alone.
+fn handoff_prompt(goal: &str) -> String {
+    format!(
+        "I'm stepping away and leaving this with you. From here you are this project's manager: your briefing is now in force, so delegate the engineering to workers and missions as it says, and keep this conversation as the place their reports come back to.\n\nWhat I want done:\n{goal}\n\nDo not wait for me or ask me to confirm routine steps. Carry on until it is done, and only stop to ask me if you are truly blocked on something only I can decide. When you finish or stop, say in a few lines what is done, what is not, and anything I should look at first."
+    )
 }
 
 /// `POST /api/projects/:name/manager/tabs` — opens one more manager for the project, briefed like the
@@ -146,12 +185,12 @@ pub async fn open_manager_tab(
         Ok(p) => p,
         Err(response) => return response,
     };
-    let title = body.and_then(|Json(b)| b.title);
-    let tab = match crate::manager_tabs::add(&state.tendril_home, &project.name, title.as_deref()).await {
+    let (title, plain) = body.map(|Json(b)| (b.title, b.plain)).unwrap_or_default();
+    let tab = match crate::manager_tabs::add(&state.tendril_home, &project.name, title.as_deref(), plain).await {
         Ok(tab) => tab,
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    if let Err(response) = open_manager_session(&state, &project.name, &tab.session_id, &tab_title(&project.name, &tab)).await {
+    if let Err(response) = open_tab_session(&state, &project, &tab).await {
         return response;
     }
     (StatusCode::OK, Json(json!(tab))).into_response()
@@ -182,7 +221,40 @@ pub async fn update_manager_tab(
             };
             crate::manager_tabs::update(home, &project.name, &tab_id, |t| t.title = title).await
         }
-        other => return error(StatusCode::BAD_REQUEST, format!("'{other}' is not something a tab can do: close, reopen or rename")),
+        "handoff" => {
+            let Some(goal) = body.goal.as_deref().map(str::trim).filter(|g| !g.is_empty()).map(str::to_string) else {
+                return error(StatusCode::BAD_REQUEST, "Say what you want done while you are away");
+            };
+            let tabs = crate::manager_tabs::list(home, &project.name);
+            let Some(current) = tabs.iter().find(|t| t.id == tab_id && t.open()) else {
+                return error(StatusCode::NOT_FOUND, "No such open chat");
+            };
+            if !current.plain {
+                return error(StatusCode::BAD_REQUEST, "That tab is already a manager");
+            }
+            // Brief it as a manager from now on (same conversation), then give it the goal.
+            tendril_core::chat::plain::clear(home, &current.session_id);
+            let briefing = ChatMessage {
+                id: Uuid::new_v4().to_string(),
+                role: "system".to_string(),
+                content: manager_briefing(&project.name, &project.repos, &project.context, read_policy(&state, &project.name).as_deref()),
+                timestamp: Utc::now(),
+                agent_id: None,
+                model_id: None,
+                raw_stream: None,
+                effort: None,
+            };
+            if let Err(e) = state.chat_manager.add_message(&current.session_id, briefing).await {
+                return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+            }
+            let session = current.session_id.clone();
+            let updated = crate::manager_tabs::update(home, &project.name, &tab_id, |t| t.plain = false).await;
+            if let Err(e) = state.chat_manager.start_session_turn(&session, &handoff_prompt(&goal), Default::default()).await {
+                return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+            }
+            updated
+        }
+        other => return error(StatusCode::BAD_REQUEST, format!("'{other}' is not something a tab can do: close, reopen, rename or handoff")),
     };
     let tab = match result {
         Ok(tab) => tab,
@@ -190,7 +262,7 @@ pub async fn update_manager_tab(
     };
     if tab.open() {
         // Reopened (or renamed while open): its conversation is there again, briefed as of now.
-        if let Err(response) = open_manager_session(&state, &project.name, &tab.session_id, &tab_title(&project.name, &tab)).await {
+        if let Err(response) = open_tab_session(&state, &project, &tab).await {
             return response;
         }
         let _ = state.chat_manager.rename_session(&tab.session_id, &tab_title(&project.name, &tab)).await;

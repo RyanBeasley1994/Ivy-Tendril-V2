@@ -69,6 +69,8 @@ export interface ManagerTab {
   sessionId: string;
   createdAt: string;
   closedAt?: string;
+  /** Bare Claude Code in the checkout, no manager briefing, until it is handed over to carry on alone. */
+  plain?: boolean;
 }
 
 /** A small job the project's manager handed straight to one agent (`tendril manager task`). */

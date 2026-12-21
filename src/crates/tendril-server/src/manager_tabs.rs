@@ -29,6 +29,10 @@ pub struct Tab {
     /// When it was closed. A closed tab keeps its conversation and can be reopened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed_at: Option<String>,
+    /// A plain chat: bare Claude Code in the project's checkout, no manager briefing, until it is handed
+    /// over to carry on alone (`tendril_core::chat::plain`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plain: bool,
 }
 
 impl Tab {
@@ -71,18 +75,27 @@ pub fn next_title(tabs: &[Tab]) -> String {
     (2..).map(|n| format!("Manager {n}")).find(|t| !tabs.iter().any(|tab| &tab.title == t)).unwrap_or_default()
 }
 
+/// The name a new plain chat gets: "Chat", "Chat 2", ...
+pub fn next_chat_title(tabs: &[Tab]) -> String {
+    std::iter::once("Chat".to_string())
+        .chain((2..).map(|n| format!("Chat {n}")))
+        .find(|t| !tabs.iter().any(|tab| &tab.title == t))
+        .unwrap_or_default()
+}
+
 /// Records a new tab. The caller opens its manager session.
-pub async fn add(home: &Path, project: &str, title: Option<&str>) -> Result<Tab, String> {
+pub async fn add(home: &Path, project: &str, title: Option<&str>, plain: bool) -> Result<Tab, String> {
     let _guard = FILE_LOCK.lock().await;
     let mut file = read(home, project);
     let id: String = uuid::Uuid::new_v4().simple().to_string().chars().take(8).collect();
-    let title = title.map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).unwrap_or_else(|| next_title(&file.tabs));
+    let title = title.map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).unwrap_or_else(|| if plain { next_chat_title(&file.tabs) } else { next_title(&file.tabs) });
     let tab = Tab {
         session_id: tab_session_id(project, &id),
         id,
         title,
         created_at: chrono::Utc::now().to_rfc3339(),
         closed_at: None,
+        plain,
     };
     file.tabs.push(tab.clone());
     write(home, project, &file)?;
@@ -128,9 +141,17 @@ mod tests {
     #[test]
     fn a_new_tab_is_named_after_the_ones_already_there() {
         assert_eq!(next_title(&[]), "Manager 2");
-        let tab = |title: &str| Tab { id: "x".into(), title: title.into(), session_id: "s".into(), created_at: String::new(), closed_at: None };
+        let tab = |title: &str| Tab { id: "x".into(), title: title.into(), session_id: "s".into(), created_at: String::new(), closed_at: None, plain: false };
         assert_eq!(next_title(&[tab("Manager 2"), tab("Billing")]), "Manager 3");
         assert_eq!(next_title(&[tab("Manager 3")]), "Manager 2");
+    }
+
+    #[test]
+    fn a_plain_chat_is_named_chat_then_counted() {
+        let tab = |title: &str| Tab { id: "x".into(), title: title.into(), session_id: "s".into(), created_at: String::new(), closed_at: None, plain: true };
+        assert_eq!(next_chat_title(&[]), "Chat");
+        assert_eq!(next_chat_title(&[tab("Chat")]), "Chat 2");
+        assert_eq!(next_chat_title(&[tab("Chat"), tab("Chat 2")]), "Chat 3");
     }
 
     #[test]
@@ -146,8 +167,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("forge-tabs-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let home = dir.as_path();
-        let a = add(home, "Demo", None).await.unwrap();
-        let b = add(home, "Demo", Some("  Billing ")).await.unwrap();
+        let a = add(home, "Demo", None, false).await.unwrap();
+        let b = add(home, "Demo", Some("  Billing "), false).await.unwrap();
         assert_eq!((a.title.as_str(), b.title.as_str()), ("Manager 2", "Billing"));
         assert_eq!(a.session_id, tab_session_id("Demo", &a.id));
         update(home, "Demo", &a.id, |t| t.closed_at = Some("now".into())).await.unwrap();

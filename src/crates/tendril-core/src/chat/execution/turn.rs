@@ -262,7 +262,10 @@ impl ChatExecutionManager {
                 };
                 // A manager is told where its project stands, so it does not spend its first tool calls
                 // finding out.
-                let (manager_state, unsandboxed) = if super::super::manager_brief::is_manager_session(&s_id) {
+                // A plain chat (`crate::chat::plain`) is a manager tab run as bare Claude Code: no briefing,
+                // snapshot, framing or tool guard, in the project's checkout.
+                let plain_dir = crate::chat::plain::directory(&mgr.tendril_home, &s_id);
+                let (manager_state, unsandboxed) = if super::super::manager_brief::is_manager_session(&s_id) && plain_dir.is_none() {
                     let (home, id, query) = (mgr.tendril_home.clone(), s_id.clone(), current_prompt.clone());
                     tokio::task::spawn_blocking(move || crate::chat::manager_snapshot::turn_context(&home, &id, &query))
                         .await
@@ -294,6 +297,7 @@ impl ChatExecutionManager {
                     .working_directory
                     .clone()
                     .or_else(|| plan_context.as_ref().and_then(|c| c.working_directory.clone()))
+                    .or_else(|| plain_dir.clone())
                     .unwrap_or_else(|| mgr.tendril_home.clone());
                 let is_task_worker = !is_manager && crate::chat::agent_session::is_task_worker(&mgr.tendril_home, &s_id);
                 let is_claude = used.agent.eq_ignore_ascii_case("claude");
@@ -328,14 +332,18 @@ impl ChatExecutionManager {
                     }
                     (None, _) => &current_history,
                 };
-                let mut built_prompt = super::prompt::build_chat_agent_prompt_with_state(
-                    replayed,
-                    &current_prompt,
-                    &s_id,
-                    &current_role,
-                    &mgr.spawned_jobs(&s_id).await,
-                    manager_state.as_deref(),
-                );
+                let mut built_prompt = if plain_dir.is_some() {
+                    crate::chat::plain::prompt(replayed, &current_prompt)
+                } else {
+                    super::prompt::build_chat_agent_prompt_with_state(
+                        replayed,
+                        &current_prompt,
+                        &s_id,
+                        &current_role,
+                        &mgr.spawned_jobs(&s_id).await,
+                        manager_state.as_deref(),
+                    )
+                };
                 if private.is_some() {
                     built_prompt.push_str("\nA one-use credential is available in the environment variable FORGE_PRIVATE_INPUT for this request only. Use it only for the requested operation via an environment reference. Never print, log, store, quote or forward its value. Avoid verbose output and command arguments containing the value. Do not delegate the credential. If unavailable, report that without requesting it in chat.");
                 }
@@ -374,6 +382,7 @@ impl ChatExecutionManager {
                     // operator can still make the agent harness refuse everything but delegating and
                     // looking by creating `<TENDRIL_HOME>/manager-guard.on`.
                     allowed_tools: if super::super::manager_brief::is_manager_session(&s_id)
+                        && plain_dir.is_none()
                         && mgr.tendril_home.join("manager-guard.on").exists()
                     {
                         super::super::manager_brief::manager_allowed_tools()

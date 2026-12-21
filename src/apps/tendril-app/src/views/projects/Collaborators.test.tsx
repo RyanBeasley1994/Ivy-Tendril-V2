@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { PeerStatus } from "../../types/projectAssets";
-import { Collaborators, PresenceChip } from "./Collaborators";
+import { Collaborators, OthersStrip, PresenceChip } from "./Collaborators";
 
 const peerSend = vi.fn().mockResolvedValue({});
 const peerInvite = vi.fn().mockResolvedValue({ link: "tendril-peer:v1:abc", expiresAt: "2099-01-01T00:00:00Z" });
@@ -44,6 +44,17 @@ test("shows their lane only and no finished missions, warns about the shared fil
   expect(screen.getByRole("alert").textContent).toContain("src/auth.rs");
   screen.getByText("I'm in the login code");
   await waitFor(() => expect(peerRead).toHaveBeenCalledWith("Shop", "p1"));
+});
+
+test("the overview strip lists what they have running and hides when quiet", () => {
+  const onOpen = vi.fn();
+  const { rerender } = render(<OthersStrip status={status} onOpen={onOpen} />);
+  expect(screen.getByTestId("others-strip").textContent).toContain("Fix login");
+  expect(screen.getByTestId("others-strip").textContent).not.toContain("Old cleanup");
+  fireEvent.click(screen.getByTestId("others-strip"));
+  expect(onOpen).toHaveBeenCalled();
+  rerender(<OthersStrip status={{ ...status, peers: [{ ...status.peers[0], feed: { ...status.peers[0].feed!, tasks: [] } }] }} onOpen={onOpen} />);
+  expect(screen.queryByTestId("others-strip")).toBeNull();
 });
 
 test("sends a message with Enter", async () => {

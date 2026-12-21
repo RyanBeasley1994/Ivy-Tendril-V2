@@ -67,6 +67,36 @@ export const PresenceChip: React.FC<{ status: PeerStatus | null; onOpen: () => v
   );
 };
 
+/** A thin strip for the Overview: what each collaborator has running right now, nothing when it is quiet. */
+export const OthersStrip: React.FC<{ status: PeerStatus | null; onOpen: () => void }> = ({ status, onOpen }) => {
+  const rows = (status?.peers ?? [])
+    .filter((p) => p.online && p.feed)
+    .map((p) => ({
+      id: p.peer.id,
+      name: p.peer.name,
+      items: [
+        ...p.feed!.missions.filter((m) => m.state === "Running" || m.state === "Review" || m.state === "Paused").map((m) => m.title),
+        ...p.feed!.tasks.map((t) => t.title),
+      ],
+    }))
+    .filter((r) => r.items.length > 0);
+  if (rows.length === 0) return null;
+  return (
+    <button type="button" onClick={onOpen} data-testid="others-strip" title="Open collaborators"
+      className="mx-4 mt-4 flex shrink-0 flex-col gap-1 rounded-lg border border-border/70 bg-card px-3 py-2 text-left hover:bg-accent/40">
+      {rows.map((r) => (
+        <span key={r.id} className="flex min-w-0 items-center gap-2 text-[12px]">
+          <Avatar name={r.name} online className="size-5 text-[10px]" />
+          <span className="shrink-0 font-medium text-foreground">{r.name}</span>
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">
+            {r.items.slice(0, 3).join(" · ")}{r.items.length > 3 ? ` · +${r.items.length - 3}` : ""}
+          </span>
+        </span>
+      ))}
+    </button>
+  );
+};
+
 const stateTone = (s: string): Tone => (s === "Running" ? "ok" : s === "Paused" || s === "Review" ? "warn" : s === "Completed" ? "info" : "mute");
 
 /** Missions that are over: nobody co-programming needs to watch them. */
