@@ -77,6 +77,13 @@ async fn a_plain_tab_is_bare_and_a_handoff_needs_a_goal_and_a_plain_tab() {
         .unwrap();
     assert!(!has_briefing, "a plain chat is not briefed");
 
+    // The app opens it the way it opens every conversation: the latest 60 messages of the session.
+    let r = reqwest::Client::new().get(format!("{}/api/chat/sessions/{session}?tail=60", d.url())).bearer_auth(&d.secret).send().await.unwrap();
+    let status = r.status().as_u16();
+    let opened: serde_json::Value = r.json().await.unwrap_or_default();
+    assert_eq!(status, 200, "an empty plain chat must open: {opened}");
+    assert_eq!(opened["id"], session);
+
     // A hand-off with nothing to do is refused, and a normal manager tab cannot be handed off.
     let id = tab["id"].as_str().unwrap();
     let (status, _) = d.post(&format!("/api/projects/Shop/manager/tabs/{id}"), serde_json::json!({ "action": "handoff", "goal": "  " })).await;

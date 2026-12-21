@@ -48,4 +48,20 @@ describe("pruning empty conversations", () => {
       store.destroy();
     }
   });
+
+  it("opens an empty manager conversation: it becomes the active session with no error", async () => {
+    const id = "manager-shop--tab-ab12cd34";
+    vi.mocked(chatApi.listSessions).mockResolvedValue([]);
+    vi.mocked(chatApi.getSession).mockResolvedValue(empty(id));
+    const store = new ChatStore();
+    try {
+      await store.selectSession(id);
+      const state = store.getState();
+      expect(state.error).toBeNull();
+      expect(state.activeSessionId).toBe(id);
+      expect(state.activeSession?.id).toBe(id);
+    } finally {
+      store.destroy();
+    }
+  });
 });

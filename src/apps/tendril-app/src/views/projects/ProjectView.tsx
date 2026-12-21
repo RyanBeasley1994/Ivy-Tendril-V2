@@ -853,9 +853,15 @@ export const ManagerChat: React.FC<{
         setReady(chatStore.hasOpened(id));
         await chatStore.selectSession(id);
         if (current !== revision.current) return;
-        const state = chatStore.getState();
+        let state = chatStore.getState();
+        if (!state.error && (state.activeSession?.id !== id || state.activeSessionId !== id)) {
+          // Something else (the conversation list refreshing) may have taken the selection just then.
+          await chatStore.selectSession(id);
+          if (current !== revision.current) return;
+          state = chatStore.getState();
+        }
         if (state.activeSession?.id !== id || state.activeSessionId !== id) {
-          throw new Error(state.error || "Conversation unavailable");
+          throw new Error(state.error || `Conversation unavailable (wanted ${id}, have ${state.activeSession?.id ?? "none"})`);
         }
         rememberTab(project.name, key);
         setReady(true);
@@ -1116,6 +1122,13 @@ export const ManagerChat: React.FC<{
                 <DropdownMenuItem key={t.id} data-testid={`manager-tab-${t.id}`}
                   onSelect={() => void show(t.id, t.sessionId)} className={cn(t.id === active && "bg-muted")}>
                   <WorkingDot session={t.sessionId} /><span className="truncate">{t.title}</span>
+                  {t.id !== "main" && (
+                    <button type="button" aria-label={`Close ${t.title}`} data-testid={`manager-tab-close-${t.id}`}
+                      className="ml-auto grid size-5 shrink-0 place-items-center rounded text-muted-foreground hover:bg-background hover:text-foreground"
+                      onClick={(e) => { e.preventDefault(); e.stopPropagation(); void closeTab(t as ManagerTab); }}>
+                      <X className="size-3" aria-hidden="true" />
+                    </button>
+                  )}
                 </DropdownMenuItem>
               ))}
               <DropdownMenuSeparator />
