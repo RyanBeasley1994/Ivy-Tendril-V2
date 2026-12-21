@@ -340,6 +340,7 @@ pub fn run() {
             cmd_claude_accounts,
             cmd_set_project_link,
             cmd_delete_project_link,
+            cmd_peer_request,
             cmd_scan_repo_assets,
             cmd_import_repo_assets,
             cmd_check_inbox,

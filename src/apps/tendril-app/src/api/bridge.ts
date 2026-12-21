@@ -106,6 +106,8 @@ import type {
   ProjectMemoryEntry,
   ProjectLink,
   ProjectLinkInput,
+  PeerMessage,
+  PeerStatus,
   ManagerTab,
   ManagerTask,
   ManagerUsage,
@@ -1412,6 +1414,61 @@ export const tauriClient = {
       "cmd_delete_project_link",
       { projectName, slug },
       `/api/projects/${encodeURIComponent(projectName)}/links/${encodeURIComponent(slug)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  /** Co-programming: who is linked to the project, what they run, and the thread. */
+  async peerStatus(this: void, projectName: string): Promise<PeerStatus> {
+    return invokeOrFetch<PeerStatus>(
+      "cmd_peer_request",
+      { projectName, method: "GET", suffix: "" },
+      `/api/projects/${encodeURIComponent(projectName)}/peers`,
+    );
+  },
+
+  /** A one-time share link for the project. `url` is this daemon's public address. */
+  async peerInvite(this: void, projectName: string, body: { url: string; name?: string }): Promise<{ link: string; expiresAt: string }> {
+    return invokeOrFetch<{ link: string; expiresAt: string }>(
+      "cmd_peer_request",
+      { projectName, method: "POST", suffix: "/invite", body },
+      `/api/projects/${encodeURIComponent(projectName)}/peers/invite`,
+      { method: "POST", body: JSON.stringify(body) },
+    );
+  },
+
+  async peerAccept(this: void, projectName: string, body: { link: string; name?: string; url?: string }): Promise<unknown> {
+    return invokeOrFetch<unknown>(
+      "cmd_peer_request",
+      { projectName, method: "POST", suffix: "/accept", body },
+      `/api/projects/${encodeURIComponent(projectName)}/peers/accept`,
+      { method: "POST", body: JSON.stringify(body) },
+    );
+  },
+
+  async peerSend(this: void, projectName: string, peerId: string, text: string): Promise<PeerMessage> {
+    return invokeOrFetch<PeerMessage>(
+      "cmd_peer_request",
+      { projectName, method: "POST", suffix: `/${encodeURIComponent(peerId)}/messages`, body: { text } },
+      `/api/projects/${encodeURIComponent(projectName)}/peers/${encodeURIComponent(peerId)}/messages`,
+      { method: "POST", body: JSON.stringify({ text }) },
+    );
+  },
+
+  async peerRead(this: void, projectName: string, peerId: string): Promise<void> {
+    await invokeOrFetch<unknown>(
+      "cmd_peer_request",
+      { projectName, method: "POST", suffix: `/${encodeURIComponent(peerId)}/read`, body: {} },
+      `/api/projects/${encodeURIComponent(projectName)}/peers/${encodeURIComponent(peerId)}/read`,
+      { method: "POST", body: "{}" },
+    );
+  },
+
+  async peerUnlink(this: void, projectName: string, peerId: string): Promise<void> {
+    await invokeOrFetch<unknown>(
+      "cmd_peer_request",
+      { projectName, method: "DELETE", suffix: `/${encodeURIComponent(peerId)}` },
+      `/api/projects/${encodeURIComponent(projectName)}/peers/${encodeURIComponent(peerId)}`,
       { method: "DELETE" },
     );
   },

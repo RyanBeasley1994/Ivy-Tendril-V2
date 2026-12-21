@@ -224,6 +224,19 @@ pub async fn cmd_set_project_link(
         .await
 }
 
+/// The co-programming routes: `suffix` is what follows `/peers` on the daemon's path.
+#[tauri::command]
+pub async fn cmd_peer_request(
+    project_name: String,
+    method: String,
+    suffix: String,
+    body: Option<serde_json::Value>,
+) -> Result<serde_json::Value, BridgeError> {
+    get_client_from_master()?
+        .peer_request(&project_name, &method, &suffix, body)
+        .await
+}
+
 #[tauri::command]
 pub async fn cmd_delete_project_link(
     project_name: String,

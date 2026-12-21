@@ -3,6 +3,7 @@ pub mod agents;
 pub mod api_keys;
 pub mod attachments;
 pub mod auth;
+pub mod peer;
 pub mod changes;
 pub mod chat;
 pub mod git;
@@ -459,6 +460,13 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             "/api/support/tickets/:id/drafts/:draft",
             post(support::approve_draft).delete(support::discard_draft),
         )
+        // Co-programming with someone on the same repo; see `routes::peer`.
+        .route("/api/projects/:name/peers", get(peer::status_handler))
+        .route("/api/projects/:name/peers/invite", post(peer::invite_handler))
+        .route("/api/projects/:name/peers/accept", post(peer::accept_handler))
+        .route("/api/projects/:name/peers/:id", delete(peer::revoke_handler))
+        .route("/api/projects/:name/peers/:id/messages", post(peer::send_handler))
+        .route("/api/projects/:name/peers/:id/read", post(peer::read_handler))
         // What a project has hosted, with test logins; see `projects::links`.
         .route(
             "/api/projects/:name/links",
@@ -799,6 +807,12 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             crate::local_file_guard::local_file_guard,
         ));
 
+    let peer_routes = Router::new()
+        .route("/api/peer/accept", post(peer::peer_accept_handler))
+        .route("/api/peer/feed", get(peer::peer_feed_handler))
+        .route("/api/peer/message", post(peer::peer_message_handler))
+        .route("/api/peer/revoke", post(peer::peer_revoke_handler));
+
     Router::new()
         // Diagnostics (unauthenticated readiness probe and ping)
         .route("/api/ping", get(ping::ping_handler))
@@ -844,6 +858,9 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             )),
         )
         .merge(owner_local)
+        // The other daemon of a co-programming pair. No bearer token: each call is HMAC-signed, and
+        // accepting an invite is authorised by its one-time token. See `tendril_core::peer`.
+        .merge(peer_routes)
         // The public API: its own API-key layer, deliberately outside `protected`'s master-secret one.
         .merge(crate::public_api::router(state.clone()))
         .merge(protected)

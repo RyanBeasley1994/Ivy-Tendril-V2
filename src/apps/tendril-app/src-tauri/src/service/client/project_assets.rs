@@ -472,6 +472,32 @@ impl TendrilClient {
         .await
     }
 
+    /// One call to the project's co-programming routes. `suffix` is what follows `/peers`
+    /// (`""`, `/invite`, `/accept`, `/<id>`, `/<id>/messages`, `/<id>/read`).
+    pub async fn peer_request(
+        &self,
+        project_name: &str,
+        method: &str,
+        suffix: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, BridgeError> {
+        let method = match method {
+            "GET" => reqwest::Method::GET,
+            "POST" => reqwest::Method::POST,
+            "DELETE" => reqwest::Method::DELETE,
+            other => return Err(BridgeError::new("PEER_FAILED", format!("Unsupported method {other}"))),
+        };
+        self.project_assets_request(
+            method,
+            &format!("/api/projects/{}/peers{}", path_segment(project_name), suffix),
+            body,
+            "PEER_FAILED",
+            "reach your collaborators",
+            Some(std::time::Duration::from_secs(20)),
+        )
+        .await
+    }
+
     pub async fn delete_project_link(
         &self,
         project_name: &str,

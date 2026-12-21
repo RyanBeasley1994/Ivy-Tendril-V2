@@ -27,6 +27,7 @@ pub mod support_data;
 pub mod support_kube;
 pub mod project_memory;
 pub mod promptware;
+pub mod peer;
 pub mod secrets;
 pub mod pull_request;
 pub mod questions;

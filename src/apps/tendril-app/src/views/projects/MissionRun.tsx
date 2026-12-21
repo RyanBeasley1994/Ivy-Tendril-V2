@@ -159,6 +159,9 @@ export const MissionRun: React.FC<{
         <Pill tone={mission.state === "Running" ? "ok" : mission.state === "Paused" ? "warn" : "info"} dot live={mission.state === "Running"}>
           {mission.state}
         </Pill>
+        {(mission.state === "Paused" || mission.state === "Running") && (
+          <GhostButton size="sm" title="Close this mission as finished, without running the rest" onClick={() => void bridge.missionAction(mission.id, "complete")}>Mark done</GhostButton>
+        )}
         <GhostButton size="sm" onClick={() => onOpenFull(mission.id)}>
           <ExternalLink className="size-3.5" aria-hidden="true" />
           Full mission view

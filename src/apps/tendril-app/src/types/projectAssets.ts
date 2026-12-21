@@ -162,3 +162,64 @@ export interface GlobalEngine {
   /** After an "apply to all projects" save: how many projects had their own setting replaced. */
   projectsOverridden?: number;
 }
+
+/** Someone co-programming on the same repo from their own Tendril: `GET /api/projects/:name/peers`. */
+export interface PeerFeedMission {
+  id: string;
+  title: string;
+  state: string;
+  passed: number;
+  total: number;
+  step?: string | null;
+  branch?: string | null;
+  files: string[];
+}
+
+export interface PeerFeedTask {
+  id: string;
+  title: string;
+  branch?: string | null;
+  files: string[];
+}
+
+export interface PeerFeed {
+  name: string;
+  project: string;
+  generatedAt?: string | null;
+  missions: PeerFeedMission[];
+  tasks: PeerFeedTask[];
+}
+
+export interface PeerOverlap {
+  path: string;
+  mine: string[];
+  theirs: string[];
+}
+
+export interface PeerMessage {
+  id: string;
+  peerId: string;
+  at: string;
+  fromMe: boolean;
+  author: string;
+  /** `message` or `event`. */
+  kind: string;
+  text: string;
+  delivered: boolean;
+  read: boolean;
+}
+
+export interface PeerEntry {
+  peer: { id: string; project: string; name: string; myName: string; url: string; pairedAt: string; lastSeen?: string | null };
+  online: boolean;
+  error?: string | null;
+  feed?: PeerFeed | null;
+  overlaps: PeerOverlap[];
+  unread: number;
+}
+
+export interface PeerStatus {
+  mine: PeerFeed;
+  peers: PeerEntry[];
+  messages: PeerMessage[];
+}

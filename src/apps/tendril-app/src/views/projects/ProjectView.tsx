@@ -47,6 +47,7 @@ import { MissionGraph, MissionRun } from "./MissionRun";
 import { ModelsPanel } from "./ModelsPanel";
 import { ArtifactsPanel } from "./ArtifactsPanel";
 import { HostedCard } from "./HostedCard";
+import { Collaborators, PresenceChip, usePeers } from "./Collaborators";
 
 interface Props {
   project: ProjectSummary;
@@ -168,6 +169,7 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
     if (next !== "missions") setRunId(null);
   };
 
+  const peers = usePeers(project.name);
   const tabs: { value: Tab; label: string; count?: number }[] = [
     { value: "overview", label: "Overview" },
     { value: "missions", label: "Missions", count: status.live.length },
@@ -176,6 +178,7 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
     { value: "models", label: "Models" },
     { value: "runtime", label: "Runtime" },
     { value: "operations", label: "Operations" },
+    { value: "collab", label: "Collaborators", count: peers.status?.peers.length || undefined },
     { value: "memory", label: "Memory" },
   ];
 
@@ -190,9 +193,10 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
         <Pill tone={status.busy || runningTasks > 0 ? "ok" : "mute"} dot live={status.busy || runningTasks > 0}>
           {status.busy || runningTasks > 0 ? "Working" : status.followUp ? "Waiting" : status.attention.length ? "Paused" : "Idle"}
         </Pill>
+        <div className="ml-auto"><PresenceChip status={peers.status} onOpen={() => pickTab("collab")} /></div>
         <DropdownMenu>
           <DropdownMenuTrigger aria-label="Project tools"
-            className="ml-auto flex h-8 shrink-0 items-center gap-2 rounded-lg border border-border/80 bg-card px-3 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground">
+            className="flex h-8 shrink-0 items-center gap-2 rounded-lg border border-border/80 bg-card px-3 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground">
             <Wrench className="size-3.5" />
             <span className="hidden sm:inline">Project tools</span>
             {prs?.pullRequests.some((pr) => pr.why === "review") && (
@@ -300,6 +304,7 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
             {tab === "models" && <ModelsPanel project={project} missions={missions} />}
             {tab === "runtime" && <RuntimePanel project={project} />}
             {tab === "operations" && <Operations usage={progress?.usage} key={project.name} project={project.name} status={status} tasks={managerTasks} missions={missions} onJob={onOpenJob} onWorker={onOpenChat} onMission={openRun}/>}
+            {tab === "collab" && <Collaborators project={project.name} status={peers.status} reload={peers.reload} />}
             {tab === "memory" && <MemoryPanel key={project.name} project={project} />}
           </div>
         </section>
@@ -466,6 +471,9 @@ const OverviewPanel: React.FC<{
                 <GhostButton size="sm" onClick={() => void bridge.missionAction(m.id, "resume")}>Resume</GhostButton>
               )}
               <GhostButton size="sm" onClick={() => onOpenFull(m.id)}>{missionHold(m) ? "Review hold" : "Review"}</GhostButton>
+              {m.state === "Paused" && (
+                <GhostButton size="sm" title="Close this mission as finished, without running the rest" onClick={() => void bridge.missionAction(m.id, "complete")}>Mark done</GhostButton>
+              )}
             </div>
           ))}
         </Card>

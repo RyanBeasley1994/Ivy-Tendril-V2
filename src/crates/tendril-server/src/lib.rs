@@ -11,6 +11,7 @@ pub mod manager_tasks;
 pub mod telegram;
 pub mod master;
 pub mod patrol;
+pub mod peer;
 pub mod pr_sync;
 pub mod pr_watch;
 pub mod public_api;
@@ -225,6 +226,7 @@ pub async fn run_server(
     spawn_mission_driver(state.clone());
     chief::spawn(state.clone());
     manager_scheduler::spawn_manager_scheduler(state.clone());
+    peer::spawn(state.clone());
     telegram::spawn(state.clone());
     support_triage::spawn(state.clone());
     manager_tasks::captures::spawn(tendril_home.clone());
