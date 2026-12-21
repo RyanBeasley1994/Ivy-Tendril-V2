@@ -18,6 +18,7 @@ pub mod model_cache;
 // Deliberately not re-exported below: `model_sorting::sort_models` and its `Version` are too
 // generically named to live in `agents::*` alongside everything else.
 pub mod model_sorting;
+pub mod pace;
 pub mod model_specs;
 pub mod pricing;
 // Deliberately not re-exported below: `probe::check_install`, `check_auth` and `validate_model` are

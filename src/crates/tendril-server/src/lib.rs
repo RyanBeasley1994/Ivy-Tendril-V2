@@ -226,6 +226,7 @@ pub async fn run_server(
     spawn_mission_driver(state.clone());
     chief::spawn(state.clone());
     manager_scheduler::spawn_manager_scheduler(state.clone());
+    spawn_pacer(state.clone());
     peer::spawn(state.clone());
     telegram::spawn(state.clone());
     support_triage::spawn(state.clone());
@@ -365,6 +366,20 @@ where
 const MISSION_RECONCILE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Master-only, like maintenance: two daemons driving the same missions would start every step twice.
+/// Reads every agent's usage once a minute and holds back the ones running ahead of their quota
+/// (`tendril_core::agents::pace`).
+fn spawn_pacer(state: Arc<AppState>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(tendril_core::agents::pace::INTERVAL_SECS));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            let settings = tendril_core::config::load_config(&state.config_path).unwrap_or_default();
+            tendril_core::agents::pace::tick(&settings.pace, chrono::Utc::now()).await;
+        }
+    });
+}
+
 fn spawn_mission_driver(state: Arc<AppState>) {
     let mut rx = state.job_manager.subscribe_events();
     let driver = state.mission_driver.clone();

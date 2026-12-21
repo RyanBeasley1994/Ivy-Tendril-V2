@@ -168,7 +168,12 @@ pub async fn get_global_engine(State(state): State<Arc<AppState>>) -> impl IntoR
         .into_iter()
         .map(|(agent, until)| json!({ "agent": agent, "until": until.to_rfc3339() }))
         .collect();
-    Json(json!({ "roles": engine.roles, "fallbacks": engine.fallbacks, "limited": limited })).into_response()
+    // Agents the pacer is holding back for running ahead of their quota, and why.
+    let paced: Vec<_> = tendril_core::agents::cooldown::paced(Utc::now())
+        .into_iter()
+        .map(|(agent, until, reason)| json!({ "agent": agent, "until": until.to_rfc3339(), "reason": reason }))
+        .collect();
+    Json(json!({ "roles": engine.roles, "fallbacks": engine.fallbacks, "limited": limited, "paced": paced })).into_response()
 }
 
 #[derive(Debug, Deserialize)]

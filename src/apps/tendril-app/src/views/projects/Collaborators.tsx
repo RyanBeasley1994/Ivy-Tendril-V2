@@ -247,7 +247,7 @@ const Join: React.FC<{ project: string; reload: () => Promise<void> }> = ({ proj
       <div className="text-[12.5px] text-muted-foreground">Paste a link a friend sent you. It must be the same repository as this project.</div>
       <input className={field} value={link} onChange={(e) => setLink(e.target.value)} placeholder="tendril-peer:v1:…" aria-label="Share link" />
       <input className={field} value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" aria-label="Your name" />
-      <input className={field} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="Your public address (so they can reach you; optional)" aria-label="Your public address" />
+      <input className={field} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="Your public address, if you have one. Leave blank on a laptop: you will still see each other" aria-label="Your public address" />
       <PrimaryButton size="sm" disabled={busy || !link.trim()} onClick={() => void join()}><Users className="size-3.5" aria-hidden="true" />Join</PrimaryButton>
       {err && <div className="text-[11.5px] text-destructive">{err}</div>}
     </div>

@@ -811,6 +811,7 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/api/peer/accept", post(peer::peer_accept_handler))
         .route("/api/peer/feed", get(peer::peer_feed_handler))
         .route("/api/peer/message", post(peer::peer_message_handler))
+        .route("/api/peer/sync", post(peer::peer_sync_handler))
         .route("/api/peer/revoke", post(peer::peer_revoke_handler));
 
     Router::new()

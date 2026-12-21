@@ -45,6 +45,10 @@ pub struct TendrilSettings {
     #[serde(default, skip_serializing_if = "crate::git::branch_naming::GitSettings::is_default")]
     pub git: crate::git::branch_naming::GitSettings,
 
+    /// Keeps coding agents from running through their quota. Absent, the defaults apply.
+    #[serde(default, skip_serializing_if = "crate::agents::pace::PaceSettings::is_default")]
+    pub pace: crate::agents::pace::PaceSettings,
+
     #[serde(default)]
     pub projects: Vec<ProjectConfig>,
 
@@ -365,6 +369,7 @@ impl Default for TendrilSettings {
             daemon_request_timeout: default_daemon_request_timeout(),
             max_concurrent_jobs: default_max_concurrent_jobs(),
             git: Default::default(),
+            pace: Default::default(),
             projects: Vec::new(),
             verifications: Vec::new(),
             plan_template: String::new(),

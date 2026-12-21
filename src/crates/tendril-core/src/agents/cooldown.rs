@@ -16,6 +16,38 @@ use std::sync::Mutex;
 
 static COOLDOWNS: Mutex<Option<HashMap<String, DateTime<Utc>>>> = Mutex::new(None);
 
+/// Agents held back by the pacer (`agents::pace`) rather than by a limit: running ahead of their quota.
+/// The pacer rewrites these every minute, so a hold lapses on its own once the agent is back on pace.
+static PACED: Mutex<Option<HashMap<String, (DateTime<Utc>, String)>>> = Mutex::new(None);
+
+fn with_paced<T>(f: impl FnOnce(&mut HashMap<String, (DateTime<Utc>, String)>) -> T) -> T {
+    let mut guard = PACED.lock().unwrap_or_else(|e| e.into_inner());
+    f(guard.get_or_insert_with(HashMap::new))
+}
+
+/// Holds `agent` back until `until` because it is burning quota faster than its window allows, or
+/// lifts the hold with `None`. Unlike a limit this replaces the earlier hold, so it can shrink.
+pub fn set_paced(agent: &str, hold: Option<(DateTime<Utc>, String)>) {
+    with_paced(|m| match hold {
+        Some(h) => {
+            m.insert(key(agent), h);
+        }
+        None => {
+            m.remove(&key(agent));
+        }
+    });
+}
+
+/// Agents the pacer is holding at `now`, with why.
+pub fn paced(now: DateTime<Utc>) -> Vec<(String, DateTime<Utc>, String)> {
+    with_paced(|m| {
+        m.retain(|_, (until, _)| *until > now);
+        let mut list: Vec<_> = m.iter().map(|(a, (u, r))| (a.clone(), *u, r.clone())).collect();
+        list.sort_by_key(|(_, u, _)| *u);
+        list
+    })
+}
+
 fn key(agent: &str) -> String {
     agent.trim().to_ascii_lowercase()
 }
@@ -49,7 +81,9 @@ pub fn note_rate_limited(agent: &str, until: DateTime<Utc>) -> bool {
 
 /// When `agent`'s limit clears, if it is limited at `now`.
 pub fn limited_until(agent: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-    with_map(|m| m.get(&key(agent)).copied().filter(|until| *until > now))
+    let limited = with_map(|m| m.get(&key(agent)).copied().filter(|until| *until > now));
+    let held = with_paced(|m| m.get(&key(agent)).map(|(u, _)| *u).filter(|until| *until > now));
+    limited.max(held)
 }
 
 /// Every agent limited at `now`, soonest to clear first. Cleared ones are forgotten.
@@ -67,6 +101,7 @@ pub fn clear(agent: &str) {
     with_map(|m| {
         m.remove(&key(agent));
     });
+    set_paced(agent, None);
 }
 
 /// The engine new work should start on.
@@ -139,6 +174,22 @@ mod tests {
         assert_eq!(resolve(&[role("CD-PRIMARY-C")], Some(&primary), "x", now).unwrap().agent, "cd-primary-c");
         // An unset role on an unlimited default stays unset.
         assert!(resolve(&[role("cd-fallback-c")], None, "cd-default-c", now).is_none());
+    }
+
+    #[test]
+    fn a_paced_hold_covers_like_a_limit_and_can_be_lifted() {
+        let now = Utc::now();
+        let chain = [role("cd-fallback-p")];
+        let primary = role("cd-primary-p");
+        set_paced("cd-primary-p", Some((now + Duration::minutes(3), "weekly 80% used".into())));
+        assert_eq!(resolve(&chain, Some(&primary), "x", now).unwrap().agent, "cd-fallback-p");
+        assert_eq!(paced(now).iter().filter(|(a, _, _)| a == "cd-primary-p").count(), 1);
+        // The pacer says it is back on pace: the hold goes at once, no waiting for the clock.
+        set_paced("cd-primary-p", None);
+        assert_eq!(resolve(&chain, Some(&primary), "x", now).unwrap().agent, "cd-primary-p");
+        // A hold nobody renewed lapses by itself.
+        set_paced("cd-primary-p", Some((now + Duration::minutes(3), "x".into())));
+        assert!(limited_until("cd-primary-p", now + Duration::minutes(4)).is_none());
     }
 
     #[test]

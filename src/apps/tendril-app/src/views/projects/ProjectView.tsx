@@ -47,7 +47,8 @@ import { MissionGraph, MissionRun } from "./MissionRun";
 import { ModelsPanel } from "./ModelsPanel";
 import { ArtifactsPanel } from "./ArtifactsPanel";
 import { HostedCard } from "./HostedCard";
-import { Collaborators, PresenceChip, usePeers } from "./Collaborators";
+import { Avatar, Collaborators, PresenceChip, usePeers } from "./Collaborators";
+import type { PeerEntry } from "../../types/projectAssets";
 
 interface Props {
   project: ProjectSummary;
@@ -292,7 +293,7 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
                 <MissionsPanel project={project} missions={missions} onOpen={openRun} />
               ))}
             {tab === "tasks" && (
-              <TasksPanel status={status} managerTasks={managerTasks} onOpenJob={onOpenJob} onOpenChat={onOpenChat} />
+              <TasksPanel status={status} managerTasks={managerTasks} onOpenJob={onOpenJob} onOpenChat={onOpenChat} peers={peers.status?.peers ?? []} />
             )}
             {tab === "artifacts" && (
               <ArtifactsPanel
@@ -626,7 +627,8 @@ const TasksPanel: React.FC<{
   managerTasks: ManagerTask[];
   onOpenJob: (id: string) => void;
   onOpenChat?: (sessionId: string) => void;
-}> = ({ status, managerTasks, onOpenJob, onOpenChat }) => {
+  peers?: PeerEntry[];
+}> = ({ status, managerTasks, onOpenJob, onOpenChat, peers = [] }) => {
   // What is running comes first, newest on top; under it only the last few that finished.
   const newest = (a: ManagerTask, b: ManagerTask) =>
     (b.finishedAt ?? b.createdAt).localeCompare(a.finishedAt ?? a.createdAt);
@@ -634,6 +636,7 @@ const TasksPanel: React.FC<{
   const finished = managerTasks.filter((t) => t.finishedAt).sort(newest);
   const shown = [...running, ...finished.slice(0, RECENT_FINISHED_TASKS)];
   const hidden = finished.length - Math.min(finished.length, RECENT_FINISHED_TASKS);
+  const theirs = peers.flatMap((p) => (p.feed?.tasks ?? []).map((t) => ({ who: p.feed?.name || p.peer.name, task: t })));
   return (
   <PanelBody>
     <Card
@@ -675,6 +678,18 @@ const TasksPanel: React.FC<{
         </div>
       )}
     </Card>
+    {theirs.length > 0 && (
+      <Card title="Collaborators' tasks" meta={<Pill tone="ok">{theirs.length} running</Pill>} bodyClassName="divide-y divide-border/60">
+        {theirs.map(({ who, task }) => (
+          <div key={`${who}-${task.id}`} className="flex min-w-0 items-center gap-2 px-4 py-1.5" data-testid={`peer-task-${task.id}`}>
+            <Avatar name={who} className="size-5 text-[9px]" />
+            <span className="min-w-0 flex-1 truncate text-[12px] text-foreground" title={task.title}>{task.title}</span>
+            {task.branch && <span className="max-w-[30%] truncate font-mono text-[10.5px] text-muted-foreground" title={task.branch}>{task.branch}</span>}
+            <span className="shrink-0 text-[10.5px] text-muted-foreground">{who}</span>
+          </div>
+        ))}
+      </Card>
+    )}
     <Card title="Manager and jobs" meta={<Pill>{status.taskCount}</Pill>} bodyClassName="divide-y divide-border/60">
       {status.taskCount === 0 && <Empty>Nothing running.</Empty>}
       {status.managerWorking && (

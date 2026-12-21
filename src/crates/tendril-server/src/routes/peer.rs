@@ -122,8 +122,9 @@ pub async fn status_handler(State(state): State<Arc<AppState>>, Path(name): Path
     let mine = svc::build_feed_async(&state, &cfg.name, &svc::default_name()).await;
     let mut set = tokio::task::JoinSet::new();
     for p in peers.iter().cloned() {
+        let home = state.tendril_home.clone();
         set.spawn(async move {
-            let r = svc::fetch_feed(&p).await;
+            let r = svc::fetch_feed(&home, &p).await;
             (p.id.clone(), r)
         });
     }
@@ -236,14 +237,7 @@ pub async fn peer_feed_handler(State(state): State<Arc<AppState>>, method: Metho
     Json(svc::build_feed_async(&state, &p.project, &p.my_name).await).into_response()
 }
 
-#[derive(Deserialize)]
-pub struct IncomingMessage {
-    pub id: String,
-    #[serde(default)]
-    pub kind: String,
-    pub text: String,
-    pub at: chrono::DateTime<chrono::Utc>,
-}
+use svc::IncomingMessage;
 
 /// `POST /api/peer/message`
 pub async fn peer_message_handler(State(state): State<Arc<AppState>>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
@@ -252,18 +246,33 @@ pub async fn peer_message_handler(State(state): State<Arc<AppState>>, method: Me
         Err(r) => return r,
     };
     let Ok(m) = serde_json::from_slice::<IncomingMessage>(&body) else { return error(StatusCode::BAD_REQUEST, "Bad message") };
-    match peer::receive(&state.tendril_home, &p.id, &m.id, &m.kind, &m.text, m.at) {
-        Ok(Some(saved)) => {
-            peer::touch(&state.tendril_home, &p.id);
-            // Step-by-step progress is background; a person's message or a state change is worth a turn.
-            if saved.kind == "message" || saved.text.contains(" is now ") {
-                svc::tell_manager(&state, &p, &saved.text, &saved.kind).await;
-            }
-            StatusCode::NO_CONTENT.into_response()
-        }
-        Ok(None) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => error(StatusCode::BAD_REQUEST, e.to_string()),
-    }
+    svc::ingest(&state, &p, &m).await;
+    StatusCode::NO_CONTENT.into_response()
+}
+
+#[derive(Deserialize)]
+pub struct SyncBody {
+    #[serde(default)]
+    pub feed: tendril_core::peer::Feed,
+    #[serde(default)]
+    pub ack: Vec<String>,
+}
+
+/// `POST /api/peer/sync`: a collaborator who can reach us hands over its feed and confirms the messages
+/// it holds; the reply is what we were keeping for it. Lets someone with no address take part.
+pub async fn peer_sync_handler(State(state): State<Arc<AppState>>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
+    let p = match verify(&state, &headers, &method, &uri, &body) {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    let Ok(b) = serde_json::from_slice::<SyncBody>(&body) else { return error(StatusCode::BAD_REQUEST, "Bad sync") };
+    peer::store_remote_feed(&state.tendril_home, &p.id, &b.feed.sanitize());
+    peer::touch(&state.tendril_home, &p.id);
+    let waiting: Vec<_> = peer::take_outgoing(&state.tendril_home, &p.id, &b.ack)
+        .into_iter()
+        .map(|m| json!({ "id": m.id, "kind": m.kind, "text": m.text, "at": m.at }))
+        .collect();
+    Json(json!({ "messages": waiting })).into_response()
 }
 
 /// `POST /api/peer/revoke`: the other side unlinked.

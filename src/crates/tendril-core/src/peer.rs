@@ -446,6 +446,47 @@ pub fn queue_outgoing(home: &Path, peer_id: &str, author: &str, kind: &str, text
     })
 }
 
+/// Where the last feed a collaborator handed over is kept, for one who has no address to be fetched from.
+fn feed_path(home: &Path, peer_id: &str) -> PathBuf {
+    let safe: String = peer_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+    home.join("Peers").join(format!("feed-{safe}.json"))
+}
+
+/// Keeps the feed a collaborator just handed over.
+pub fn store_remote_feed(home: &Path, peer_id: &str, feed: &Feed) {
+    let p = feed_path(home, peer_id);
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(p, serde_json::to_vec(&(Utc::now(), feed)).unwrap_or_default());
+}
+
+/// The feed a collaborator handed over, if it is no older than `max_age`.
+pub fn remote_feed(home: &Path, peer_id: &str, max_age: chrono::Duration) -> Option<Feed> {
+    let bytes = std::fs::read(feed_path(home, peer_id)).ok()?;
+    let (at, feed): (DateTime<Utc>, Feed) = serde_json::from_slice(&bytes).ok()?;
+    (Utc::now() - at <= max_age).then(|| feed.sanitize())
+}
+
+/// Messages for `peer_id` that it has not confirmed having. `acked` are ids it says it holds: those are
+/// marked delivered, the rest are returned, so a lost reply only means they are sent again.
+pub fn take_outgoing(home: &Path, peer_id: &str, acked: &[String]) -> Vec<Message> {
+    let _ = update(home, |s| {
+        for m in s.messages.iter_mut().filter(|m| m.from_me && m.peer_id == peer_id && acked.contains(&m.id)) {
+            m.delivered = true;
+        }
+        Ok(())
+    });
+    load(home).messages.into_iter().filter(|m| m.from_me && !m.delivered && m.peer_id == peer_id).collect()
+}
+
+/// Ids of the messages `peer_id` sent us, newest last, to confirm to it.
+pub fn held_ids(home: &Path, peer_id: &str) -> Vec<String> {
+    let ids: Vec<String> = load(home).messages.into_iter().filter(|m| !m.from_me && m.peer_id == peer_id).map(|m| m.id).collect();
+    let skip = ids.len().saturating_sub(200);
+    ids.into_iter().skip(skip).collect()
+}
+
 pub fn undelivered(home: &Path) -> Vec<Message> {
     load(home).messages.into_iter().filter(|m| m.from_me && !m.delivered).collect()
 }

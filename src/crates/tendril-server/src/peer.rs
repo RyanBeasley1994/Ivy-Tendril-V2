@@ -116,7 +116,15 @@ pub async fn call(peer: &Peer, method: reqwest::Method, path: &str, body: Option
     }
 }
 
-pub async fn fetch_feed(peer: &Peer) -> Result<Feed, String> {
+/// How long a feed a collaborator handed over stays current.
+const HANDED_OVER_FOR: chrono::Duration = chrono::Duration::seconds(90);
+
+/// Their feed: asked of them when they have an address, otherwise the one they last handed over when
+/// they called us.
+pub async fn fetch_feed(home: &Path, peer: &Peer) -> Result<Feed, String> {
+    if peer.url.is_empty() {
+        return peer::remote_feed(home, &peer.id, HANDED_OVER_FOR).ok_or_else(|| "Waiting for them to check in".to_string());
+    }
     let resp = call(peer, reqwest::Method::GET, "/api/peer/feed", None).await?;
     let feed: Feed = resp.json().await.map_err(|_| "Their feed was unreadable".to_string())?;
     Ok(feed.sanitize())
@@ -124,6 +132,44 @@ pub async fn fetch_feed(peer: &Peer) -> Result<Feed, String> {
 
 pub async fn send_message(peer: &Peer, m: &peer::Message) -> Result<(), String> {
     call(peer, reqwest::Method::POST, "/api/peer/message", Some(serde_json::json!({ "id": m.id, "kind": m.kind, "text": m.text, "at": m.at }))).await.map(|_| ())
+}
+
+/// Takes in a message from a collaborator, however it arrived, and wakes the manager when it is worth a turn.
+pub async fn ingest(state: &AppState, p: &Peer, m: &IncomingMessage) -> bool {
+    match peer::receive(&state.tendril_home, &p.id, &m.id, &m.kind, &m.text, m.at) {
+        Ok(Some(saved)) => {
+            peer::touch(&state.tendril_home, &p.id);
+            // Step-by-step progress is background; a person's message or a state change is worth a turn.
+            if saved.kind == "message" || saved.text.contains(" is now ") {
+                tell_manager(state, p, &saved.text, &saved.kind).await;
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub struct IncomingMessage {
+    pub id: String,
+    #[serde(default)]
+    pub kind: String,
+    pub text: String,
+    pub at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Calls a collaborator who has an address: hands over my feed, confirms what I hold, and takes what
+/// they were keeping for me. This is what lets someone with no address of their own still take part.
+pub async fn sync(state: &AppState, p: &Peer, mine: &Feed) {
+    let home = &state.tendril_home;
+    let ack = peer::held_ids(home, &p.id);
+    let Ok(resp) = call(p, reqwest::Method::POST, "/api/peer/sync", Some(serde_json::json!({ "feed": mine, "ack": ack }))).await else { return };
+    peer::touch(home, &p.id);
+    let Ok(body) = resp.json::<serde_json::Value>().await else { return };
+    let waiting: Vec<IncomingMessage> = serde_json::from_value(body["messages"].clone()).unwrap_or_default();
+    for m in &waiting {
+        ingest(state, p, m).await;
+    }
 }
 
 /// Wakes the project's manager with a note about something a collaborator did. The text is theirs, so
@@ -142,7 +188,7 @@ pub async fn tell_manager(state: &AppState, peer: &Peer, text: &str, kind: &str)
 pub async fn tick(state: &Arc<AppState>, announce: bool) {
     let home = state.tendril_home.clone();
     for m in peer::undelivered(&home) {
-        if let Some(p) = peer::peer(&home, &m.peer_id) {
+        if let Some(p) = peer::peer(&home, &m.peer_id).filter(|p| !p.url.is_empty()) {
             if send_message(&p, &m).await.is_ok() {
                 peer::mark_delivered(&home, &m.id);
                 peer::touch(&home, &p.id);
@@ -159,7 +205,10 @@ pub async fn tick(state: &Arc<AppState>, announce: bool) {
             let _ = peer::queue_outgoing(&home, &p.id, &p.my_name, "event", e);
         }
         let mut seen = p.overlap_seen.clone();
-        if let Ok(theirs) = fetch_feed(&p).await {
+        if !p.url.is_empty() {
+            sync(state, &p, &mine).await;
+        }
+        if let Ok(theirs) = fetch_feed(&home, &p).await {
             peer::touch(&home, &p.id);
             let now: Vec<String> = peer::overlaps(&mine, &theirs).into_iter().map(|o| o.path).collect();
             let fresh: Vec<&String> = now.iter().filter(|x| !seen.contains(x)).collect();

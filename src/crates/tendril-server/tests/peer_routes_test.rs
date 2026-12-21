@@ -174,3 +174,41 @@ async fn the_loop_spots_two_workers_on_the_same_file_and_announces_it_once() {
     let notes = view["messages"].as_array().unwrap().iter().filter(|m| m["text"].as_str().unwrap_or("").contains("checkout.rs")).count();
     assert_eq!(notes, 1, "the same clash is not announced twice");
 }
+
+/// A friend with no address of their own (a laptop, no tunnel): they can still be seen and messaged,
+/// because they call us, hand over their feed, and pick up what we kept for them.
+#[tokio::test]
+async fn a_collaborator_with_no_address_still_shows_up_and_gets_messages() {
+    let host = start("git@github.com:Acme/Shop.git").await;
+    let guest = start("https://github.com/acme/shop").await;
+    let (_, invite) = host.post("/api/projects/Shop/peers/invite", serde_json::json!({ "url": host.url(), "name": "Ryan" })).await;
+    let (status, _) = guest.post("/api/projects/Shop/peers/accept", serde_json::json!({ "link": invite["link"], "name": "Sam" })).await;
+    assert_eq!(status, 200);
+
+    // Before the guest has called, the host has nothing to show and says why.
+    let (_, view) = host.get("/api/projects/Shop/peers").await;
+    assert_eq!(view["peers"][0]["online"], false);
+    assert_eq!(view["peers"][0]["error"], "Waiting for them to check in");
+
+    // The host's message cannot be pushed, so it waits.
+    let host_peer = view["peers"][0]["peer"]["id"].as_str().unwrap().to_string();
+    let (_, sent) = host.post(&format!("/api/projects/Shop/peers/{host_peer}/messages"), serde_json::json!({ "text": "pull main before you start" })).await;
+    assert_eq!(sent["delivered"], false);
+
+    // The guest's loop calls the host: the host now sees them, and the guest has the message.
+    tendril_server::peer::tick(&guest.state, true).await;
+    let (_, view) = host.get("/api/projects/Shop/peers").await;
+    assert_eq!(view["peers"][0]["online"], true, "{view}");
+    assert_eq!(view["peers"][0]["feed"]["name"], "Sam");
+    let (_, theirs) = guest.get("/api/projects/Shop/peers").await;
+    assert_eq!(theirs["messages"].as_array().unwrap().iter().filter(|m| m["text"] == "pull main before you start").count(), 1, "{theirs}");
+
+    // The next call confirms it, so the host stops offering it, and it is not taken in twice.
+    tendril_server::peer::tick(&guest.state, true).await;
+    tendril_server::peer::tick(&guest.state, true).await;
+    let (_, theirs) = guest.get("/api/projects/Shop/peers").await;
+    assert_eq!(theirs["messages"].as_array().unwrap().iter().filter(|m| m["text"] == "pull main before you start").count(), 1);
+    let (_, view) = host.get("/api/projects/Shop/peers").await;
+    let kept = view["messages"].as_array().unwrap().iter().find(|m| m["text"] == "pull main before you start").unwrap();
+    assert_eq!(kept["delivered"], true, "{view}");
+}
