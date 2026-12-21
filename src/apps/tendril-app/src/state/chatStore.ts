@@ -1203,6 +1203,9 @@ export class ChatStore {
     const openPanes = new Set(navigation.getState().sessions.map((pane) => pane.id));
     const toDelete = this.state.sessions.filter((s) => {
       if (keepSessionId && s.id === keepSessionId) return false;
+      // A manager's conversation is never abandoned, however empty: a plain chat (just Claude Code, no
+      // briefing) starts with nothing in it on purpose.
+      if (s.id.startsWith("manager-")) return false;
       // A session with a terminal open on it is in use, however empty its transcript. Without this
       // the Chat page's unmount prune deleted the session a terminal pane had just been opened for
       // — and opening that pane is what unmounts the page — so `POST /chat/sessions/:id/terminal`
