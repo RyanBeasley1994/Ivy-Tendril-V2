@@ -56,7 +56,7 @@ pub fn runs_unsandboxed(tendril_home: &Path, session_id: &str) -> bool {
 }
 
 /// Resolve the project, sandbox policy, shared repositories and relevant notes from one
-/// settings read. An unknown manager keeps the sandbox enabled.
+/// settings read. An unknown manager keeps the sandbox enabled; an inherited setting means unsandboxed, as it does for workers (a container blocks the sandbox, and `InheritGeneral` left managers on Codex unable to run any command).
 pub(crate) fn turn_context(home: &Path, session: &str, query: &str) -> (Option<String>, bool) {
     let Ok(settings) = crate::config::load_config(&crate::config::get_config_path(home)) else {
         return (None, false);
@@ -74,7 +74,7 @@ pub(crate) fn turn_context(home: &Path, session: &str, query: &str) -> (Option<S
     // Older tabs and ticket threads may still carry the former size-based briefing.
     context.push_str("\nCurrent PR policy supersedes previous size guidance. One feature per pull request, with no line limit. Keep its tests and documentation together. Separate unrelated changes.\n");
     context.push_str(&crate::project_memory::turn_context(home, &project.name, query));
-    (Some(context), project.security.effective_sandbox_mode() == SandboxMode::Disabled)
+    (Some(context), project.security.effective_sandbox_mode() != SandboxMode::Enabled)
 }
 
 /// The snapshot for `project`, as a prompt section.
