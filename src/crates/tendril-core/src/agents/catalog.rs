@@ -271,6 +271,10 @@ static COPILOT_MODELS: &[CatalogModel] = &[
 /// takes no effort argument, because the same rows are reached through the Ivy proxy, which does.
 static GEMINI_MODELS: &[CatalogModel] = &[
     model("gemini-3.8-flash", "Gemini 3.8 Flash", GEMINI_EFFORTS),
+    model("gemini-4-neon", "Gemini 4 Neon", GEMINI_EFFORTS),
+    model("gemini-4-hydrogen", "Gemini 4 Hydrogen", GEMINI_EFFORTS),
+    model("gemini-4-carbon", "Gemini 4 Carbon", GEMINI_EFFORTS),
+    model("gemini-helium", "Gemini Helium", GEMINI_EFFORTS),
     model("gemini-3.7-flash", "Gemini 3.7 Flash", GEMINI_EFFORTS),
     model("gemini-3.6-flash", "Gemini 3.6 Flash", GEMINI_EFFORTS),
     model("gemini-3.1-pro", "Gemini 3.1 Pro", GEMINI_EFFORTS),
