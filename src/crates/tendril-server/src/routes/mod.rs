@@ -407,6 +407,14 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             post(projects::schedule_manager_wake),
         )
         .route(
+            "/api/projects/:name/manager/schedules",
+            get(projects::list_manager_schedules).post(projects::add_manager_schedule),
+        )
+        .route(
+            "/api/projects/:name/manager/schedules/:id",
+            delete(projects::remove_manager_schedule),
+        )
+        .route(
             "/api/projects/:name/manager/watch",
             post(projects::watch_pull_request),
         )

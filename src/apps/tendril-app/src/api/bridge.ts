@@ -1361,6 +1361,21 @@ export const tauriClient = {
     );
   },
 
+  /** Starts a worker task directly, with no manager turn. `agent` is `claude` or `codex:model:effort`. */
+  async startManagerTask(this: void, projectName: string, task: {prompt: string; title?: string; agent?: string}): Promise<ManagerTask> {
+    const path = `/api/projects/${encodeURIComponent(projectName)}/manager/tasks`;
+    const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(task) });
+    if (!res.ok) throw new Error((await res.text().catch(() => "")).trim() || `Could not start the task (${res.status})`);
+    return res.json() as Promise<ManagerTask>;
+  },
+
+  /** Settles a finished task: removes its worktree and takes it off the list. */
+  async settleManagerTask(this: void, projectName: string, id: string): Promise<void> {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectName)}/manager/tasks/${encodeURIComponent(id)}/clean`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ force: false }) });
+    if (!res.ok) throw new Error((await res.text().catch(() => "")).trim() || `Could not settle the task (${res.status})`);
+  },
+
   async listManagerTasks(this: void, projectName: string): Promise<ManagerTask[]> {
     return (await bridge.managerProgress(projectName)).tasks ?? [];
   },

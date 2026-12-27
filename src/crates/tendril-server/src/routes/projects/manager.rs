@@ -507,6 +507,73 @@ pub async fn schedule_manager_wake(
 }
 
 #[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleRequest {
+    /// Five-field cron expression, for example `0 3 * * *`.
+    pub cron: String,
+    pub note: String,
+    /// Minutes east of UTC for the cron's wall clock. Defaults to UTC.
+    #[serde(default)]
+    pub utc_offset_minutes: i32,
+    #[serde(default)]
+    pub session: Option<String>,
+}
+
+/// `POST /api/projects/:name/manager/schedules` — the manager asks to be prompted on a recurring schedule.
+pub async fn add_manager_schedule(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+    Json(body): Json<ScheduleRequest>,
+) -> impl IntoResponse {
+    let project = match find_project(&state, &name) {
+        Ok(p) => p,
+        Err(response) => return response,
+    };
+    match crate::manager_scheduler::add_schedule(
+        &state.tendril_home,
+        &project.name,
+        &body.cron,
+        body.utc_offset_minutes,
+        &body.note,
+        asker(&project.name, body.session),
+    )
+    .await
+    {
+        Ok(schedule) => (StatusCode::OK, Json(json!(schedule))).into_response(),
+        Err(message) => error(StatusCode::BAD_REQUEST, message),
+    }
+}
+
+/// `GET /api/projects/:name/manager/schedules` — the project's recurring schedules.
+pub async fn list_manager_schedules(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> impl IntoResponse {
+    let project = match find_project(&state, &name) {
+        Ok(p) => p,
+        Err(response) => return response,
+    };
+    let schedules = crate::manager_scheduler::list_schedules(&state.tendril_home, &project.name).await;
+    (StatusCode::OK, Json(json!({ "schedules": schedules }))).into_response()
+}
+
+/// `DELETE /api/projects/:name/manager/schedules/:id` — stop a recurring schedule.
+pub async fn remove_manager_schedule(
+    State(state): State<Arc<AppState>>,
+    Path((name, id)): Path<(String, String)>,
+) -> impl IntoResponse {
+    let project = match find_project(&state, &name) {
+        Ok(p) => p,
+        Err(response) => return response,
+    };
+    match crate::manager_scheduler::remove_schedule(&state.tendril_home, &project.name, &id).await {
+        Ok(true) => (StatusCode::OK, Json(json!({ "removed": true }))).into_response(),
+        Ok(false) => error(StatusCode::NOT_FOUND, format!("No schedule matches '{id}'")),
+        Err(message) => error(StatusCode::BAD_REQUEST, message),
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
 pub struct WatchPrRequest {
     pub pr: u64,
     #[serde(default)]
@@ -546,6 +613,9 @@ pub struct TaskRequest {
     /// The id of a finished task to send back with `prompt`, instead of starting a new one.
     #[serde(default, rename = "continue")]
     pub continue_id: Option<String>,
+    /// The agent to run the task with, as `claude` or `codex:model:effort`. Default: the project's worker engine.
+    #[serde(default)]
+    pub agent: Option<String>,
     /// The manager session asking (`$TENDRIL_CHAT_SESSION_ID`), so the answer goes back to that tab.
     #[serde(default)]
     pub session: Option<String>,
@@ -576,6 +646,7 @@ pub async fn start_manager_task(
                 &body.prompt,
                 body.dir.as_deref(),
                 body.from.as_deref(),
+                body.agent.as_deref(),
                 asker(&project.name, body.session),
             )
             .await

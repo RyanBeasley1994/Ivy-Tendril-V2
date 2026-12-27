@@ -33,7 +33,7 @@ pub use links::{delete_project_link, list_project_links, set_project_link};
 pub use manager::{
     deployment_health,
     clean_manager_task, get_or_create_project_manager, list_manager_tabs, list_manager_tasks, open_manager_tab, update_manager_tab, managers_status, manager_activity, my_pull_requests,
-    project_docker, project_owners, schedule_manager_wake, start_manager_task, stop_manager_task, watch_pull_request,
+    project_docker, project_owners, schedule_manager_wake, add_manager_schedule, list_manager_schedules, remove_manager_schedule, start_manager_task, stop_manager_task, watch_pull_request,
 };
 pub(crate) use manager::{open_manager_session, refresh_briefing};
 pub use memory::{

@@ -36,7 +36,21 @@ pub struct Wake {
     /// The manager session that asked (a tab or a ticket conversation), so it is the one woken.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manager_session: Option<String>,
+    /// A five-field cron expression for a recurring schedule. A wake without one fires once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cron: Option<String>,
+    /// Minutes east of UTC for the cron's wall clock.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub utc_offset_minutes: i32,
 }
+
+fn is_zero(value: &i32) -> bool {
+    *value == 0
+}
+
+/// Recurring schedules a project may hold. Each one is a prompt that runs forever, so the number is
+/// bounded in case something that should not be scheduling them is.
+pub const MAX_SCHEDULES_PER_PROJECT: usize = 20;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct WakeFile {
@@ -85,6 +99,8 @@ pub async fn add_wake(
         due_at: (chrono::Utc::now() + chrono::Duration::seconds(seconds as i64)).to_rfc3339(),
         note: note.trim().to_string(),
         manager_session,
+        cron: None,
+        utc_offset_minutes: 0,
     };
     let _guard = FILE_LOCK.lock().await;
     let mut file = read_wakes(tendril_home);
@@ -105,18 +121,113 @@ pub async fn add_wake(
     Ok(wake)
 }
 
-/// Takes every wake that is due out of the file and returns them.
+/// Schedules a recurring wake-up: the manager is prompted with `note` every time `cron` matches.
+/// Returns an error message when the expression is invalid, too frequent, or the project is full.
+pub async fn add_schedule(
+    tendril_home: &Path,
+    project: &str,
+    cron: &str,
+    utc_offset_minutes: i32,
+    note: &str,
+    manager_session: Option<String>,
+) -> Result<Wake, String> {
+    let note = note.trim();
+    if note.is_empty() {
+        return Err("a schedule needs a note saying what to do each time".into());
+    }
+    if !(-14 * 60..=14 * 60).contains(&utc_offset_minutes) {
+        return Err("the UTC offset must be within 14 hours".into());
+    }
+    let cron = cron.split_whitespace().collect::<Vec<_>>().join(" ");
+    let parsed = crate::manager_cron::Cron::parse(&cron)?;
+    let next = parsed.next_after(chrono::Utc::now(), utc_offset_minutes).ok_or("that schedule never runs")?;
+    let _guard = FILE_LOCK.lock().await;
+    let mut file = read_wakes(tendril_home);
+    if let Some(existing) = file.wakes.iter().find(|w| {
+        w.project == project && w.cron.as_deref() == Some(cron.as_str()) && w.note == note
+            && w.manager_session == manager_session && w.utc_offset_minutes == utc_offset_minutes
+    }) {
+        return Ok(existing.clone());
+    }
+    let held = file.wakes.iter().filter(|w| w.project == project && w.cron.is_some()).count();
+    if held >= MAX_SCHEDULES_PER_PROJECT {
+        return Err(format!("{project} already has {held} schedules; remove one first"));
+    }
+    let wake = Wake {
+        id: uuid::Uuid::new_v4().to_string(),
+        project: project.to_string(),
+        due_at: next.to_rfc3339(),
+        note: note.to_string(),
+        manager_session,
+        cron: Some(cron),
+        utc_offset_minutes,
+    };
+    file.wakes.push(wake.clone());
+    write_wakes(tendril_home, &file).map_err(|e| e.to_string())?;
+    Ok(wake)
+}
+
+/// A project's recurring schedules, soonest first.
+pub async fn list_schedules(tendril_home: &Path, project: &str) -> Vec<Wake> {
+    let _guard = FILE_LOCK.lock().await;
+    let mut schedules: Vec<Wake> = read_wakes(tendril_home)
+        .wakes
+        .into_iter()
+        .filter(|w| w.cron.is_some() && w.project.eq_ignore_ascii_case(project))
+        .collect();
+    schedules.sort_by(|a, b| a.due_at.cmp(&b.due_at));
+    schedules
+}
+
+/// Removes a recurring schedule by id (or unique id prefix). Returns whether one was removed.
+pub async fn remove_schedule(tendril_home: &Path, project: &str, id: &str) -> Result<bool, String> {
+    let _guard = FILE_LOCK.lock().await;
+    let mut file = read_wakes(tendril_home);
+    let matches: Vec<usize> = file
+        .wakes
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| w.cron.is_some() && w.project.eq_ignore_ascii_case(project) && !id.is_empty() && w.id.starts_with(id))
+        .map(|(i, _)| i)
+        .collect();
+    match matches.as_slice() {
+        [] => Ok(false),
+        [index] => {
+            file.wakes.remove(*index);
+            write_wakes(tendril_home, &file).map_err(|e| e.to_string())?;
+            Ok(true)
+        }
+        _ => Err(format!("'{id}' matches more than one schedule; give more of the id")),
+    }
+}
+
+/// Takes every wake that is due out of the file and returns them. A recurring schedule stays, moved to
+/// its next run after now: a run missed while the daemon was down fires once, not once per missed run.
 async fn take_due(tendril_home: &Path) -> Vec<Wake> {
     let _guard = FILE_LOCK.lock().await;
     let mut file = read_wakes(tendril_home);
     let now = chrono::Utc::now();
-    let (due, later): (Vec<Wake>, Vec<Wake>) = file.wakes.drain(..).partition(|w| {
-        chrono::DateTime::parse_from_rfc3339(&w.due_at)
+    let mut due = Vec::new();
+    let mut kept = Vec::new();
+    for mut wake in file.wakes.drain(..) {
+        let is_due = chrono::DateTime::parse_from_rfc3339(&wake.due_at)
             .map(|d| d.with_timezone(&chrono::Utc) <= now)
-            .unwrap_or(true)
-    });
+            .unwrap_or(true);
+        if !is_due {
+            kept.push(wake);
+            continue;
+        }
+        due.push(wake.clone());
+        let next = wake.cron.as_deref()
+            .and_then(|expression| crate::manager_cron::Cron::parse(expression).ok())
+            .and_then(|cron| cron.next_after(now, wake.utc_offset_minutes));
+        if let Some(next) = next {
+            wake.due_at = next.to_rfc3339();
+            kept.push(wake);
+        }
+    }
     if !due.is_empty() {
-        file.wakes = later;
+        file.wakes = kept;
         let _ = write_wakes(tendril_home, &file);
     }
     due
@@ -532,7 +643,10 @@ pub fn spawn_manager_scheduler(state: Arc<AppState>) {
                     continue;
                 };
                 let note = if wake.note.is_empty() { "(no note)" } else { &wake.note };
-                let message = format!("Wake-up you scheduled for yourself: {note}");
+                let message = match &wake.cron {
+                    Some(cron) => format!("Scheduled run (cron `{cron}`): {note}"),
+                    None => format!("Wake-up you scheduled for yourself: {note}"),
+                };
                 let batch = batches.entry(manager).or_default();
                 if !batch.contains(&message) {
                     batch.push(message);
@@ -719,6 +833,8 @@ mod tests {
             due_at: (chrono::Utc::now() - chrono::Duration::seconds(5)).to_rfc3339(),
             note: "look at the deploy".into(),
             manager_session: None,
+            cron: None,
+            utc_offset_minutes: 0,
         });
         write_wakes(&home, &file).unwrap();
         let due = take_due(&home).await;
@@ -726,6 +842,47 @@ mod tests {
         assert_eq!(due[0].note, "look at the deploy");
         assert!(take_due(&home).await.is_empty());
         assert_eq!(read_wakes(&home).wakes.len(), 1);
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[tokio::test]
+    async fn a_recurring_schedule_fires_and_moves_to_its_next_run() {
+        let home = temp_home();
+        let schedule = add_schedule(&home, "Acme", "0 3 * * *", 0, "check the servers for intrusions", None).await.unwrap();
+        assert_eq!(schedule.cron.as_deref(), Some("0 3 * * *"));
+        // The same schedule twice is one schedule.
+        assert_eq!(add_schedule(&home, "Acme", "0  3 * * *", 0, "check the servers for intrusions", None).await.unwrap().id, schedule.id);
+        assert!(take_due(&home).await.is_empty());
+
+        // Make it overdue by two days: it fires once and is rescheduled into the future.
+        let mut file = read_wakes(&home);
+        file.wakes[0].due_at = (chrono::Utc::now() - chrono::Duration::days(2)).to_rfc3339();
+        write_wakes(&home, &file).unwrap();
+        let fired = take_due(&home).await;
+        assert_eq!(fired.len(), 1);
+        assert!(take_due(&home).await.is_empty(), "fires once, not once per missed run");
+        let kept = list_schedules(&home, "acme").await;
+        assert_eq!(kept.len(), 1);
+        assert!(chrono::DateTime::parse_from_rfc3339(&kept[0].due_at).unwrap() > chrono::Utc::now());
+
+        assert!(remove_schedule(&home, "Acme", &schedule.id[..8]).await.unwrap());
+        assert!(list_schedules(&home, "Acme").await.is_empty());
+        assert!(!remove_schedule(&home, "Acme", "nope").await.unwrap());
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[tokio::test]
+    async fn schedules_are_validated_and_capped() {
+        let home = temp_home();
+        assert!(add_schedule(&home, "Acme", "* * * * *", 0, "too often", None).await.is_err());
+        assert!(add_schedule(&home, "Acme", "not a cron", 0, "x", None).await.is_err());
+        assert!(add_schedule(&home, "Acme", "0 3 * * *", 0, "  ", None).await.is_err());
+        assert!(add_schedule(&home, "Acme", "0 3 * * *", 20 * 60, "x", None).await.is_err());
+        for n in 0..MAX_SCHEDULES_PER_PROJECT {
+            add_schedule(&home, "Acme", "0 3 * * *", 0, &format!("job {n}"), None).await.unwrap();
+        }
+        assert!(add_schedule(&home, "Acme", "0 3 * * *", 0, "one too many", None).await.is_err());
+        add_schedule(&home, "Other", "0 3 * * *", 0, "another project", None).await.unwrap();
         let _ = std::fs::remove_dir_all(home);
     }
 

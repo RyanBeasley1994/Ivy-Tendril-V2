@@ -44,6 +44,40 @@ pub enum ManagerCommands {
     },
 
     #[command(
+        about = "Prompt the project's manager on a recurring cron schedule, e.g. a nightly security check",
+        long_about = "Prompt the project's manager on a recurring schedule. `--cron` is five fields: minute hour day-of-month month \
+day-of-week, e.g. \"0 3 * * *\" for 03:00 every day or \"*/30 9-17 * * 1-5\" for every half hour on weekdays. Times are UTC unless \
+`--utc-offset-minutes` says otherwise (60 is UTC+1). The shortest interval is ten minutes. Each run prompts the manager with `--note`, so \
+write it for someone who remembers nothing: what to check, and what to do in each case. A run missed while the daemon was down fires once."
+    )]
+    Schedule {
+        #[arg(long, help = "The project whose manager to prompt")]
+        project: String,
+        #[arg(long, help = "Five-field cron expression, e.g. \"0 3 * * *\"")]
+        cron: String,
+        #[arg(long, help = "What the manager should do on each run")]
+        note: String,
+        #[arg(long, default_value_t = 0, allow_hyphen_values = true, help = "Minutes east of UTC for the cron's clock")]
+        utc_offset_minutes: i32,
+    },
+
+    #[command(about = "List the project's recurring manager schedules")]
+    Schedules {
+        #[arg(long, help = "The project to list")]
+        project: String,
+        #[arg(long)]
+        json: bool,
+    },
+
+    #[command(about = "Stop a recurring manager schedule (an id from `schedules`, or enough of its start to be unique)")]
+    Unschedule {
+        #[arg(long, help = "The project the schedule belongs to")]
+        project: String,
+        #[arg(long)]
+        id: String,
+    },
+
+    #[command(
         about = "Show or change which agent each role of a project runs on (planner, worker, judge, validator)",
         long_about = "Show or change which agent each role of a project runs on. With no role flags it prints the current engines. \
 A role is `agent`, `agent:model` or `agent:model:effort`, e.g. `--worker claude` or `--judge codex:gpt-5:high`. \
@@ -84,6 +118,8 @@ and --continue to send a finished task back to the same worker with what is wron
         from: Option<String>,
         #[arg(long = "continue", value_name = "TASK_ID", help = "Send this finished task back to its worker with the instruction")]
         continue_id: Option<String>,
+        #[arg(long, value_name = "AGENT[:MODEL[:EFFORT]]", help = "Run this task with a specific agent, e.g. claude or codex:gpt-5:high. Default: the project's worker engine")]
+        agent: Option<String>,
         #[arg(help = "What to do, what must be true when it is done, and how to check it. Read from stdin when omitted")]
         instruction: Option<String>,
     },
@@ -301,7 +337,7 @@ pub async fn handle_manager_command(cmd: ManagerCommands, tendril_home: &Path) -
             }
             Ok(())
         }
-        ManagerCommands::Task { project, title, dir, from, continue_id, instruction } => {
+        ManagerCommands::Task { project, title, dir, from, continue_id, agent, instruction } => {
             let instruction = match instruction {
                 Some(text) => text,
                 None => {
@@ -313,7 +349,7 @@ pub async fn handle_manager_command(cmd: ManagerCommands, tendril_home: &Path) -
             if instruction.trim().is_empty() {
                 anyhow::bail!("A task needs an instruction: pass it as the argument, or on stdin");
             }
-            let body = serde_json::json!({ "title": title.unwrap_or_default(), "prompt": instruction, "dir": dir, "from": from, "continue": continue_id });
+            let body = serde_json::json!({ "title": title.unwrap_or_default(), "prompt": instruction, "dir": dir, "from": from, "continue": continue_id, "agent": agent });
             let task = post_to_manager(tendril_home, &project, "tasks", body).await?;
             let id = task["id"].as_str().unwrap_or("?");
             match task["branch"].as_str() {
@@ -361,6 +397,68 @@ pub async fn handle_manager_command(cmd: ManagerCommands, tendril_home: &Path) -
         ManagerCommands::WatchPr { project, pr, repo } => {
             post_to_manager(tendril_home, &project, "watch", serde_json::json!({ "pr": pr, "repo": repo })).await?;
             println!("Watching PR {pr}. The manager is woken once every check has finished.");
+            Ok(())
+        }
+        ManagerCommands::Schedule { project, cron, note, utc_offset_minutes } => {
+            let schedule = post_to_manager(
+                tendril_home,
+                &project,
+                "schedules",
+                serde_json::json!({ "cron": cron, "note": note, "utcOffsetMinutes": utc_offset_minutes }),
+            )
+            .await?;
+            println!(
+                "Scheduled {} (id {}). Next run {}.",
+                schedule["cron"].as_str().unwrap_or(&cron),
+                schedule["id"].as_str().unwrap_or("?"),
+                schedule["dueAt"].as_str().unwrap_or("at the next match")
+            );
+            Ok(())
+        }
+        ManagerCommands::Schedules { project, json } => {
+            let master = read_master(tendril_home)
+                .ok_or_else(|| anyhow::anyhow!("The Tendril daemon is not running."))?;
+            let url = format!("{}/api/projects/{}/manager/schedules", master.base_url(), project.replace(' ', "%20"));
+            let resp = daemon_client(tendril_home).get(&url).bearer_auth(&master.secret).send().await?;
+            if !resp.status().is_success() {
+                let status = resp.status();
+                anyhow::bail!("{} ({})", resp.text().await.unwrap_or_default().trim(), status);
+            }
+            let body: serde_json::Value = resp.json().await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&body)?);
+                return Ok(());
+            }
+            let schedules = body["schedules"].as_array().cloned().unwrap_or_default();
+            if schedules.is_empty() {
+                println!("No recurring schedules for {project}.");
+            }
+            for schedule in schedules {
+                println!(
+                    "{}  {}  next {}  {}",
+                    &schedule["id"].as_str().unwrap_or("?").chars().take(8).collect::<String>(),
+                    schedule["cron"].as_str().unwrap_or("?"),
+                    schedule["dueAt"].as_str().unwrap_or("?"),
+                    schedule["note"].as_str().unwrap_or("")
+                );
+            }
+            Ok(())
+        }
+        ManagerCommands::Unschedule { project, id } => {
+            let master = read_master(tendril_home)
+                .ok_or_else(|| anyhow::anyhow!("The Tendril daemon is not running."))?;
+            let url = format!(
+                "{}/api/projects/{}/manager/schedules/{}",
+                master.base_url(),
+                project.replace(' ', "%20"),
+                id.replace(' ', "%20")
+            );
+            let resp = daemon_client(tendril_home).delete(&url).bearer_auth(&master.secret).send().await?;
+            if !resp.status().is_success() {
+                let status = resp.status();
+                anyhow::bail!("{} ({})", resp.text().await.unwrap_or_default().trim(), status);
+            }
+            println!("Schedule removed.");
             Ok(())
         }
         ManagerCommands::Wake { project, after, note } => {

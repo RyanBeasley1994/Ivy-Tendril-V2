@@ -294,7 +294,7 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
                 <MissionsPanel project={project} missions={missions} onOpen={openRun} />
               ))}
             {tab === "tasks" && (
-              <TasksPanel status={status} managerTasks={managerTasks} onOpenJob={onOpenJob} onOpenChat={onOpenChat} peers={peers.status?.peers ?? []} />
+              <TasksPanel project={project.name} status={status} managerTasks={managerTasks} onOpenJob={onOpenJob} onOpenChat={onOpenChat} peers={peers.status?.peers ?? []} />
             )}
             {tab === "artifacts" && (
               <ArtifactsPanel
@@ -623,13 +623,54 @@ const MissionsPanel: React.FC<{ project: ProjectSummary; missions: Mission[]; on
 /** Finished manager tasks listed under the running ones. */
 const RECENT_FINISHED_TASKS = 3;
 
+/** Starts a worker task straight away, with no manager turn: the "me and ten agents" lane. */
+const QuickTask: React.FC<{ project: string }> = ({ project }) => {
+  const [prompt, setPrompt] = React.useState("");
+  const [agent, setAgent] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState("");
+  const start = async () => {
+    if (!prompt.trim() || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await bridge.startManagerTask(project, { prompt, agent: agent || undefined });
+      setPrompt("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card title="New task" meta={<span className="text-[11px] text-muted-foreground">Starts an agent now, no manager</span>}>
+      <div className="flex flex-col gap-2 px-4 py-3">
+        <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={3} placeholder="What should it do, and how do you know it is done?"
+          onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void start(); }}
+          data-testid="quick-task-input" className="w-full rounded-md border border-border bg-background px-3 py-2 text-[13px]" />
+        <div className="flex items-center gap-2">
+          <select value={agent} onChange={(e) => setAgent(e.target.value)} data-testid="quick-task-agent"
+            className="rounded-md border border-border bg-background px-2 py-1 text-[12px]">
+            <option value="">Project default</option>
+            <option value="claude">Claude</option>
+            <option value="codex">Codex</option>
+          </select>
+          <span className="min-w-0 flex-1 truncate text-[11.5px] text-destructive">{error}</span>
+          <PrimaryButton onClick={() => void start()} disabled={busy || !prompt.trim()}>{busy ? "Starting" : "Start task"}</PrimaryButton>
+        </div>
+      </div>
+    </Card>
+  );
+};
+
 const TasksPanel: React.FC<{
+  project: string;
   status: Status;
   managerTasks: ManagerTask[];
   onOpenJob: (id: string) => void;
   onOpenChat?: (sessionId: string) => void;
   peers?: PeerEntry[];
-}> = ({ status, managerTasks, onOpenJob, onOpenChat, peers = [] }) => {
+}> = ({ project, status, managerTasks, onOpenJob, onOpenChat, peers = [] }) => {
   // What is running comes first, newest on top; under it only the last few that finished.
   const newest = (a: ManagerTask, b: ManagerTask) =>
     (b.finishedAt ?? b.createdAt).localeCompare(a.finishedAt ?? a.createdAt);
@@ -640,6 +681,7 @@ const TasksPanel: React.FC<{
   const theirs = peers.flatMap((p) => (p.feed?.tasks ?? []).map((t) => ({ who: p.feed?.name || p.peer.name, task: t })));
   return (
   <PanelBody>
+    <QuickTask project={project} />
     <Card
       title="Worker tasks"
       meta={<Pill tone={running.length > 0 ? "ok" : undefined}>{running.length} running</Pill>}
@@ -669,7 +711,12 @@ const TasksPanel: React.FC<{
               {task.usage && <span>{recorded.amount || recorded.tokenText}</span>}
               <span>{isRunning ? "Started" : "Finished"} {formatAge(since)} ago</span>
             </div>
-            {!isRunning && task.ownWorktree && <span className="text-[11px] text-warning">Worktree pending cleanup</span>}
+            {!isRunning && task.ownWorktree && (
+              <div className="flex items-center gap-2">
+                <span className="flex-1 text-[11px] text-warning">Worktree pending cleanup</span>
+                <GhostButton size="sm" onClick={() => void bridge.settleManagerTask(project, task.id).catch(() => undefined)}>Settle</GhostButton>
+              </div>
+            )}
           </div>
         );
       })}

@@ -221,6 +221,7 @@ pub async fn start(
     instruction: &str,
     dir: Option<&str>,
     from: Option<&str>,
+    agent: Option<&str>,
     manager_session: Option<String>,
 ) -> Result<Task, String> {
     if let Some(reason) = tendril_core::missions::portfolio::budget_stop(&state.tendril_home,&state.mission_driver.paths().missions_dir,project) {
@@ -274,15 +275,27 @@ pub async fn start(
 
     let engine = tendril_core::agents::project_engine::ProjectEngine::load_effective(&state.tendril_home, project);
     let worker = engine.role("worker").cloned();
-    let session = state
-        .chat_manager
-        .create_session(
-            Some(format!("Task · {title}")),
+    // `--agent claude` / `codex:model:effort` picks this task's agent; without it the project's worker engine runs it.
+    let (agent_id, model, effort) = match agent.map(str::trim).filter(|a| !a.is_empty()) {
+        Some(spec) => {
+            let mut parts = spec.splitn(3, ':').map(str::trim);
+            let id = parts.next().unwrap_or_default().to_ascii_lowercase();
+            if !tendril_core::agents::catalog::all_agents().iter().any(|a| a.id == id) {
+                return Err(format!("Unknown agent '{id}'. Use an agent id such as claude or codex, optionally as agent:model:effort"));
+            }
+            let model = parts.next().filter(|m| !m.is_empty()).map(str::to_string);
+            let effort = parts.next().filter(|e| !e.is_empty()).map(str::to_string);
+            (Some(id), model, effort)
+        }
+        None => (
             worker.as_ref().map(|w| w.agent.clone()),
             worker.as_ref().and_then(|w| w.model.clone()),
             worker.as_ref().and_then(|w| w.effort.clone()),
-            None,
-        )
+        ),
+    };
+    let session = state
+        .chat_manager
+        .create_session(Some(format!("Task · {title}")), agent_id, model, effort, None)
         .await
         .map_err(|e| e.to_string())?;
 
