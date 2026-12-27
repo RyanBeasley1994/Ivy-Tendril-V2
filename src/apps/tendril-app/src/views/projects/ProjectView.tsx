@@ -697,8 +697,8 @@ const TasksPanel: React.FC<{
             <button type="button" onClick={() => onOpenChat?.(task.sessionId)} disabled={!onOpenChat}
               data-testid={`manager-task-${task.id}`} className="flex w-full items-start gap-3 text-left enabled:hover:text-primary">
               <span className="min-w-0 flex-1 text-[13px] font-medium">{task.title}</span>
-              <Pill tone={task.stopped ? "warn" : isRunning ? "ok" : "mute"} dot live={isRunning}>
-                {task.stopped ? "Stopped" : isRunning ? "Running" : "Finished"}
+              <Pill tone={task.needsInput || task.stopped ? "warn" : isRunning ? "ok" : "mute"} dot live={isRunning && !task.needsInput}>
+                {task.needsInput ? "Needs input" : task.stopped ? "Stopped" : isRunning ? "Running" : "Finished"}
               </Pill>
             </button>
             {isRunning ? <TaskChecklist task={task}/> : <details>

@@ -84,6 +84,8 @@ export interface ManagerUsage {
 export interface ManagerTask {
   todos?: { title: string; done: boolean }[];
   stopped?: string;
+  /** The worker's last message is a question and it is not running: it is waiting on the operator. */
+  needsInput?: boolean;
   usage?: ManagerUsage;
   id: string;
   project: string;

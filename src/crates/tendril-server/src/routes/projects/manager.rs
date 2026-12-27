@@ -667,8 +667,23 @@ pub async fn list_manager_tasks(
         Ok(p) => p,
         Err(response) => return response,
     };
-    match tokio::task::spawn_blocking(move || crate::manager_tasks::progress::snapshot(&state.tendril_home, &project.name)).await {
-        Ok(snapshot) => Json(snapshot).into_response(),
+    let (home, pname) = (state.tendril_home.clone(), project.name.clone());
+    match tokio::task::spawn_blocking(move || crate::manager_tasks::progress::snapshot(&home, &pname)).await {
+        Ok(mut snapshot) => {
+            // A worker whose last message is a question and that is not running is waiting on the operator.
+            if let Some(rows) = snapshot["tasks"].as_array_mut() {
+                for row in rows.iter_mut() {
+                    let Some(id) = row["sessionId"].as_str().map(str::to_string) else { continue };
+                    let generating = state.chat_manager.is_generating(&id).await;
+                    let asked = match state.chat_manager.get_session(&id).await {
+                        Ok(session) => crate::attention::ends_on_question(&session, generating),
+                        Err(_) => false,
+                    };
+                    row["needsInput"] = json!(asked);
+                }
+            }
+            Json(snapshot).into_response()
+        }
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "Could not read worker progress"),
     }
 }
