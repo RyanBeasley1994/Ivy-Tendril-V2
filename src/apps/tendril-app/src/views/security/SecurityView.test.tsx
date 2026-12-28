@@ -48,9 +48,8 @@ test("setup shows the firewall command and saves a custom model", async () => {
   const api = makeApi({ ...ready, runnerUp: true, model: { route: null, hasKey: false } });
   render(<SecurityView projects={projects} api={api as unknown as SecurityApi} />);
   fireEvent.click(await screen.findByTestId("tab-setup"));
-  expect(await screen.findByTestId("firewall-command")).toHaveTextContent("iptables rule");
-
-  fireEvent.click(screen.getByTestId("route-custom"));
+  // The scanner is up and no model is chosen, so the stepper opens on the model step.
+  fireEvent.click(await screen.findByTestId("route-custom"));
   fireEvent.change(screen.getByTestId("model-name"), { target: { value: "my-model" } });
   fireEvent.change(screen.getByTestId("model-key"), { target: { value: "sk-1" } });
   fireEvent.change(screen.getByTestId("model-base"), { target: { value: "https://ai.example/v1" } });
@@ -58,6 +57,8 @@ test("setup shows the firewall command and saves a custom model", async () => {
   await waitFor(() =>
     expect(api.saveModel).toHaveBeenCalledWith({ route: "custom", model: "my-model", baseUrl: "https://ai.example/v1", apiKey: "sk-1", chatCompletions: true }),
   );
+  fireEvent.click(await screen.findByTestId("step-3"));
+  expect(await screen.findByTestId("firewall-command")).toHaveTextContent("iptables rule");
   fireEvent.click(screen.getByTestId("firewall-done"));
   expect(localStorage.getItem("security.firewallDone")).toBe("1");
 });
@@ -104,4 +105,32 @@ test("a server without the scanner says how to set it up", async () => {
   const api = makeApi({ enabled: false, error: "not set up" });
   render(<SecurityView projects={projects} api={api as unknown as SecurityApi} />);
   expect(await screen.findByTestId("setup-command")).toHaveTextContent("./scripts/configure.sh");
+});
+
+test("saving a model that hits the root-owned folder shows the command that fixes it", async () => {
+  const api = makeApi({ ...ready, model: { route: null, hasKey: false } });
+  api.saveModel.mockRejectedValueOnce(new Error("Permission denied (os error 13)"));
+  render(<SecurityView projects={projects} api={api as unknown as SecurityApi} />);
+  fireEvent.click(await screen.findByTestId("tab-setup"));
+  fireEvent.click(await screen.findByTestId("route-custom"));
+  fireEvent.change(screen.getByTestId("model-name"), { target: { value: "m" } });
+  fireEvent.change(screen.getByTestId("model-key"), { target: { value: "k" } });
+  fireEvent.change(screen.getByTestId("model-base"), { target: { value: "https://ai.example/v1" } });
+  fireEvent.click(screen.getByTestId("save-model"));
+  expect(await screen.findByTestId("fix-card")).toHaveTextContent("chown");
+});
+
+test("a failed scan whose log says docker is missing offers the rebuild commands", async () => {
+  const api = makeApi(ready);
+  api.scan.mockResolvedValue({
+    id: "100-abc", state: "failed", createdAt: 100, mode: "quick", status: { web: true, budget: 5 },
+    log: "│  DOCKER NOT INSTALLED  │\n│ The 'docker' CLI was not found in your PATH.", reports: [],
+  });
+  render(<SecurityView projects={projects} api={api as unknown as SecurityApi} />);
+  const [code] = await screen.findAllByTestId("target-pick");
+  fireEvent.click(code);
+  fireEvent.click(screen.getByTestId("run-scan"));
+  const card = await screen.findByTestId("fix-card");
+  expect(card).toHaveTextContent("git pull");
+  expect(card).toHaveTextContent("--build strix");
 });
