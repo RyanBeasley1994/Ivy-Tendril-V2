@@ -33,7 +33,7 @@ const ResultsTab: React.FC<{ status: SecurityStatus; api: SecurityApi; onChanged
           </button>
           {open === s.id && (
             <div className="mt-3">
-              <ScanPanel id={s.id} status={status} api={api} onStopped={onChanged} />
+              <ScanPanel id={s.id} status={status} api={api} onStopped={onChanged} bare />
             </div>
           )}
         </div>

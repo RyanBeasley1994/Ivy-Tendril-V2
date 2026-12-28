@@ -33,7 +33,8 @@ const reportTitle = (r: { name: string; text: string }) => /^#+\s+(.+)$/m.exec(r
 // The live scan (also the detail of a past one)
 // ---------------------------------------------------------------------------------------------
 
-export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: SecurityApi; onStopped: () => void }> = ({ id, status, api, onStopped }) => {
+/** `bare` drops the state chip and target names, for a list row that already shows them. */
+export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: SecurityApi; onStopped: () => void; bare?: boolean }> = ({ id, status, api, onStopped, bare }) => {
   const [detail, setDetail] = React.useState<ScanDetail | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const logRef = React.useRef<HTMLPreElement>(null);
@@ -86,9 +87,9 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
   return (
     <div className="space-y-3" data-testid="scan-panel">
       <div className="flex flex-wrap items-center gap-2">
-        <StateChip state={detail.state} issues={detail.status?.foundIssues} />
+        {!bare && <StateChip state={detail.state} issues={detail.status?.foundIssues} />}
         <span className="min-w-0 flex-1 truncate text-sm" title={targets.join(", ")}>
-          {targets.join(", ") || id}
+          {bare ? "" : targets.join(", ") || id}
         </span>
         <div className="flex gap-2">
           {active && (
