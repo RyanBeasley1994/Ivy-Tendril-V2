@@ -2,7 +2,7 @@ import { useManagedUpdate } from "./hooks/useManagedUpdate";
 import { installWakeWord } from "./state/wakeWord";
 import { isMissionPlan, useMilestonePlanIds, useMissionPlanIds } from "./state/missionPlans";
 import { PRODUCT_NAME } from "./branding";
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useShortcut } from "@ivy-interactive/components/tendril";
 import { uiStore, type UiState } from "./state/uiStore";
 import type { ChatMode } from "./state/appearance";
@@ -66,6 +66,9 @@ const NoProjectsDialog = React.lazy(() =>
 
 // Same reasoning, by module rather than the barrel: the two job sweeps are the only confirms the
 // shell itself owns, and both are rare. V1's copy (`JobsApp.DataTable.cs:319/335`) is the dialogs'.
+import { ConnectServerDialog } from "./views/dialogs/ConnectServerDialog";
+import { isTauri as runningInTauri } from "./utils/tauri";
+
 const StopQueuedJobsDialog = React.lazy(() =>
   import("@ivy-interactive/components/dialogs").then((m) => ({ default: m.StopQueuedJobsDialog })),
 );
@@ -238,6 +241,21 @@ export const App: React.FC = () => {
   const [addedProject, setAddedProject] = useState<string | undefined>(undefined);
   // The two bulk job sweeps. Confirmed because both kill work in flight.
   const [stopQueuedOpen, setStopQueuedOpen] = useState(false);
+  // No server for the desktop app: after a grace period (a brief reconnect is not this) walk the operator
+  // through connecting to one. "Not now" holds it off until the next launch.
+  const [connectOpen, setConnectOpen] = useState(false);
+  const connectDismissed = useRef(false);
+  const noServerTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (!runningInTauri()) return;
+    if (serviceState.status === "online") {
+      if (noServerTimer.current) clearTimeout(noServerTimer.current);
+      noServerTimer.current = null;
+      setConnectOpen(false);
+    } else if (!noServerTimer.current && !connectDismissed.current) {
+      noServerTimer.current = setTimeout(() => setConnectOpen(true), 10_000);
+    }
+  }, [serviceState.status]);
   const [stopAllOpen, setStopAllOpen] = useState(false);
   const [stopBusy, setStopBusy] = useState(false);
   const [stopError, setStopError] = useState<string | null>(null);
@@ -1575,6 +1593,16 @@ export const App: React.FC = () => {
       {/* The two job sweeps, with V1's copy verbatim (`JobsApp.DataTable`). Mounted only while open,
           so the dialog chunk is fetched at that moment. Both report how many they actually stopped:
           the count is re-snapshotted as jobs are cancelled, so it can differ from the label. */}
+      {connectOpen && (
+        <ConnectServerDialog
+          isOpen
+          onClose={() => {
+            connectDismissed.current = true;
+            setConnectOpen(false);
+          }}
+        />
+      )}
+
       {stopQueuedOpen && (
         <React.Suspense fallback={null}>
           <StopQueuedJobsDialog
