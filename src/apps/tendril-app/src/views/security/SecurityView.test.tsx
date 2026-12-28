@@ -1,0 +1,107 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vitest";
+import type { SecurityApi, SecurityStatus } from "../../api/securityApi";
+
+const open = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("../../utils/opener", () => ({ openUrl: open }));
+
+import { SecurityView } from "./SecurityView";
+
+const projects = [{ name: "Shop", repos: ["/workspace/shop"], verifications: [] }];
+
+const ready: SecurityStatus = {
+  enabled: true,
+  runnerUp: true,
+  version: "1.8.1",
+  viewer: "/?token=abc",
+  model: { route: "chatgpt", hasKey: false },
+  targets: [
+    { type: "code", value: "/workspace/shop", label: "Shop" },
+    { type: "url", value: "https://example.com" },
+  ],
+  scans: [],
+  firewall: { subnet: "172.31.77.0/24", command: "sudo sh -c 'iptables rule'", testCommand: "docker run --rm alpine" },
+};
+
+function makeApi(status: SecurityStatus): { [K in keyof SecurityApi]: ReturnType<typeof vi.fn> } {
+  return {
+    status: vi.fn(async () => status),
+    saveModel: vi.fn(async () => ({})),
+    chatgptLogin: vi.fn(async () => ({})),
+    saveTargets: vi.fn(async () => ({})),
+    startScan: vi.fn(async () => ({ id: "100-abc" })),
+    scan: vi.fn(async () => ({
+      id: "100-abc", state: "running", createdAt: 100, mode: "quick",
+      status: { web: true, budget: 5, startedAt: Math.floor(Date.now() / 1000) },
+      log: "scanning the target", reports: [{ name: "r1/report.md", text: "# SQL injection" }],
+    })),
+    stopScan: vi.fn(async () => ({})),
+  };
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  open.mockClear();
+});
+
+test("setup shows the firewall command and saves a custom model", async () => {
+  const api = makeApi({ ...ready, runnerUp: true, model: { route: null, hasKey: false } });
+  render(<SecurityView projects={projects} api={api as unknown as SecurityApi} />);
+  fireEvent.click(await screen.findByTestId("tab-setup"));
+  expect(await screen.findByTestId("firewall-command")).toHaveTextContent("iptables rule");
+
+  fireEvent.click(screen.getByTestId("route-custom"));
+  fireEvent.change(screen.getByTestId("model-name"), { target: { value: "my-model" } });
+  fireEvent.change(screen.getByTestId("model-key"), { target: { value: "sk-1" } });
+  fireEvent.change(screen.getByTestId("model-base"), { target: { value: "https://ai.example/v1" } });
+  fireEvent.click(screen.getByTestId("save-model"));
+  await waitFor(() =>
+    expect(api.saveModel).toHaveBeenCalledWith({ route: "custom", model: "my-model", baseUrl: "https://ai.example/v1", apiKey: "sk-1", chatCompletions: true }),
+  );
+  fireEvent.click(screen.getByTestId("firewall-done"));
+  expect(localStorage.getItem("security.firewallDone")).toBe("1");
+});
+
+test("a code scan runs without confirmation; a URL scan needs it, then shows the live panel and dashboard", async () => {
+  const api = makeApi(ready);
+  render(<SecurityView projects={projects} api={api as unknown as SecurityApi} />);
+  await screen.findByTestId("security-scan");
+  const [code, url] = await screen.findAllByTestId("target-pick");
+  const run = screen.getByTestId("run-scan");
+  expect(run).toBeDisabled();
+
+  fireEvent.click(url);
+  expect(run).toBeDisabled(); // a URL needs the owner confirmation
+  fireEvent.click(screen.getByTestId("owner-confirm").querySelector("input")!);
+  expect(run).toBeEnabled();
+  fireEvent.click(code);
+  fireEvent.click(run);
+
+  await waitFor(() => expect(api.startScan).toHaveBeenCalled());
+  expect(api.startScan.mock.calls[0][0]).toMatchObject({ mode: "quick", budget: 5, minutes: 60, confirmedOwner: true });
+  expect(api.startScan.mock.calls[0][0].targets).toHaveLength(2);
+
+  expect(await screen.findByTestId("scan-log")).toHaveTextContent("scanning the target");
+  expect(screen.getByTestId("scan-reports")).toHaveTextContent("SQL injection");
+  fireEvent.click(screen.getByTestId("open-dashboard"));
+  expect(open).toHaveBeenCalledWith("http://localhost:8089/?token=abc");
+  fireEvent.click(screen.getByTestId("stop-scan"));
+  await waitFor(() => expect(api.stopScan).toHaveBeenCalledWith("100-abc"));
+});
+
+test("a code-only scan needs no confirmation, and ⌘Enter runs it", async () => {
+  const api = makeApi(ready);
+  render(<SecurityView projects={projects} api={api as unknown as SecurityApi} />);
+  const [code] = await screen.findAllByTestId("target-pick");
+  fireEvent.click(code);
+  expect(screen.queryByTestId("owner-confirm")).toBeNull();
+  fireEvent.keyDown(window, { key: "Enter", metaKey: true });
+  await waitFor(() => expect(api.startScan).toHaveBeenCalledTimes(1));
+  expect(api.startScan.mock.calls[0][0].confirmedOwner).toBeUndefined();
+});
+
+test("a server without the scanner says how to set it up", async () => {
+  const api = makeApi({ enabled: false, error: "not set up" });
+  render(<SecurityView projects={projects} api={api as unknown as SecurityApi} />);
+  expect(await screen.findByTestId("setup-command")).toHaveTextContent("./scripts/configure.sh");
+});

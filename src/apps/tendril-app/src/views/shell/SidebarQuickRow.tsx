@@ -1,11 +1,11 @@
 import { supportApi } from "../../api/support";
 import React from "react";
-import { ChartBar, LifeBuoy, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { ChartBar, LifeBuoy, PanelLeftClose, PanelLeftOpen, ShieldAlert } from "lucide-react";
 import { cn } from "@ivy-interactive/components/ui";
 import { useShell } from "@ivy-interactive/components/tendril";
 
 /**
- * The sidebar's header: Support and Insights side by side with the fold button, in place of the brand
+ * The sidebar's header: Support, Insights and Security side by side with the fold button, in place of the brand
  * row. Support carries the operator's unread ticket count.
  *
  * Folded to the rail it is a column: an always-visible unfold button first, then the two as icons.
@@ -17,8 +17,9 @@ export const SidebarQuickRow: React.FC<{
   supportUnread: number;
   supportLabel: string;
   insightsLabel: string;
+  securityLabel?: string;
   onSelectNav: (navId: string) => void;
-}> = ({ activeNav, supportUnread, supportLabel, insightsLabel, onSelectNav }) => {
+}> = ({ activeNav, supportUnread, supportLabel, insightsLabel, securityLabel = "Security", onSelectNav }) => {
   const { collapsed, toggle } = useShell();
   // Dashboard and Insights are one page, under either address.
   const isActive = (id: string) => activeNav === id || (id === "insights" && activeNav === "dashboard");
@@ -77,6 +78,7 @@ export const SidebarQuickRow: React.FC<{
       {collapsed && fold}
       {button("support", supportLabel, <LifeBuoy className="size-3.5 shrink-0" aria-hidden="true" />, supportUnread)}
       {button("insights", insightsLabel, <ChartBar className="size-3.5 shrink-0" aria-hidden="true" />)}
+      {button("security", securityLabel, <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />)}
       {!collapsed && fold}
     </div>
   );

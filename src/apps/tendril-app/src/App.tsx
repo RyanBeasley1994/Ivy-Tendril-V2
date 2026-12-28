@@ -21,6 +21,7 @@ import { chatStore } from "./state/chatStore";
 import { requestManagerTab } from "./views/projects/managerChat";
 import { notificationsStore } from "./state/notificationsStore";
 import { serviceStore } from "./state/serviceStore";
+import { SecurityView } from "./views/security/SecurityView";
 import { bridge } from "./api/bridge";
 import { chatApi } from "./api/chatApi";
 import {
@@ -392,6 +393,18 @@ export const App: React.FC = () => {
       unsubService();
       clearInterval(versionInterval);
     };
+  }, []);
+
+  // ⌘⇧S opens the Security view from anywhere.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        uiStore.setActiveNav("security");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   // Subscribe to realtime daemon events
@@ -1289,6 +1302,9 @@ export const App: React.FC = () => {
             }}
           />
         );
+
+      case "security":
+        return <SecurityView projects={projects} />;
 
       case "support":
         return <SupportView projects={projects} initialTicket={uiState.pageArgs.ticket} />;

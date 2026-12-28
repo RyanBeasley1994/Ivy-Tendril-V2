@@ -16,7 +16,7 @@ export interface ScanSummary {
   createdAt: number;
   targets?: SecurityTarget[];
   mode?: ScanMode;
-  status?: { error?: string | null; foundIssues?: boolean; web?: boolean; budget?: number; minutes?: number } | null;
+  status?: { error?: string | null; foundIssues?: boolean; web?: boolean; budget?: number; minutes?: number; startedAt?: number } | null;
 }
 
 export interface ScanDetail extends ScanSummary {
@@ -31,6 +31,8 @@ export interface SecurityStatus {
   runnerUp?: boolean;
   version?: string | null;
   auth?: string | null;
+  /** Path and query of Strix's live dashboard link (its token), once the dashboard is running. */
+  viewer?: string | null;
   model?: {
     route?: ModelRoute | null;
     model?: string | null;
