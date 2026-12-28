@@ -37,6 +37,31 @@ impl TendrilClient {
         Ok(resp.json().await?)
     }
 
+    /// A call to the Security view's routes (`/api/security/*`): the scanner's status, model, targets and scans.
+    /// One entry point rather than a command per route; the path is held to that prefix so this cannot be
+    /// used to reach anything else on the daemon.
+    pub async fn security_request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, BridgeError> {
+        let method = match method {
+            "GET" => reqwest::Method::GET,
+            "POST" => reqwest::Method::POST,
+            "PUT" => reqwest::Method::PUT,
+            _ => return Err(BridgeError::new("SECURITY_BAD_REQUEST", "Unsupported method")),
+        };
+        let clean = path.strip_prefix("/api/security/").map(|rest| !rest.is_empty() && rest.split('/').all(|part| {
+            !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        }));
+        if clean != Some(true) {
+            return Err(BridgeError::new("SECURITY_BAD_REQUEST", "Not a security path"));
+        }
+        self.project_assets_request(method, path, body, "SECURITY_FAILED", "reach the security scanner", Some(std::time::Duration::from_secs(30)))
+            .await
+    }
+
     /// The public API's keys (never their secrets).
     pub async fn list_api_keys(&self) -> Result<serde_json::Value, BridgeError> {
         self.project_assets_request(reqwest::Method::GET, "/api/api-keys", None, "API_KEYS_FAILED", "list the API keys", None)

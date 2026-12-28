@@ -327,6 +327,7 @@ pub fn run() {
             cmd_create_ssh_key,
             cmd_revoke_ssh_key,
             cmd_start_manager_task,
+            cmd_security_request,
             cmd_settle_manager_task,
             cmd_set_project_engine,
             cmd_project_docker,

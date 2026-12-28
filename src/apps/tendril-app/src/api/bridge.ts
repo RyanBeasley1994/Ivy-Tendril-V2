@@ -1383,6 +1383,16 @@ export const tauriClient = {
     );
   },
 
+  /** A call to the Security view's routes (`/api/security/*`). */
+  async securityRequest<T>(this: void, method: "GET" | "POST" | "PUT", path: string, body?: unknown): Promise<T> {
+    return invokeOrFetch<T>(
+      "cmd_security_request",
+      { method, path, body: body ?? null },
+      path,
+      { method, body: body === undefined ? undefined : JSON.stringify(body) },
+    );
+  },
+
   /** Settles a finished task: removes its worktree and takes it off the list. */
   async settleManagerTask(this: void, projectName: string, id: string): Promise<void> {
     await invokeOrFetch<unknown>(

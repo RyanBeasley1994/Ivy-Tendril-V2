@@ -1,0 +1,475 @@
+//! `/api/security/*`: the Security view's backend for the Strix scanner that coding-env runs in a container
+//! of its own. Only enabled when `TENDRIL_STRIX_DATA` names the volume shared with that container.
+//!
+//! Nothing here talks to Docker or to Strix. Tendril writes small files (the model settings, queued
+//! scans, a stop marker) and reads the files the runner writes back (heartbeat, status, log, reports).
+//! The runner validates every scan again, strictly, so a bad request cannot reach Strix: code targets
+//! must sit inside the repos folder, URLs need the owner confirmation, spend and time are capped.
+//! See `strix/runner.py` in coding-env.
+//!
+//! The model's API key is written to `config.json` (owner-only) and never returned: reads say only
+//! whether one is set.
+
+use crate::state::AppState;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::Arc;
+
+/// The strix-web network's subnet (fixed in coding-env's docker-compose.yml so a firewall rule can name it).
+const WEB_SUBNET: &str = "172.31.77.0/24";
+/// A runner heartbeat older than this means the container is not running.
+const HEARTBEAT_FRESH_SECS: u64 = 30;
+const MAX_TARGETS: usize = 50;
+
+/// The one-time rule for the server host: keeps URL-scan sandboxes to the public internet. It drops the
+/// strix-web subnet's traffic to private, link-local, tailnet and loopback ranges, then allows the subnet's
+/// own traffic (the sandbox and the Strix container talk over it). Idempotent; rules last until the host's
+/// firewall is reset, so the Security view offers to re-check after a reboot.
+pub fn firewall_command() -> String {
+    format!(
+        "sudo sh -c 'for d in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 127.0.0.0/8; do \
+iptables -C DOCKER-USER -s {WEB_SUBNET} -d $d -j DROP 2>/dev/null || iptables -I DOCKER-USER -s {WEB_SUBNET} -d $d -j DROP; done; \
+iptables -C DOCKER-USER -s {WEB_SUBNET} -d {WEB_SUBNET} -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -s {WEB_SUBNET} -d {WEB_SUBNET} -j ACCEPT'"
+    )
+}
+
+/// Run on the server host to confirm the rule works: a throwaway container on the web network tries to
+/// reach the host's own address. "blocked" is the good answer.
+pub fn firewall_test_command() -> String {
+    "docker run --rm --network coding-env_strix-web alpine sh -c \"nc -zw3 $(hostname -I | awk '{print $1}') 22 && echo REACHABLE || echo blocked\"".to_string()
+}
+
+fn data_dir() -> Option<PathBuf> {
+    std::env::var("TENDRIL_STRIX_DATA").ok().filter(|p| !p.trim().is_empty()).map(PathBuf::from)
+}
+
+fn read_json(path: &FsPath) -> Option<Value> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+fn write_json_atomic(path: &FsPath, value: &Value, private: bool) -> Result<(), String> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec(value).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn mtime_secs(path: &FsPath) -> u64 {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// A scan id is a folder name: letters, digits and dashes only, so it can never leave the data folder.
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+// ---------------------------------------------------------------------------------------------
+// Model settings
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelBody {
+    pub route: String,
+    pub model: Option<String>,
+    pub base_url: Option<String>,
+    pub api_key: Option<String>,
+    pub chat_completions: Option<bool>,
+}
+
+pub fn save_model(dir: &FsPath, body: &ModelBody) -> Result<(), String> {
+    let path = dir.join("config.json");
+    let existing = read_json(&path).unwrap_or_else(|| json!({}));
+    let mut config = json!({ "route": body.route });
+    match body.route.as_str() {
+        "chatgpt" => {
+            if let Some(model) = body.model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+                config["model"] = json!(model);
+            }
+        }
+        "anthropic" | "custom" => {
+            let model = body.model.as_deref().map(str::trim).filter(|m| !m.is_empty()).ok_or("Enter the model name")?;
+            config["model"] = json!(model);
+            // Blank means keep the key already saved, so editing the model does not need it re-typed.
+            let key = body.api_key.as_deref().map(str::trim).filter(|k| !k.is_empty()).map(str::to_string)
+                .or_else(|| existing.get("apiKey").and_then(Value::as_str).map(str::to_string))
+                .ok_or("Paste the API key")?;
+            config["apiKey"] = json!(key);
+            if body.route == "custom" {
+                let base = body.base_url.as_deref().map(str::trim).filter(|b| !b.is_empty()).ok_or("Enter the API base URL")?;
+                if !(base.starts_with("https://") || base.starts_with("http://")) {
+                    return Err("The base URL must start with https:// or http://".to_string());
+                }
+                config["baseUrl"] = json!(base);
+                config["chatCompletions"] = json!(body.chat_completions.unwrap_or(true));
+            }
+        }
+        _ => return Err("Choose ChatGPT subscription, Anthropic or a custom API".to_string()),
+    }
+    write_json_atomic(&path, &config, true)
+}
+
+/// The saved model settings with the key replaced by `hasKey`.
+pub fn model_view(dir: &FsPath) -> Value {
+    let config = read_json(&dir.join("config.json")).unwrap_or_else(|| json!({}));
+    json!({
+        "route": config.get("route"),
+        "model": config.get("model"),
+        "baseUrl": config.get("baseUrl"),
+        "chatCompletions": config.get("chatCompletions"),
+        "hasKey": config.get("apiKey").and_then(Value::as_str).is_some_and(|k| !k.is_empty()),
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Targets and scans
+// ---------------------------------------------------------------------------------------------
+
+pub fn save_targets(dir: &FsPath, targets: &Value) -> Result<(), String> {
+    let list = targets.as_array().ok_or("targets must be a list")?;
+    if list.len() > MAX_TARGETS {
+        return Err(format!("At most {MAX_TARGETS} targets"));
+    }
+    let mut clean = Vec::new();
+    for target in list {
+        let kind = target.get("type").and_then(Value::as_str).unwrap_or("");
+        let value = target.get("value").and_then(Value::as_str).unwrap_or("").trim();
+        if !matches!(kind, "code" | "url") || value.is_empty() || value.len() > 500 {
+            return Err("Each target needs a type (code or url) and a value".to_string());
+        }
+        let label = target.get("label").and_then(Value::as_str).unwrap_or("").trim();
+        clean.push(json!({ "type": kind, "value": value, "label": label.chars().take(80).collect::<String>() }));
+    }
+    write_json_atomic(&dir.join("targets.json"), &Value::Array(clean), false)
+}
+
+pub fn create_scan(dir: &FsPath, body: &Value) -> Result<String, String> {
+    let targets = body.get("targets").and_then(Value::as_array).filter(|t| !t.is_empty()).ok_or("Choose at least one target")?;
+    for target in targets {
+        let kind = target.get("type").and_then(Value::as_str).unwrap_or("");
+        if !matches!(kind, "code" | "url") || target.get("value").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
+            return Err("Each target needs a type (code or url) and a value".to_string());
+        }
+    }
+    let config = read_json(&dir.join("config.json")).ok_or("Choose a model first")?;
+    if config.get("route").and_then(Value::as_str).is_none() {
+        return Err("Choose a model first".to_string());
+    }
+    let id = format!("{}-{}", now_secs(), &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    let mut job = json!({ "targets": targets });
+    for key in ["mode", "budget", "minutes", "instruction", "confirmedOwner"] {
+        if let Some(v) = body.get(key) {
+            job[key] = v.clone();
+        }
+    }
+    std::fs::create_dir_all(dir.join("jobs")).map_err(|e| e.to_string())?;
+    write_json_atomic(&dir.join("jobs").join(format!("{id}.json")), &job, false)?;
+    Ok(id)
+}
+
+fn job_for(dir: &FsPath, id: &str) -> Option<Value> {
+    read_json(&dir.join("jobs").join(format!("{id}.json"))).or_else(|| read_json(&dir.join("jobs").join(format!("{id}.json.done"))))
+}
+
+fn scan_entry(dir: &FsPath, id: &str) -> Value {
+    let status = read_json(&dir.join("runs").join(id).join("status.json"));
+    let job = job_for(dir, id).unwrap_or_else(|| json!({}));
+    let created = id.split('-').next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    json!({
+        "id": id,
+        "state": status.as_ref().and_then(|s| s.get("state")).and_then(Value::as_str).unwrap_or("queued"),
+        "createdAt": created,
+        "targets": job.get("targets"),
+        "mode": job.get("mode"),
+        "status": status,
+    })
+}
+
+pub fn list_scans(dir: &FsPath) -> Vec<Value> {
+    let mut ids = std::collections::BTreeSet::new();
+    for sub in ["jobs", "runs"] {
+        if let Ok(entries) = std::fs::read_dir(dir.join(sub)) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let id = name.strip_suffix(".json.done").or_else(|| name.strip_suffix(".json")).unwrap_or(&name).to_string();
+                if valid_id(&id) && !name.ends_with(".cancel") && !name.ends_with(".tmp") {
+                    ids.insert(id);
+                }
+            }
+        }
+    }
+    let mut scans: Vec<Value> = ids.iter().map(|id| scan_entry(dir, id)).collect();
+    scans.sort_by(|a, b| b["createdAt"].as_u64().cmp(&a["createdAt"].as_u64()));
+    scans.truncate(30);
+    scans
+}
+
+fn tail(text: &str, max: usize) -> String {
+    let skip = text.chars().count().saturating_sub(max);
+    text.chars().skip(skip).collect()
+}
+
+/// Markdown reports Strix wrote under the run's own folder, newest first, each capped in size.
+fn reports(run_dir: &FsPath) -> Vec<Value> {
+    let mut found = Vec::new();
+    let mut stack = vec![run_dir.join("strix_runs")];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "md") {
+                if let Ok(text) = std::fs::read_to_string(&path) {
+                    let name = path.strip_prefix(run_dir).unwrap_or(&path).display().to_string();
+                    found.push((mtime_secs(&path), json!({ "name": name, "text": tail(&text, 60_000) })));
+                }
+            }
+        }
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.into_iter().take(40).map(|(_, v)| v).collect()
+}
+
+pub fn scan_detail(dir: &FsPath, id: &str) -> Option<Value> {
+    if !valid_id(id) || (job_for(dir, id).is_none() && !dir.join("runs").join(id).is_dir()) {
+        return None;
+    }
+    let run_dir = dir.join("runs").join(id);
+    let log = std::fs::read(run_dir.join("log.txt")).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default();
+    let mut entry = scan_entry(dir, id);
+    entry["log"] = json!(tail(&log, 8000));
+    entry["reports"] = json!(reports(&run_dir));
+    Some(entry)
+}
+
+/// Asks the runner to stop a running scan, or cancels one that has not started.
+pub fn stop_scan(dir: &FsPath, id: &str) -> Result<(), String> {
+    if !valid_id(id) {
+        return Err("no such scan".to_string());
+    }
+    let run_dir = dir.join("runs").join(id);
+    if run_dir.join("status.json").exists() {
+        std::fs::write(dir.join("jobs").join(format!("{id}.cancel")), b"stop").map_err(|e| e.to_string())
+    } else if dir.join("jobs").join(format!("{id}.json")).exists() {
+        std::fs::create_dir_all(&run_dir).map_err(|e| e.to_string())?;
+        write_json_atomic(&run_dir.join("status.json"), &json!({ "state": "stopped", "error": "cancelled before it started" }), false)
+    } else {
+        Err("no such scan".to_string())
+    }
+}
+
+pub fn status_view(dir: &FsPath) -> Value {
+    let runner = read_json(&dir.join("runner.json"));
+    let up = runner
+        .as_ref()
+        .and_then(|r| r.get("at"))
+        .and_then(Value::as_u64)
+        .is_some_and(|at| now_secs().saturating_sub(at) <= HEARTBEAT_FRESH_SECS);
+    json!({
+        "enabled": true,
+        "runnerUp": up,
+        "version": runner.as_ref().and_then(|r| r.get("version")),
+        "auth": runner.as_ref().and_then(|r| r.get("auth")),
+        "model": model_view(dir),
+        "login": read_json(&dir.join("login.json")),
+        "targets": read_json(&dir.join("targets.json")).unwrap_or_else(|| json!([])),
+        "scans": list_scans(dir),
+        "firewall": { "subnet": WEB_SUBNET, "command": firewall_command(), "testCommand": firewall_test_command() },
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Handlers
+// ---------------------------------------------------------------------------------------------
+
+fn unavailable() -> Response {
+    (StatusCode::OK, Json(json!({ "enabled": false, "error": "The Strix scanner is not set up on this server" }))).into_response()
+}
+
+fn bad(message: impl ToString) -> Response {
+    (StatusCode::BAD_REQUEST, Json(json!({ "error": message.to_string() }))).into_response()
+}
+
+pub async fn status_handler(State(_state): State<Arc<AppState>>) -> Response {
+    match data_dir() {
+        Some(dir) => Json(status_view(&dir)).into_response(),
+        None => unavailable(),
+    }
+}
+
+pub async fn model_handler(State(_state): State<Arc<AppState>>, Json(body): Json<ModelBody>) -> Response {
+    let Some(dir) = data_dir() else { return unavailable() };
+    match save_model(&dir, &body) {
+        Ok(()) => Json(model_view(&dir)).into_response(),
+        Err(e) => bad(e),
+    }
+}
+
+pub async fn login_handler(State(_state): State<Arc<AppState>>) -> Response {
+    let Some(dir) = data_dir() else { return unavailable() };
+    match std::fs::write(dir.join("login.request"), b"chatgpt") {
+        Ok(()) => (StatusCode::ACCEPTED, Json(json!({ "started": true }))).into_response(),
+        Err(e) => bad(e),
+    }
+}
+
+pub async fn targets_handler(State(_state): State<Arc<AppState>>, Json(body): Json<Value>) -> Response {
+    let Some(dir) = data_dir() else { return unavailable() };
+    match save_targets(&dir, body.get("targets").unwrap_or(&Value::Null)) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => bad(e),
+    }
+}
+
+pub async fn create_scan_handler(State(_state): State<Arc<AppState>>, Json(body): Json<Value>) -> Response {
+    let Some(dir) = data_dir() else { return unavailable() };
+    match create_scan(&dir, &body) {
+        Ok(id) => (StatusCode::CREATED, Json(json!({ "id": id }))).into_response(),
+        Err(e) => bad(e),
+    }
+}
+
+pub async fn list_scans_handler(State(_state): State<Arc<AppState>>) -> Response {
+    let Some(dir) = data_dir() else { return unavailable() };
+    Json(json!({ "scans": list_scans(&dir) })).into_response()
+}
+
+pub async fn scan_handler(State(_state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+    let Some(dir) = data_dir() else { return unavailable() };
+    match scan_detail(&dir, &id) {
+        Some(detail) => Json(detail).into_response(),
+        None => (StatusCode::NOT_FOUND, Json(json!({ "error": "no such scan" }))).into_response(),
+    }
+}
+
+pub async fn stop_scan_handler(State(_state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+    let Some(dir) = data_dir() else { return unavailable() };
+    match stop_scan(&dir, &id) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => (StatusCode::NOT_FOUND, Json(json!({ "error": e }))).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir() -> tempfile::TempDir {
+        tempfile::tempdir().unwrap()
+    }
+
+    fn body(route: &str, model: Option<&str>, base: Option<&str>, key: Option<&str>) -> ModelBody {
+        ModelBody {
+            route: route.into(),
+            model: model.map(Into::into),
+            base_url: base.map(Into::into),
+            api_key: key.map(Into::into),
+            chat_completions: None,
+        }
+    }
+
+    #[test]
+    fn the_api_key_is_saved_but_never_returned_and_survives_a_model_edit() {
+        let d = dir();
+        save_model(d.path(), &body("custom", Some("m1"), Some("https://ai.example/v1"), Some("sk-secret"))).unwrap();
+        let view = model_view(d.path()).to_string();
+        assert!(!view.contains("sk-secret") && view.contains("\"hasKey\":true"), "{view}");
+        // Editing the model with the key left blank keeps the saved key.
+        save_model(d.path(), &body("custom", Some("m2"), Some("https://ai.example/v1"), None)).unwrap();
+        let config = read_json(&d.path().join("config.json")).unwrap();
+        assert_eq!((config["model"].as_str(), config["apiKey"].as_str()), (Some("m2"), Some("sk-secret")));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(d.path().join("config.json")).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn incomplete_models_are_refused() {
+        let d = dir();
+        assert!(save_model(d.path(), &body("anthropic", Some("m"), None, None)).is_err());
+        assert!(save_model(d.path(), &body("custom", Some("m"), None, Some("k"))).is_err());
+        assert!(save_model(d.path(), &body("custom", Some("m"), Some("ftp://x"), Some("k"))).is_err());
+        assert!(save_model(d.path(), &body("nonsense", None, None, None)).is_err());
+        assert!(save_model(d.path(), &body("chatgpt", None, None, None)).is_ok());
+    }
+
+    #[test]
+    fn a_scan_needs_a_model_and_targets_and_lands_as_a_queued_job() {
+        let d = dir();
+        let scan = json!({ "targets": [{ "type": "code", "value": "/workspace/app" }], "mode": "quick", "budget": 3 });
+        assert!(create_scan(d.path(), &scan).unwrap_err().contains("model"));
+        save_model(d.path(), &body("chatgpt", None, None, None)).unwrap();
+        assert!(create_scan(d.path(), &json!({ "targets": [] })).is_err());
+        assert!(create_scan(d.path(), &json!({ "targets": [{ "type": "shell", "value": "x" }] })).is_err());
+        let id = create_scan(d.path(), &scan).unwrap();
+        assert!(valid_id(&id));
+        let listed = list_scans(d.path());
+        assert_eq!((listed.len(), listed[0]["state"].as_str()), (1, Some("queued")));
+        assert_eq!(listed[0]["mode"], "quick");
+        // Cancelling before the runner picks it up marks it stopped and the runner will skip it.
+        stop_scan(d.path(), &id).unwrap();
+        assert_eq!(list_scans(d.path())[0]["state"], "stopped");
+    }
+
+    #[test]
+    fn scan_ids_cannot_escape_the_data_folder() {
+        let d = dir();
+        for bad in ["../etc", "a/b", "", "a b", "..", "x.json"] {
+            assert!(!valid_id(bad), "{bad}");
+            assert!(scan_detail(d.path(), bad).is_none());
+            assert!(stop_scan(d.path(), bad).is_err());
+        }
+    }
+
+    #[test]
+    fn detail_reads_log_and_reports_and_status_reports_the_runner() {
+        let d = dir();
+        let run = d.path().join("runs").join("100-abc");
+        std::fs::create_dir_all(run.join("strix_runs").join("r1")).unwrap();
+        std::fs::write(run.join("status.json"), r#"{"state":"done","foundIssues":true}"#).unwrap();
+        std::fs::write(run.join("log.txt"), "scanning\nfound 1 issue").unwrap();
+        std::fs::write(run.join("strix_runs").join("r1").join("report.md"), "# SQL injection").unwrap();
+        let detail = scan_detail(d.path(), "100-abc").unwrap();
+        assert_eq!(detail["state"], "done");
+        assert!(detail["log"].as_str().unwrap().contains("found 1 issue"));
+        assert_eq!(detail["reports"][0]["text"], "# SQL injection");
+
+        assert_eq!(status_view(d.path())["runnerUp"], false);
+        write_json_atomic(&d.path().join("runner.json"), &json!({ "ready": true, "at": now_secs(), "version": "1.8.1" }), false).unwrap();
+        let status = status_view(d.path());
+        assert_eq!((status["runnerUp"].clone(), status["version"].clone()), (json!(true), json!("1.8.1")));
+        assert!(status["firewall"]["command"].as_str().unwrap().contains("172.31.77.0/24"));
+    }
+
+    #[test]
+    fn targets_are_validated_and_saved() {
+        let d = dir();
+        save_targets(d.path(), &json!([{ "type": "url", "value": "https://example.com", "label": "Site" }])).unwrap();
+        assert_eq!(status_view(d.path())["targets"][0]["label"], "Site");
+        assert!(save_targets(d.path(), &json!([{ "type": "x", "value": "y" }])).is_err());
+        assert!(save_targets(d.path(), &json!("nope")).is_err());
+    }
+}

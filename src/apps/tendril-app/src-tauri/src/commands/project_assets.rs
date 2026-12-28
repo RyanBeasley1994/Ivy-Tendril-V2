@@ -48,6 +48,11 @@ pub async fn cmd_start_manager_task(project_name: String, prompt: String, agent:
 }
 
 #[tauri::command]
+pub async fn cmd_security_request(method: String, path: String, body: Option<serde_json::Value>) -> Result<serde_json::Value, BridgeError> {
+    get_client_from_master()?.security_request(&method, &path, body).await
+}
+
+#[tauri::command]
 pub async fn cmd_settle_manager_task(project_name: String, id: String) -> Result<serde_json::Value, BridgeError> {
     get_client_from_master()?.settle_manager_task(&project_name, &id).await
 }
