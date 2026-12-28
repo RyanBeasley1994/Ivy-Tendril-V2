@@ -91,11 +91,6 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
           {targets.join(", ") || id}
         </span>
         <div className="flex gap-2">
-          {dashboard && (
-            <Button type="button" size="sm" variant="outline" onClick={() => void openUrl(dashboard)} data-testid="open-dashboard">
-              <ExternalLink className="size-3.5" aria-hidden /> Live dashboard
-            </Button>
-          )}
           {active && (
             <Button type="button" size="sm" variant="outline" onClick={() => void stop()} data-testid="stop-scan">
               <Square className="size-3.5" aria-hidden /> Stop
@@ -117,6 +112,27 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
         </div>
       )}
 
+      {active && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-primary/30 bg-primary/5 p-3.5" data-testid="dashboard-card">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium">Watch it work</p>
+            <p className="text-xs text-muted-foreground">
+              {dashboard
+                ? "Strix's live dashboard shows the agent team, what each agent is doing right now, and each finding as it is confirmed."
+                : "The live dashboard opens once Strix has started its agents, usually within a minute of the scan starting. This button turns on by itself."}
+            </p>
+          </div>
+          <Button type="button" size="sm" disabled={!dashboard} onClick={() => dashboard && void openUrl(dashboard)} data-testid="open-dashboard">
+            {dashboard ? <ExternalLink className="size-3.5" aria-hidden /> : <Spinner size="sm" aria-hidden />} Open live dashboard
+          </Button>
+        </div>
+      )}
+      {!active && dashboard && (
+        <Button type="button" size="sm" variant="outline" onClick={() => void openUrl(dashboard)} data-testid="open-dashboard">
+          <ExternalLink className="size-3.5" aria-hidden /> Open dashboard
+        </Button>
+      )}
+
       {detail.status?.error && !fix && <p className="text-xs text-destructive">{detail.status.error}</p>}
       {fix && <FixCard fix={fix} />}
 
@@ -131,6 +147,7 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
         </pre>
       </details>
 
+      {active && detail.reports.length === 0 && <p className="text-xs text-muted-foreground">No findings yet. They appear here as Strix confirms them.</p>}
       {detail.reports.length > 0 && (
         <div className="space-y-2" data-testid="scan-reports">
           <p className="flex items-center gap-1.5 text-sm font-medium">
