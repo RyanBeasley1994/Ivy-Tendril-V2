@@ -70,16 +70,31 @@ export const SidebarQuickRow: React.FC<{
     </button>
   );
 
+  const supportBtn = button("support", supportLabel, <LifeBuoy className="size-3.5 shrink-0" aria-hidden="true" />, supportUnread);
+  const insightsBtn = button("insights", insightsLabel, <ChartBar className="size-3.5 shrink-0" aria-hidden="true" />);
+  const securityBtn = button("security", securityLabel, <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />);
+
+  if (collapsed) {
+    return (
+      <div className="tcc-quick-row flex shrink-0 flex-col items-center gap-1.5" data-testid="sidebar-quick-row">
+        {fold}
+        {supportBtn}
+        {insightsBtn}
+        {securityBtn}
+      </div>
+    );
+  }
+
+  // Open: the fold button sits alone at the top right, out of the way; Support and Security share a row,
+  // Insights has its own.
   return (
-    <div
-      className={cn("tcc-quick-row flex shrink-0 gap-1.5", collapsed ? "flex-col items-center" : "items-center")}
-      data-testid="sidebar-quick-row"
-    >
-      {collapsed && fold}
-      {button("support", supportLabel, <LifeBuoy className="size-3.5 shrink-0" aria-hidden="true" />, supportUnread)}
-      {button("insights", insightsLabel, <ChartBar className="size-3.5 shrink-0" aria-hidden="true" />)}
-      {button("security", securityLabel, <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />)}
-      {!collapsed && fold}
+    <div className="tcc-quick-row flex shrink-0 flex-col gap-1.5" data-testid="sidebar-quick-row">
+      <div className="flex justify-end">{fold}</div>
+      <div className="flex items-center gap-1.5">
+        {supportBtn}
+        {securityBtn}
+      </div>
+      <div className="flex items-center gap-1.5">{insightsBtn}</div>
     </div>
   );
 };
