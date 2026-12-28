@@ -49,7 +49,6 @@ import { HarnessVisibilitySection } from "./settings/HarnessVisibilitySection";
 import { SidebarUsageSection } from "./settings/SidebarUsageSection";
 import { GitBranchSection } from "./settings/GitBranchSection";
 import { LevelsSection } from "./settings/LevelsSection";
-import { SecurityTunnelingSection } from "./settings/SecurityTunnelingSection";
 import { UpdatesSection } from "./settings/UpdatesSection";
 import { RemoteServerSection } from "./settings/RemoteServerSection";
 import { PhoneNotificationsSection } from "./settings/PhoneNotificationsSection";
@@ -980,10 +979,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {on(SettingsTag.Notifications) && <PhoneNotificationsSection />}
 
               {securitySelected && !isEditingConfig && !isAddingProject && (
-                <>
-                  <RemoteServerSection />
-                  <SecurityTunnelingSection />
-                </>
+                <RemoteServerSection />
               )}
 
               {on(SettingsTag.Updates) && <UpdatesSection />}
