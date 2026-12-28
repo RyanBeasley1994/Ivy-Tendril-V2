@@ -241,13 +241,13 @@ pub async fn discover_daemon_status() -> DaemonStatusResponse {
                 DaemonConnectionState::Connected,
                 Some(api),
                 caps,
-                format!("Connected to remote server {}", remote.host),
+                format!("Connected to {} over SSH", crate::service::remote::label().unwrap_or_default()),
             ),
             Err(state) => (
                 state,
                 None,
                 Vec::new(),
-                format!("Remote server {} is not reachable", remote.host),
+                format!("{} is not reachable over SSH", crate::service::remote::label().unwrap_or_default()),
             ),
         };
         return DaemonStatusResponse {

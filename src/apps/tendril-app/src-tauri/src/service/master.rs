@@ -131,7 +131,7 @@ impl MasterDiscovery {
                     "Connected (Remote)",
                     Some(api),
                     caps,
-                    format!("Connected to remote server {}", remote.host),
+                    format!("Connected to {} over SSH", crate::service::remote::label().unwrap_or_default()),
                 ),
                 Err(DaemonConnectionState::Unauthenticated) => (
                     "Unauthenticated",
@@ -140,14 +140,14 @@ impl MasterDiscovery {
                     Vec::new(),
                     crate::service::remote::status()
                         .error
-                        .unwrap_or_else(|| "The remote server refused the login".to_string()),
+                        .unwrap_or_else(|| "The remote server refused the connection".to_string()),
                 ),
                 Err(_) => (
                     "Disconnected",
                     "Disconnected",
                     None,
                     Vec::new(),
-                    format!("Remote server {} is not reachable", remote.host),
+                    format!("{} is not reachable over SSH", crate::service::remote::label().unwrap_or_default()),
                 ),
             };
             return ServiceInfoDto {

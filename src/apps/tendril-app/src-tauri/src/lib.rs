@@ -224,7 +224,8 @@ pub fn run() {
             cmd_get_promptware_program,
             cmd_list_directories,
             cmd_get_remote_connection,
-            cmd_connect_remote,
+            cmd_connect_ssh,
+            cmd_save_ssh_key,
             cmd_disconnect_remote,
             cmd_get_onboarding_status,
             cmd_complete_onboarding,
@@ -387,6 +388,12 @@ pub fn run() {
             cmd_set_password,
             cmd_clear_password,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, event| {
+            // End the SSH tunnel to a remote server with the app, so no forward is left behind.
+            if let tauri::RunEvent::Exit = event {
+                service::remote::shutdown();
+            }
+        });
 }

@@ -93,7 +93,7 @@ pub async fn cmd_list_machines() -> Result<Vec<MachineDto>, BridgeError> {
     Ok(vec![
         MachineDto {
             id: "remote".into(),
-            host: remote.host,
+            host: crate::service::remote::label().unwrap_or(remote.host),
             available: status.authenticated,
         },
         MachineDto {

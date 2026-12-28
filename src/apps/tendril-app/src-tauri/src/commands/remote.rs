@@ -2,42 +2,43 @@
 
 use crate::daemon::resolve_tendril_home;
 use crate::error::BridgeError;
-use crate::service::remote::{self, RemoteStatusDto, SavedConnection};
+use crate::service::remote::{self, RemoteStatusDto, SshConnection};
 
-/// Which server the app is using. Carries the address and username, never the password or token.
+/// Which server the app is using. Carries the SSH target, never the key or the secret.
 #[tauri::command]
 pub async fn cmd_get_remote_connection() -> Result<RemoteStatusDto, BridgeError> {
     Ok(remote::status())
 }
 
-/// Logs in to the server at `url`; on success saves the connection and restarts the app onto it.
+/// Signs in over SSH with the key; on success saves the connection and restarts the app onto it.
 ///
-/// The login happens before anything is saved, so a wrong password or an unreachable address is
-/// reported here and leaves the current connection untouched.
+/// The sign-in happens before anything is saved, so a key the server does not accept or an unreachable
+/// address is reported here and leaves the current connection untouched.
 #[tauri::command]
-pub async fn cmd_connect_remote(
+pub async fn cmd_connect_ssh(
     app: tauri::AppHandle,
-    url: String,
-    username: Option<String>,
-    password: String,
+    host: String,
+    user: String,
+    port: Option<u16>,
+    key_path: String,
+    cloudflare: bool,
 ) -> Result<(), BridgeError> {
-    let origin =
-        remote::parse_origin(&url).map_err(|e| BridgeError::new("INVALID_REMOTE_URL", e))?;
-    let username = username.unwrap_or_default().trim().to_string();
-    remote::login(&origin, &username, &password)
+    let saved = remote::validate(&SshConnection { host, user, port: port.unwrap_or(22), key_path, cloudflare })
+        .map_err(|e| BridgeError::new("INVALID_SSH_CONNECTION", e))?;
+    let home = resolve_tendril_home();
+    remote::fetch_master(&saved, &home)
         .await
-        .map_err(|e| BridgeError::new("REMOTE_LOGIN_FAILED", e))?;
-    remote::save(
-        &resolve_tendril_home(),
-        &SavedConnection {
-            url: origin.base_url(),
-            username,
-            password,
-        },
-    )
-    .map_err(|e| BridgeError::new("REMOTE_SAVE_FAILED", e))?;
+        .map_err(|e| BridgeError::new("SSH_CONNECT_FAILED", e))?;
+    remote::save(&home, &saved).map_err(|e| BridgeError::new("REMOTE_SAVE_FAILED", e))?;
     restart_soon(app);
     Ok(())
+}
+
+/// Saves a private key made in the app to `~/.ssh/forge_<name>` and answers with where it went.
+// No `tracing` line: the argument is the private key.
+#[tauri::command]
+pub async fn cmd_save_ssh_key(name: String, private_key: String) -> Result<String, BridgeError> {
+    remote::save_private_key(&name, &private_key).map_err(|e| BridgeError::new("SSH_KEY_SAVE_FAILED", e))
 }
 
 /// Forgets the saved server and restarts the app back onto the local one.
