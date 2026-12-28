@@ -36,6 +36,7 @@ import { ChatView } from "../ChatView";
 import {
   isManagerNote,
   MANAGER_COMMANDS,
+  MANAGER_MENTIONS,
   MANAGER_PROMPTS,
   rememberedTab,
   requestManagerTab,
@@ -227,7 +228,7 @@ export const ProjectView: React.FC<Props> = ({ project, jobs, onBack, onOpenMiss
           style={{ "--chat-width": width+"%" } as React.CSSProperties}
           aria-label="Manager chat"
         >
-          <ManagerChat key={project.name} project={project} onOpenPlan={onOpenPlan} draft={draft}
+          <ManagerChat key={project.name} project={project} onOpenPlan={onOpenPlan} draft={draft} tasks={managerTasks} onWorker={onOpenChat}
             activity={<ManagerMap project={project.name} status={status} tasks={managerTasks}
               onMission={openRun} onJob={onOpenJob} onWorker={onOpenChat} />} />
         </section>
@@ -869,7 +870,9 @@ export const ManagerChat: React.FC<{
   project: ProjectSummary;
   onOpenPlan: (planId: string) => void;
   draft?: { text: string; token: number };
-}> = ({ project, onOpenPlan, draft, activity }) => {
+  tasks?: ManagerTask[];
+  onWorker?: (sessionId: string) => void;
+}> = ({ project, onOpenPlan, draft, activity, tasks = [], onWorker }) => {
   const [error, setError] = React.useState<string | null>(null);
   const [ready, setReady] = React.useState(false);
   const [mainId, setMainId] = React.useState<string | null>(null);
@@ -1236,6 +1239,7 @@ export const ManagerChat: React.FC<{
           </button>
         </div>
       )}
+      {ready && <TaskChips tasks={tasks} onOpen={onWorker} />}
       {!ready ? (error ? null : <PreviewPane name={project.name} tab={active}/>) : <ChatView
         key={sessionId ?? "main"}
         embedded
@@ -1245,9 +1249,38 @@ export const ManagerChat: React.FC<{
         hideMessage={isManagerNote}
         onCommand={onCommand}
         commands={MANAGER_COMMANDS}
+        mentions={MANAGER_MENTIONS}
         samplePrompts={MANAGER_PROMPTS}
         draftPrompt={active === "main" ? draft : undefined}
       />}
+    </div>
+  );
+};
+
+/** The manager's tasks as chips in the chat: running first, then the latest finished. Click one to open its thread. */
+const TaskChips: React.FC<{ tasks: ManagerTask[]; onOpen?: (sessionId: string) => void }> = ({ tasks, onOpen }) => {
+  const newest = (a: ManagerTask, b: ManagerTask) => (b.finishedAt ?? b.createdAt).localeCompare(a.finishedAt ?? a.createdAt);
+  const shown = [
+    ...tasks.filter((t) => !t.finishedAt).sort(newest),
+    ...tasks.filter((t) => t.finishedAt).sort(newest).slice(0, 4),
+  ];
+  if (shown.length === 0) return null;
+  return (
+    <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border/70 px-3 py-1.5" data-testid="manager-task-chips" aria-label="Tasks">
+      <span className="shrink-0 text-[11px] text-muted-foreground">Tasks</span>
+      {shown.map((t) => {
+        const running = !t.finishedAt;
+        const state = t.needsInput ? "needs input" : t.stopped ? "stopped" : running ? "running" : "done";
+        return (
+          <button key={t.id} type="button" disabled={!onOpen} onClick={() => onOpen?.(t.sessionId)} title={`${t.title} (${state})`}
+            data-testid={`task-chip-${t.id}`}
+            className="flex max-w-[16rem] shrink-0 items-center gap-1.5 rounded-full border border-border/80 bg-background px-2.5 py-1 text-[11.5px] enabled:hover:border-primary/60 enabled:hover:text-primary">
+            <span className={cn("size-1.5 shrink-0 rounded-full", t.needsInput || t.stopped ? "bg-amber-500" : running ? "animate-pulse bg-emerald-500" : "bg-muted-foreground/50")} />
+            <span className="truncate">{t.title}</span>
+            {t.needsInput && <span className="shrink-0 text-amber-600 dark:text-amber-400">needs input</span>}
+          </button>
+        );
+      })}
     </div>
   );
 };

@@ -85,3 +85,13 @@ test("a new manager opens and the conversation menu returns to the original", as
   expect(rememberedTab("Switch")).toBe("main");
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+test("the manager's tasks are chips in the chat that open their thread", async () => {
+  mock.active = "";
+  const open = vi.fn();
+  const task = { id: "t1", project: "Chips", title: "Fix login", sessionId: "worker-1", createdAt: "2026-01-01T00:00:00Z", needsInput: true } as never;
+  render(<ManagerChat project={{ name: "Chips" } as ProjectSummary} onOpenPlan={() => {}} activity={null} tasks={[task]} onWorker={open} />);
+  fireEvent.click(await screen.findByTestId("task-chip-t1"));
+  expect(open).toHaveBeenCalledWith("worker-1");
+  expect(screen.getByTestId("task-chip-t1")).toHaveTextContent("needs input");
+});

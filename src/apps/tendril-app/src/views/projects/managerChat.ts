@@ -9,6 +9,14 @@ export const MANAGER_PROMPTS = [
   { label: "Tidy up the repo", prompt: "Look for stale branches, old worktrees and finished missions that can be cleaned up, and tell me what you'd remove." },
 ];
 
+/** Tags the manager treats as instructions: the fast lane is the default, these opt in to more. */
+export const MANAGER_MENTIONS = [
+  { name: "@claude", description: "Run this task with Claude Code" },
+  { name: "@codex", description: "Run this task with Codex" },
+  { name: "@mission", description: "Plan and run it as a mission with milestones" },
+  { name: "@plan", description: "Make a reviewable plan first" },
+];
+
 export const MANAGER_COMMANDS = [{ name: "/clear", description: "Start the conversation over" }];
 
 /**

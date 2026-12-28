@@ -122,6 +122,8 @@ interface ChatViewProps {
   onCommand?: (text: string) => Promise<boolean> | boolean;
   /** The `/` commands `onCommand` understands, offered in a menu as the operator types one. */
   commands?: { name: string; description: string }[];
+  /** `@` tags offered in a menu as the operator types one anywhere in the message (`@claude`, `@mission`). */
+  mentions?: { name: string; description: string }[];
 }
 
 /** The transcription socket the shared composer defaults to; the mic here speaks to the same one. */
@@ -163,6 +165,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   hideMessage,
   onCommand,
   commands,
+  mentions,
 }) => {
   const { t } = useTranslation("chat");
   const [storeState, setStoreState] = useState<ChatState>(() => store.getState());
@@ -624,11 +627,28 @@ export const ChatView: React.FC<ChatViewProps> = ({
       ? commands.filter((c) => c.name.toLowerCase().startsWith(typedCommand))
       : [];
 
+  // The `@tag` being typed at the end of the message, if any, and the tags that start with it.
+  const typedMention = /(^|\s)(@[\w:.-]*)$/.exec(inputPrompt)?.[2] ?? "";
+  const mentionMatches =
+    mentions && typedMention
+      ? mentions.filter((m) => m.name.toLowerCase().startsWith(typedMention.toLowerCase()) && m.name !== typedMention)
+      : [];
+  /** Completes the tag being typed, so `@mi` becomes `@mission `. */
+  const completeMention = (name: string) => {
+    applyComposerText(inputPrompt.slice(0, inputPrompt.length - typedMention.length) + name + " ");
+    textareaRef.current?.focus();
+  };
+
   /** Enter sends or steers. ⌘/Ctrl+Enter explicitly queues while busy. */
   const handleComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Tab" && commandMatches.length > 0 && !e.shiftKey) {
       e.preventDefault();
       applyComposerText(commandMatches[0].name);
+      return;
+    }
+    if ((e.key === "Tab" || e.key === "Enter") && mentionMatches.length > 0 && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      completeMention(mentionMatches[0].name);
       return;
     }
     if (e.key !== "Enter" || e.shiftKey || e.altKey) return;
@@ -1170,6 +1190,26 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         {t("composer.clearAttachments")}
                       </button>
                     )}
+                  </div>
+                )}
+
+                {mentionMatches.length > 0 && (
+                  <div role="listbox" aria-label="Tags" className="mb-2 flex flex-col gap-0.5 rounded-lg border border-border bg-muted/60 p-1">
+                    {mentionMatches.map((m, i) => (
+                      <button
+                        key={m.name}
+                        type="button"
+                        role="option"
+                        aria-selected={i === 0}
+                        data-testid={`mention-${m.name.slice(1)}`}
+                        onClick={() => completeMention(m.name)}
+                        className="flex items-baseline gap-3 rounded-md px-2.5 py-1.5 text-left hover:bg-secondary aria-selected:bg-secondary/70"
+                      >
+                        <span className="font-mono text-[12.5px] text-foreground">{m.name}</span>
+                        <span className="text-[12px] text-muted-foreground">{m.description}</span>
+                        {i === 0 && <span className="ml-auto font-mono text-[10.5px] text-muted-foreground">Tab</span>}
+                      </button>
+                    ))}
                   </div>
                 )}
 
