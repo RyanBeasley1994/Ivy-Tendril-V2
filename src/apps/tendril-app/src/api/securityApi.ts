@@ -1,0 +1,76 @@
+import { bridge } from "./bridge";
+
+export type ModelRoute = "chatgpt" | "anthropic" | "custom";
+export type ScanMode = "quick" | "standard" | "deep";
+
+export interface SecurityTarget {
+  type: "code" | "url";
+  value: string;
+  label?: string;
+}
+
+export interface ScanSummary {
+  id: string;
+  /** queued, running, done, failed or stopped. */
+  state: string;
+  createdAt: number;
+  targets?: SecurityTarget[];
+  mode?: ScanMode;
+  status?: { error?: string | null; foundIssues?: boolean; web?: boolean; budget?: number; minutes?: number } | null;
+}
+
+export interface ScanDetail extends ScanSummary {
+  log: string;
+  reports: { name: string; text: string }[];
+}
+
+export interface SecurityStatus {
+  /** False when the server was not set up for the scanner (no Strix container). */
+  enabled: boolean;
+  error?: string;
+  runnerUp?: boolean;
+  version?: string | null;
+  auth?: string | null;
+  model?: {
+    route?: ModelRoute | null;
+    model?: string | null;
+    baseUrl?: string | null;
+    chatCompletions?: boolean | null;
+    hasKey: boolean;
+  };
+  login?: { state: string; output?: string } | null;
+  targets?: SecurityTarget[];
+  scans?: ScanSummary[];
+  firewall?: { subnet: string; command: string; testCommand: string };
+}
+
+export interface ModelInput {
+  route: ModelRoute;
+  model?: string;
+  baseUrl?: string;
+  /** Left blank, the saved key is kept. */
+  apiKey?: string;
+  chatCompletions?: boolean;
+}
+
+export interface ScanInput {
+  targets: SecurityTarget[];
+  mode: ScanMode;
+  budget: number;
+  minutes: number;
+  instruction?: string;
+  confirmedOwner?: boolean;
+}
+
+/** The Security view's calls: Tendril queues files for the scanner's container; see `routes/security.rs`. */
+export const securityApi = {
+  status: () => bridge.securityRequest<SecurityStatus>("GET", "/api/security/status"),
+  saveModel: (input: ModelInput) => bridge.securityRequest<unknown>("PUT", "/api/security/model", input),
+  chatgptLogin: () => bridge.securityRequest<unknown>("POST", "/api/security/chatgpt-login", {}),
+  saveTargets: (targets: SecurityTarget[]) => bridge.securityRequest<unknown>("PUT", "/api/security/targets", { targets }),
+  startScan: (input: ScanInput) => bridge.securityRequest<{ id: string }>("POST", "/api/security/scans", input),
+  scan: (id: string) => bridge.securityRequest<ScanDetail>("GET", `/api/security/scans/${id}`),
+  stopScan: (id: string) => bridge.securityRequest<unknown>("POST", `/api/security/scans/${id}/stop`, {}),
+};
+
+export type SecurityApi = typeof securityApi;

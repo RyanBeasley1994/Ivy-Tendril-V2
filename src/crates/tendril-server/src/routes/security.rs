@@ -163,6 +163,17 @@ pub fn save_targets(dir: &FsPath, targets: &Value) -> Result<(), String> {
     write_json_atomic(&dir.join("targets.json"), &Value::Array(clean), false)
 }
 
+/// Tendril sees the repos at `/workspace`; the Strix container mounts them at the host's own path (Docker
+/// resolves bind-mount paths on the host), which coding-env passes in `TENDRIL_HOST_REPOS_PATH`.
+pub fn host_path(value: &str, host_root: Option<&str>) -> String {
+    let Some(root) = host_root.map(|r| r.trim_end_matches('/')).filter(|r| !r.is_empty()) else { return value.to_string() };
+    match value.strip_prefix("/workspace") {
+        Some("") => root.to_string(),
+        Some(rest) if rest.starts_with('/') => format!("{root}{rest}"),
+        _ => value.to_string(),
+    }
+}
+
 pub fn create_scan(dir: &FsPath, body: &Value) -> Result<String, String> {
     let targets = body.get("targets").and_then(Value::as_array).filter(|t| !t.is_empty()).ok_or("Choose at least one target")?;
     for target in targets {
@@ -176,6 +187,14 @@ pub fn create_scan(dir: &FsPath, body: &Value) -> Result<String, String> {
         return Err("Choose a model first".to_string());
     }
     let id = format!("{}-{}", now_secs(), &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    let host_root = std::env::var("TENDRIL_HOST_REPOS_PATH").ok();
+    let targets: Vec<Value> = targets
+        .iter()
+        .map(|t| match (t.get("type").and_then(Value::as_str), t.get("value").and_then(Value::as_str)) {
+            (Some("code"), Some(v)) => json!({ "type": "code", "value": host_path(v.trim(), host_root.as_deref()) }),
+            _ => t.clone(),
+        })
+        .collect();
     let mut job = json!({ "targets": targets });
     for key in ["mode", "budget", "minutes", "instruction", "confirmedOwner"] {
         if let Some(v) = body.get(key) {
@@ -229,10 +248,10 @@ fn tail(text: &str, max: usize) -> String {
     text.chars().skip(skip).collect()
 }
 
-/// Markdown reports Strix wrote under the run's own folder, newest first, each capped in size.
+/// Markdown reports Strix wrote under one run folder, newest first, each capped in size.
 fn reports(run_dir: &FsPath) -> Vec<Value> {
     let mut found = Vec::new();
-    let mut stack = vec![run_dir.join("strix_runs")];
+    let mut stack = vec![run_dir.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
         for entry in entries.flatten() {
@@ -259,7 +278,12 @@ pub fn scan_detail(dir: &FsPath, id: &str) -> Option<Value> {
     let log = std::fs::read(run_dir.join("log.txt")).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default();
     let mut entry = scan_entry(dir, id);
     entry["log"] = json!(tail(&log, 8000));
-    entry["reports"] = json!(reports(&run_dir));
+    // Strix names its own run folder; the runner records which one this scan produced.
+    let strix_run = entry["status"]["strixRun"].as_str().filter(|n| valid_id(n)).map(str::to_string);
+    entry["reports"] = json!(match strix_run {
+        Some(name) => reports(&dir.join("work").join("strix_runs").join(name)),
+        None => Vec::new(),
+    });
     Some(entry)
 }
 
@@ -291,6 +315,7 @@ pub fn status_view(dir: &FsPath) -> Value {
         "runnerUp": up,
         "version": runner.as_ref().and_then(|r| r.get("version")),
         "auth": runner.as_ref().and_then(|r| r.get("auth")),
+        "viewer": runner.as_ref().and_then(|r| r.get("viewer")),
         "model": model_view(dir),
         "login": read_json(&dir.join("login.json")),
         "targets": read_json(&dir.join("targets.json")).unwrap_or_else(|| json!([])),
@@ -448,20 +473,32 @@ mod tests {
     fn detail_reads_log_and_reports_and_status_reports_the_runner() {
         let d = dir();
         let run = d.path().join("runs").join("100-abc");
-        std::fs::create_dir_all(run.join("strix_runs").join("r1")).unwrap();
-        std::fs::write(run.join("status.json"), r#"{"state":"done","foundIssues":true}"#).unwrap();
+        let strix_run = d.path().join("work").join("strix_runs").join("r1");
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::create_dir_all(&strix_run).unwrap();
+        std::fs::write(run.join("status.json"), r#"{"state":"done","foundIssues":true,"strixRun":"r1"}"#).unwrap();
         std::fs::write(run.join("log.txt"), "scanning\nfound 1 issue").unwrap();
-        std::fs::write(run.join("strix_runs").join("r1").join("report.md"), "# SQL injection").unwrap();
+        std::fs::write(strix_run.join("report.md"), "# SQL injection").unwrap();
         let detail = scan_detail(d.path(), "100-abc").unwrap();
         assert_eq!(detail["state"], "done");
         assert!(detail["log"].as_str().unwrap().contains("found 1 issue"));
         assert_eq!(detail["reports"][0]["text"], "# SQL injection");
 
         assert_eq!(status_view(d.path())["runnerUp"], false);
-        write_json_atomic(&d.path().join("runner.json"), &json!({ "ready": true, "at": now_secs(), "version": "1.8.1" }), false).unwrap();
+        write_json_atomic(&d.path().join("runner.json"), &json!({ "ready": true, "at": now_secs(), "version": "1.8.1", "viewer": "/?token=t" }), false).unwrap();
         let status = status_view(d.path());
         assert_eq!((status["runnerUp"].clone(), status["version"].clone()), (json!(true), json!("1.8.1")));
+        assert_eq!(status["viewer"], "/?token=t");
         assert!(status["firewall"]["command"].as_str().unwrap().contains("172.31.77.0/24"));
+    }
+
+    #[test]
+    fn workspace_paths_become_host_paths() {
+        assert_eq!(host_path("/workspace/app", Some("/srv/repos")), "/srv/repos/app");
+        assert_eq!(host_path("/workspace", Some("/srv/repos/")), "/srv/repos");
+        assert_eq!(host_path("/workspaces/app", Some("/srv/repos")), "/workspaces/app");
+        assert_eq!(host_path("/workspace/app", None), "/workspace/app");
+        assert_eq!(host_path("/elsewhere", Some("/srv/repos")), "/elsewhere");
     }
 
     #[test]
