@@ -94,6 +94,18 @@ import type { ChatAttachment } from "../types/chat";
 import type { ManagerActivity } from "../state/managerActivity";
 
 /** A public-API key as the daemon lists it: never the secret, which only creation returns. */
+export interface SshKeys {
+  enabled: boolean;
+  user: string;
+  keys: { fingerprint: string; type: string; name: string; issuedHere: boolean }[];
+}
+export interface IssuedSshKey {
+  name: string;
+  fingerprint: string;
+  publicKey: string;
+  privateKey: string;
+}
+
 export interface ApiKeyRecord {
   id: string;
   name: string;
@@ -1363,17 +1375,48 @@ export const tauriClient = {
 
   /** Starts a worker task directly, with no manager turn. `agent` is `claude` or `codex:model:effort`. */
   async startManagerTask(this: void, projectName: string, task: {prompt: string; title?: string; agent?: string}): Promise<ManagerTask> {
-    const path = `/api/projects/${encodeURIComponent(projectName)}/manager/tasks`;
-    const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(task) });
-    if (!res.ok) throw new Error((await res.text().catch(() => "")).trim() || `Could not start the task (${res.status})`);
-    return res.json() as Promise<ManagerTask>;
+    return invokeOrFetch<ManagerTask>(
+      "cmd_start_manager_task",
+      { projectName, prompt: task.prompt, agent: task.agent ?? null },
+      `/api/projects/${encodeURIComponent(projectName)}/manager/tasks`,
+      { method: "POST", body: JSON.stringify(task) },
+    );
   },
 
   /** Settles a finished task: removes its worktree and takes it off the list. */
   async settleManagerTask(this: void, projectName: string, id: string): Promise<void> {
-    const res = await fetch(`/api/projects/${encodeURIComponent(projectName)}/manager/tasks/${encodeURIComponent(id)}/clean`,
-      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ force: false }) });
-    if (!res.ok) throw new Error((await res.text().catch(() => "")).trim() || `Could not settle the task (${res.status})`);
+    await invokeOrFetch<unknown>(
+      "cmd_settle_manager_task",
+      { projectName, id },
+      `/api/projects/${encodeURIComponent(projectName)}/manager/tasks/${encodeURIComponent(id)}/clean`,
+      { method: "POST", body: JSON.stringify({ force: false }) },
+    );
+  },
+
+  /** SSH keys authorised for the server's shell user. `enabled` is false where the server does not manage them. */
+  async listSshKeys(this: void): Promise<SshKeys> {
+    try {
+      return await invokeOrFetch<SshKeys>("cmd_list_ssh_keys", {}, "/api/ssh-keys");
+    } catch {
+      return { enabled: false, user: "", keys: [] };
+    }
+  },
+
+  /** Issues a key pair. The private key is in this response only. */
+  async createSshKey(this: void, name: string): Promise<IssuedSshKey> {
+    return invokeOrFetch<IssuedSshKey>("cmd_create_ssh_key", { name }, "/api/ssh-keys", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    });
+  },
+
+  async revokeSshKey(this: void, fingerprint: string): Promise<void> {
+    await invokeOrFetch<unknown>(
+      "cmd_revoke_ssh_key",
+      { fingerprint },
+      `/api/ssh-keys/${encodeURIComponent(fingerprint)}`,
+      { method: "DELETE" },
+    );
   },
 
   async listManagerTasks(this: void, projectName: string): Promise<ManagerTask[]> {

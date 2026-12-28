@@ -25,6 +25,34 @@ pub async fn cmd_revoke_api_key(id: String) -> Result<serde_json::Value, BridgeE
 }
 
 #[tauri::command]
+pub async fn cmd_list_ssh_keys() -> Result<serde_json::Value, BridgeError> {
+    get_client_from_master()?.list_ssh_keys().await
+}
+
+// No `tracing` line: the response carries the private key.
+#[tauri::command]
+pub async fn cmd_create_ssh_key(name: String) -> Result<serde_json::Value, BridgeError> {
+    get_client_from_master()?.create_ssh_key(&name).await
+}
+
+#[tauri::command]
+pub async fn cmd_revoke_ssh_key(fingerprint: String) -> Result<serde_json::Value, BridgeError> {
+    get_client_from_master()?.revoke_ssh_key(&fingerprint).await
+}
+
+#[tauri::command]
+pub async fn cmd_start_manager_task(project_name: String, prompt: String, agent: Option<String>) -> Result<serde_json::Value, BridgeError> {
+    get_client_from_master()?
+        .start_manager_task(&project_name, json!({ "prompt": prompt, "agent": agent }))
+        .await
+}
+
+#[tauri::command]
+pub async fn cmd_settle_manager_task(project_name: String, id: String) -> Result<serde_json::Value, BridgeError> {
+    get_client_from_master()?.settle_manager_task(&project_name, &id).await
+}
+
+#[tauri::command]
 pub async fn cmd_mission_evidence(id: String) -> Result<serde_json::Value, BridgeError> {
     get_client_from_master()?.mission_evidence(&id).await
 }

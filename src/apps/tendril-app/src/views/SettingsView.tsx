@@ -54,6 +54,7 @@ import { UpdatesSection } from "./settings/UpdatesSection";
 import { RemoteServerSection } from "./settings/RemoteServerSection";
 import { PhoneNotificationsSection } from "./settings/PhoneNotificationsSection";
 import { ApiKeysSection } from "./settings/ApiKeysSection";
+import { SshKeysSection } from "./settings/SshKeysSection";
 import { GlobalEnginesSection } from "./settings/GlobalEnginesSection";
 import { TelegramSection } from "./settings/TelegramSection";
 
@@ -988,6 +989,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {on(SettingsTag.Updates) && <UpdatesSection />}
 
               {on(SettingsTag.ApiKeys) && <ApiKeysSection />}
+              {on(SettingsTag.ApiKeys) && <SshKeysSection />}
 
               {on(SettingsTag.Advanced) && (
                 <>

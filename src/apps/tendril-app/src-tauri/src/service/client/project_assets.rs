@@ -68,6 +68,63 @@ impl TendrilClient {
         .await
     }
 
+    /// The SSH keys authorised for the machine's shell user (404 when the server does not manage them).
+    pub async fn list_ssh_keys(&self) -> Result<serde_json::Value, BridgeError> {
+        self.project_assets_request(reqwest::Method::GET, "/api/ssh-keys", None, "SSH_KEYS_FAILED", "list the SSH keys", None)
+            .await
+    }
+
+    /// Issues a key pair. The response holds the private key, shown once and never stored.
+    pub async fn create_ssh_key(&self, name: &str) -> Result<serde_json::Value, BridgeError> {
+        self.project_assets_request(
+            reqwest::Method::POST,
+            "/api/ssh-keys",
+            Some(serde_json::json!({ "name": name })),
+            "SSH_KEY_CREATE_FAILED",
+            "issue the SSH key",
+            None,
+        )
+        .await
+    }
+
+    pub async fn revoke_ssh_key(&self, fingerprint: &str) -> Result<serde_json::Value, BridgeError> {
+        self.project_assets_request(
+            reqwest::Method::DELETE,
+            &format!("/api/ssh-keys/{}", path_segment(fingerprint)),
+            None,
+            "SSH_KEY_REVOKE_FAILED",
+            "revoke the SSH key",
+            None,
+        )
+        .await
+    }
+
+    /// Starts a worker task directly, with no manager turn.
+    pub async fn start_manager_task(&self, project: &str, body: serde_json::Value) -> Result<serde_json::Value, BridgeError> {
+        self.project_assets_request(
+            reqwest::Method::POST,
+            &format!("/api/projects/{}/manager/tasks", path_segment(project)),
+            Some(body),
+            "TASK_START_FAILED",
+            "start the task",
+            None,
+        )
+        .await
+    }
+
+    /// Settles a finished task: removes its worktree.
+    pub async fn settle_manager_task(&self, project: &str, id: &str) -> Result<serde_json::Value, BridgeError> {
+        self.project_assets_request(
+            reqwest::Method::POST,
+            &format!("/api/projects/{}/manager/tasks/{}/clean", path_segment(project), path_segment(id)),
+            Some(serde_json::json!({ "force": false })),
+            "TASK_SETTLE_FAILED",
+            "settle the task",
+            None,
+        )
+        .await
+    }
+
     /// The screenshots and recordings a mission's workers attached, grouped by milestone.
     pub async fn mission_evidence(&self, mission_id: &str) -> Result<serde_json::Value, BridgeError> {
         self.project_assets_request(
