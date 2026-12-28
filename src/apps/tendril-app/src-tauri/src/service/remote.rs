@@ -373,7 +373,12 @@ pub fn init_at_startup(home: &Path) {
         tokio::time::timeout(Duration::from_secs(40), connect_once(home, &saved)).await
     });
     let first = match first {
-        Ok(Ok(up)) => Some(up),
+        // Publish the real tunnel now, before `setup` goes on to build the bridges: they read the address
+        // once, and the placeholder above has port 0.
+        Ok(Ok(up)) => {
+            set_active(up.0.clone());
+            Some(up)
+        }
         Ok(Err(e)) => {
             tracing::warn!("SSH connection failed: {e}");
             set_error(e);
