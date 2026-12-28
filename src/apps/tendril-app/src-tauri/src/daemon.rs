@@ -173,8 +173,11 @@ pub async fn probe_daemon_health(
     port: u16,
     secret: &str,
 ) -> Result<(u32, Vec<String>), DaemonConnectionState> {
+    // A tunnel to another machine (SSH, often through Cloudflare) takes longer than loopback: a short
+    // allowance made the banner flash "unreachable" while the connection was fine.
+    let allowance = if crate::service::remote::is_active() { 6000 } else { 2000 };
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_millis(2000))
+        .timeout(std::time::Duration::from_millis(allowance))
         .danger_accept_invalid_certs(true)
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());

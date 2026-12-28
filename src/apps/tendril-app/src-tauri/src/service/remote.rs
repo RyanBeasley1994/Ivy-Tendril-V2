@@ -206,11 +206,19 @@ pub async fn fetch_master(saved: &SshConnection, home: &Path) -> Result<MasterIn
         .map_err(|_| "Signed in, but the server's .master file is not readable".to_string())
 }
 
+/// The local port the tunnel last used. The bridges read the address once at startup, so a reconnect has
+/// to come back on the same port or they would keep knocking on a dead one.
+static LAST_PORT: AtomicU32 = AtomicU32::new(0);
+
 fn free_port() -> Result<u16, String> {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
-        .map(|a| a.port())
-        .map_err(|e| format!("No free local port: {e}"))
+    let previous = LAST_PORT.load(Ordering::SeqCst) as u16;
+    let bind = |port: u16| std::net::TcpListener::bind(("127.0.0.1", port)).and_then(|l| l.local_addr()).map(|a| a.port());
+    let port = (previous != 0)
+        .then(|| bind(previous).ok())
+        .flatten()
+        .map_or_else(|| bind(0).map_err(|e| format!("No free local port: {e}")), Ok)?;
+    LAST_PORT.store(port as u32, Ordering::SeqCst);
+    Ok(port)
 }
 
 async fn wait_for_port(port: u16) -> bool {
