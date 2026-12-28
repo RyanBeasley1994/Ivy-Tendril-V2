@@ -3,14 +3,18 @@ import { Button, Callout, Input, Label, Spinner } from "@ivy-interactive/compone
 import { Check, Copy, Download, KeyRound, Trash2 } from "lucide-react";
 import { bridge, type IssuedSshKey, type SshKeys } from "../../api/bridge";
 import { describeBridgeError } from "../../types/api";
+import { generateSshKey } from "../../utils/sshKey";
 import { SettingsSection } from "./fields";
 
 const fileName = (name: string) => `id_ed25519_${name.trim().replace(/[^A-Za-z0-9._-]+/g, "_")}`;
 
 /**
  * SSH keys for the machine's shell user, issued here so password logins can stay off. The private key is
- * shown once, when it is made: download it, `chmod 600` it, and connect with `ssh -i`. The server keeps only
- * the public half. Hidden where the server does not manage keys (it only does inside coding-env).
+ * shown once, when it is made: download it, `chmod 600` it, and connect with `ssh -i`.
+ *
+ * Where the server manages keys (inside coding-env) it installs the public half itself and lists, and
+ * revokes, them. Anywhere else the key is made in the app and the card gives the one line to paste on the
+ * server to authorise it.
  */
 export const SshKeysSection: React.FC = () => {
   const [state, setState] = React.useState<SshKeys | null>(null);
@@ -25,10 +29,16 @@ export const SshKeysSection: React.FC = () => {
     void load();
   }, [load]);
 
-  if (!state?.enabled) return null;
+  if (!state) return null;
+  const manual = !state.enabled;
+  const user = state.user || "dev";
 
   const host = window.location.hostname && window.location.hostname !== "tauri.localhost" ? window.location.hostname : "<server-address>";
-  const command = fresh ? `chmod 600 ~/Downloads/${fileName(fresh.name)} && ssh -i ~/Downloads/${fileName(fresh.name)} ${state.user}@${host}` : "";
+  const command = fresh ? `chmod 600 ~/Downloads/${fileName(fresh.name)} && ssh -i ~/Downloads/${fileName(fresh.name)} ${user}@${host}` : "";
+  // The public line has no quotes: the name is limited to letters, digits and `._-` below.
+  const authorise = fresh
+    ? `docker exec -u dev coder bash -c 'umask 077; mkdir -p ~/.ssh; echo "${fresh.publicKey}" >> ~/.ssh/authorized_keys'`
+    : "";
 
   const copy = async (what: string, text: string) => {
     try {
@@ -53,7 +63,13 @@ export const SshKeysSection: React.FC = () => {
     setBusy(true);
     setError(null);
     try {
-      const made = await bridge.createSshKey(name.trim());
+      const made = manual
+        ? await (async () => {
+            const label = name.trim().replace(/[^A-Za-z0-9._-]+/g, "-");
+            const pair = await generateSshKey(`tendril:${label}`);
+            return { name: name.trim(), fingerprint: "", ...pair };
+          })()
+        : await bridge.createSshKey(name.trim());
       setFresh(made);
       setName("");
       await load();
@@ -78,7 +94,11 @@ export const SshKeysSection: React.FC = () => {
   return (
     <SettingsSection
       title="SSH keys"
-      hint={`Keys that can sign in over SSH as ${state.user}. Issue one per device; revoke it here to cut that device off. The server keeps only the public half.`}
+      hint={
+        manual
+          ? `Make a key for a device here, then paste the one line it gives you on the server to authorise it. SSH there is key-only.`
+          : `Keys that can sign in over SSH as ${user}. Issue one per device; revoke it here to cut that device off. The server keeps only the public half.`
+      }
       testId="ssh-keys-card"
     >
       <div className="space-y-4">
@@ -97,6 +117,16 @@ export const SshKeysSection: React.FC = () => {
                   {copied === "private" ? "Copied" : "Copy private key"}
                 </Button>
               </div>
+              {manual && (
+                <>
+                  <p className="text-xs text-muted-foreground">1. On the server, paste this to authorise the key:</p>
+                  <code className="block select-all break-all rounded-md bg-background/60 px-2.5 py-2 font-mono text-[12px]" data-testid="ssh-key-authorise">{authorise}</code>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => void copy("authorise", authorise)}>
+                    {copied === "authorise" ? "Copied" : "Copy the server command"}
+                  </Button>
+                  <p className="text-xs text-muted-foreground">2. Then connect from this device:</p>
+                </>
+              )}
               <code className="block select-all break-all rounded-md bg-background/60 px-2.5 py-2 font-mono text-[12px]">{command}</code>
               <Button type="button" variant="ghost" size="sm" onClick={() => void copy("command", command)}>
                 {copied === "command" ? "Copied" : "Copy the connect command"}
@@ -119,17 +149,17 @@ export const SshKeysSection: React.FC = () => {
               value={name}
               placeholder="MacBook, phone, work laptop"
               maxLength={60}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => setName(e.target.value.replace(/[^A-Za-z0-9._ -]/g, ""))}
               data-testid="ssh-key-name"
             />
           </div>
           <Button type="submit" disabled={busy || !name.trim()} data-testid="ssh-key-create">
             {busy ? <Spinner size="sm" aria-hidden /> : <KeyRound className="size-4" aria-hidden />}
-            Issue key
+            {manual ? "Generate key" : "Issue key"}
           </Button>
         </form>
 
-        <div className="divide-y divide-border rounded-lg border border-border">
+        {!manual && <div className="divide-y divide-border rounded-lg border border-border">
           {state.keys.length === 0 && <p className="p-3 text-xs text-muted-foreground">No keys yet. Issue one before turning password login off.</p>}
           {state.keys.map((k) => (
             <div key={k.fingerprint} className="flex items-center gap-3 px-3 py-2.5" data-testid="ssh-key-row">
@@ -148,7 +178,7 @@ export const SshKeysSection: React.FC = () => {
               </Button>
             </div>
           ))}
-        </div>
+        </div>}
       </div>
     </SettingsSection>
   );
