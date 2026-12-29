@@ -154,3 +154,19 @@ test("a stopped scan can be resumed with new caps from the results tab", async (
   fireEvent.click(screen.getByTestId("resume-scan"));
   await waitFor(() => expect(api.startScan).toHaveBeenCalledWith({ resumeOf: "100-abc", budget: 30, minutes: 60 }));
 });
+
+test("findings can be sent to a project manager as a draft", async () => {
+  const send = vi.fn();
+  const api = makeApi(ready);
+  render(<SecurityView projects={projects} api={api as unknown as SecurityApi} onSendToManager={send} />);
+  const [code] = await screen.findAllByTestId("target-pick");
+  fireEvent.click(code);
+  fireEvent.click(screen.getByTestId("run-scan"));
+  fireEvent.click(await screen.findByTestId("send-all"));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0][0]).toBe("Shop");
+  expect(send.mock.calls[0][1]).toContain("SQL injection");
+  expect(send.mock.calls[0][1]).toContain("triage");
+  fireEvent.click(screen.getByTestId("send-one"));
+  expect(send).toHaveBeenCalledTimes(2);
+});

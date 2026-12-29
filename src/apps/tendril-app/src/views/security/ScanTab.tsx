@@ -1,6 +1,6 @@
 import React from "react";
 import { Button, Input, Label, Spinner } from "@ivy-interactive/components/ui";
-import { Bug, ExternalLink, FolderGit2, Globe, Play, Square, Trash2 } from "lucide-react";
+import { Bug, ExternalLink, FolderGit2, Globe, Play, Send, Square, Trash2 } from "lucide-react";
 import type { ScanDetail, ScanMode, SecurityApi, SecurityStatus, SecurityTarget } from "../../api/securityApi";
 import { describeBridgeError, type ProjectSummary } from "../../types/api";
 import { openUrl } from "../../utils/opener";
@@ -29,15 +29,52 @@ const clock = (seconds: number) => `${Math.floor(seconds / 60)}m ${String(second
 /** First markdown heading of a report, else its file name. */
 const reportTitle = (r: { name: string; text: string }) => /^#+\s+(.+)$/m.exec(r.text)?.[1]?.trim() || r.name;
 
+/** What the project manager is asked to do with a finding; the user reads and edits it before sending. */
+export const managerDraft = (detail: ScanDetail, reports: { name: string; text: string }[]): string => {
+  const where = (detail.targets ?? []).map((t) => t.label || t.value).join(", ");
+  const body = reports.map((r) => `### ${reportTitle(r)}\n\n${r.text.slice(0, 6000)}`).join("\n\n---\n\n");
+  return (
+    `A Strix security scan${where ? ` of ${where}` : ""} reported ${reports.length === 1 ? "this issue" : `${reports.length} issues`}. ` +
+    `Please triage ${reports.length === 1 ? "it" : "them"}: confirm each is real, find the code responsible in this project, and fix it with a worker task. ` +
+    `Don't push, and don't touch production data. Then tell me what you changed.\n\n${body}`
+  );
+};
+
+/** The project the findings go to: the scanned project's own, else the last one used, else the first. */
+const defaultManagerProject = (detail: ScanDetail, projects: ProjectSummary[]): string => {
+  const own = (detail.targets ?? []).map((t) => t.label).find((l) => l && projects.some((p) => p.name === l));
+  const last = localStorage.getItem("security.managerProject");
+  return own ?? (last && projects.some((p) => p.name === last) ? last : projects[0]?.name ?? "");
+};
+
+/** Hands the findings to a project's manager as a draft in its chat. Nothing is sent until the user sends it. */
+const ManagerBar: React.FC<{ projects: ProjectSummary[]; value: string; onChange: (p: string) => void; count: number; onSendAll: () => void }> = ({
+  projects, value, onChange, count, onSendAll,
+}) => (
+  <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/60 p-2.5" data-testid="manager-bar">
+    <span className="text-xs text-muted-foreground">Send to project manager:</span>
+    <select className="h-8 rounded-md border border-input bg-background px-2 text-sm" value={value} onChange={(e) => onChange(e.target.value)} aria-label="Project" data-testid="manager-project">
+      {projects.map((p) => (
+        <option key={p.name} value={p.name}>{p.name}</option>
+      ))}
+    </select>
+    <Button type="button" size="sm" onClick={onSendAll} data-testid="send-all">
+      <Send className="size-3.5" aria-hidden /> Send all {count}
+    </Button>
+    <span className="text-xs text-muted-foreground">It opens as a draft in the manager chat, and you send it.</span>
+  </div>
+);
+
 // ---------------------------------------------------------------------------------------------
 // The live scan (also the detail of a past one)
 // ---------------------------------------------------------------------------------------------
 
 /** `bare` drops the state chip and target names, for a list row that already shows them. */
-export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: SecurityApi; onStopped: () => void; bare?: boolean; onResumed?: (id: string) => void }> = ({ id, status, api, onStopped, bare, onResumed }) => {
+export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: SecurityApi; onStopped: () => void; bare?: boolean; onResumed?: (id: string) => void; projects?: ProjectSummary[]; onSendToManager?: (project: string, text: string) => void }> = ({ id, status, api, onStopped, bare, onResumed, projects, onSendToManager }) => {
   const [detail, setDetail] = React.useState<ScanDetail | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const logRef = React.useRef<HTMLPreElement>(null);
+  const [managerProject, setManagerProject] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     let live = true;
@@ -83,6 +120,13 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
   const pct = capSecs > 0 ? Math.min(100, Math.round((secs / capSecs) * 100)) : 0;
   const fix = detail.state === "failed" ? diagnose(`${detail.status?.error ?? ""}\n${log}`) : null;
   const targets = (detail.targets ?? []).map((t) => t.label || t.value);
+  const projectList = projects ?? [];
+  const toProject = managerProject && projectList.some((p) => p.name === managerProject) ? managerProject : defaultManagerProject(detail, projectList);
+  const canSend = Boolean(onSendToManager) && projectList.length > 0 && Boolean(toProject);
+  const sendToManager = (reports: { name: string; text: string }[]) => {
+    localStorage.setItem("security.managerProject", toProject);
+    onSendToManager?.(toProject, managerDraft(detail, reports));
+  };
 
   return (
     <div className="space-y-3" data-testid="scan-panel">
@@ -148,7 +192,7 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
         </pre>
       </details>
 
-      {(detail.state === "failed" || detail.state === "stopped") && detail.status?.strixRun && onResumed && (
+      {!active && detail.status?.strixRun && onResumed && (
         <ResumeBar scanId={id} previousBudget={detail.status.budget} previousMinutes={detail.status.minutes} api={api} onResumed={onResumed} />
       )}
 
@@ -158,11 +202,19 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
           <p className="flex items-center gap-1.5 text-sm font-medium">
             <Bug className="size-4 text-destructive" aria-hidden /> Findings ({detail.reports.length})
           </p>
+          {canSend && <ManagerBar projects={projectList} value={toProject} onChange={setManagerProject} count={detail.reports.length} onSendAll={() => sendToManager(detail.reports)} />}
           {detail.reports.map((r) => (
             <details key={r.name} className="rounded-lg border border-border/80 border-l-4 border-l-destructive/70 p-3">
               <summary className="cursor-pointer text-sm font-medium">{reportTitle(r)}</summary>
               <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap text-[12px] leading-relaxed">{r.text}</pre>
-              <p className="mt-2 text-[11px] text-muted-foreground">{r.name}</p>
+              <div className="mt-2 flex items-center gap-3">
+                <p className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">{r.name}</p>
+                {canSend && (
+                  <Button type="button" size="sm" variant="outline" onClick={() => sendToManager([r])} data-testid="send-one">
+                    <Send className="size-3.5" aria-hidden /> Send to {toProject}
+                  </Button>
+                )}
+              </div>
             </details>
           ))}
         </div>
@@ -193,9 +245,9 @@ const ResumeBar: React.FC<{ scanId: string; previousBudget?: number; previousMin
   };
   return (
     <div className="space-y-2 rounded-xl border border-primary/30 bg-primary/5 p-3.5" data-testid="resume-bar">
-      <p className="text-sm font-medium">Pick it up where it stopped</p>
+      <p className="text-sm font-medium">Continue this scan</p>
       <p className="text-xs text-muted-foreground">
-        Keeps the agents and everything they found. Set the new totals: the money already spent counts against the new spend cap, so make it higher than that.
+        Picks the same run back up with its agents and everything they found. Use it after a stop, a failure, or when the spend cap cut a scan short. Set the new totals: the money already spent counts against the new spend cap, so make it higher than that.
       </p>
       <div className="flex flex-wrap items-end gap-3">
         <div className="space-y-1.5">
@@ -245,8 +297,9 @@ export const ScanTab: React.FC<{
   setActiveId: (id: string | null) => void;
   onChanged: () => void;
   onGoSetup: () => void;
+  onSendToManager?: (project: string, text: string) => void;
   registerShortcuts: (run: () => void, stop: () => void) => void;
-}> = ({ status, projects, api, activeId, setActiveId, onChanged, onGoSetup, registerShortcuts }) => {
+}> = ({ status, projects, api, activeId, setActiveId, onChanged, onGoSetup, onSendToManager, registerShortcuts }) => {
   const targets = React.useMemo(() => status.targets ?? [], [status.targets]);
   const [picked, setPicked] = React.useState<Set<string>>(new Set());
   const [mode, setMode] = React.useState<ScanMode>("quick");
@@ -333,7 +386,7 @@ export const ScanTab: React.FC<{
 
       {activeId && (
         <Card title="Current scan">
-          <ScanPanel id={activeId} status={status} api={api} onStopped={onChanged} onResumed={(id) => { setActiveId(id); onChanged(); }} />
+          <ScanPanel id={activeId} status={status} api={api} onStopped={onChanged} onResumed={(id) => { setActiveId(id); onChanged(); }} projects={projects} onSendToManager={onSendToManager} />
         </Card>
       )}
 

@@ -206,8 +206,9 @@ fn create_resume(dir: &FsPath, of: &str, body: &Value) -> Result<String, String>
         return Err("That is not a scan id".to_string());
     }
     let status = read_json(&dir.join("runs").join(of).join("status.json")).ok_or("No such scan")?;
-    if !matches!(status["state"].as_str(), Some("failed" | "stopped")) {
-        return Err("Only a stopped or failed scan can be resumed".to_string());
+    // "done" counts: Strix exits cleanly when it hits its spend cap, so a scan cut short by the cap looks finished.
+    if !matches!(status["state"].as_str(), Some("done" | "failed" | "stopped")) {
+        return Err("A scan that is still running cannot be resumed".to_string());
     }
     let run = status["strixRun"].as_str().filter(|n| valid_run_name(n)).ok_or("This scan never started its Strix run, so there is nothing to resume")?;
     let original = job_for(dir, of).ok_or("The original scan is gone")?;
@@ -542,7 +543,7 @@ mod tests {
         let first = create_scan(d.path(), &json!({ "targets": [{"type":"url","value":"https://example.com"}], "mode": "quick", "budget": 5, "minutes": 60, "confirmedOwner": true })).unwrap();
         let run = d.path().join("runs").join(&first);
         std::fs::create_dir_all(&run).unwrap();
-        // Still queued or running: not resumable.
+        // Still running: not resumable.
         std::fs::write(run.join("status.json"), r#"{"state":"running","strixRun":"site_4511"}"#).unwrap();
         assert!(create_scan(d.path(), &json!({ "resumeOf": first })).is_err());
         std::fs::write(run.join("status.json"), r#"{"state":"stopped","strixRun":"site_4511"}"#).unwrap();

@@ -1304,7 +1304,7 @@ export const App: React.FC = () => {
         );
 
       case "security":
-        return <SecurityView projects={projects} />;
+        return <SecurityView projects={projects} onSendToManager={(project, text) => openProjectFrom(project, { draft: text })} />;
 
       case "support":
         return <SupportView projects={projects} initialTicket={uiState.pageArgs.ticket} />;

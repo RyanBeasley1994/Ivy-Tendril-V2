@@ -10,6 +10,8 @@ type Tab = "setup" | "scan" | "results" | "guide";
 
 export interface SecurityViewProps {
   projects: ProjectSummary[];
+  /** Opens a project's manager chat with the text as an unsent draft. */
+  onSendToManager?: (project: string, text: string) => void;
   /** Injectable for tests. */
   api?: SecurityApi;
 }
@@ -18,7 +20,7 @@ export interface SecurityViewProps {
 // Results and guide
 // ---------------------------------------------------------------------------------------------
 
-const ResultsTab: React.FC<{ status: SecurityStatus; api: SecurityApi; onChanged: () => void; onResumed: (id: string) => void }> = ({ status, api, onChanged, onResumed }) => {
+const ResultsTab: React.FC<{ status: SecurityStatus; api: SecurityApi; onChanged: () => void; onResumed: (id: string) => void; projects: ProjectSummary[]; onSendToManager?: (project: string, text: string) => void }> = ({ status, api, onChanged, onResumed, projects, onSendToManager }) => {
   const scans = status.scans ?? [];
   const [open, setOpen] = React.useState<string | null>(null);
   if (scans.length === 0) return <p className="text-sm text-muted-foreground" data-testid="no-scans">No scans yet. Run one from the Scan tab.</p>;
@@ -33,7 +35,7 @@ const ResultsTab: React.FC<{ status: SecurityStatus; api: SecurityApi; onChanged
           </button>
           {open === s.id && (
             <div className="mt-3">
-              <ScanPanel id={s.id} status={status} api={api} onStopped={onChanged} onResumed={onResumed} bare />
+              <ScanPanel id={s.id} status={status} api={api} onStopped={onChanged} onResumed={onResumed} projects={projects} onSendToManager={onSendToManager} bare />
             </div>
           )}
         </div>
@@ -94,7 +96,7 @@ const GuideTab: React.FC = () => (
 // View
 // ---------------------------------------------------------------------------------------------
 
-export const SecurityView: React.FC<SecurityViewProps> = ({ projects, api = defaultApi }) => {
+export const SecurityView: React.FC<SecurityViewProps> = ({ projects, api = defaultApi, onSendToManager }) => {
   const [status, setStatus] = React.useState<SecurityStatus | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [tab, setTab] = React.useState<Tab | null>(null);
@@ -118,8 +120,9 @@ export const SecurityView: React.FC<SecurityViewProps> = ({ projects, api = defa
 
   // Pick the first tab sensibly once: Setup until a model is chosen, then Scan.
   React.useEffect(() => {
-    if (tab === null && status) setTab(status.runnerUp && status.model?.route ? "scan" : "setup");
-  }, [status, tab]);
+    // Functional, so a tab the user clicked in the same instant is kept, not overwritten by this default.
+    if (status) setTab((current) => current ?? (status.runnerUp && status.model?.route ? "scan" : "setup"));
+  }, [status]);
 
   const registerShortcuts = React.useCallback((run: () => void, stop: () => void) => {
     shortcuts.current = { run, stop };
@@ -177,9 +180,9 @@ export const SecurityView: React.FC<SecurityViewProps> = ({ projects, api = defa
       {!status && !error && <Spinner size="sm" aria-label="Loading" />}
       {status && tab === "setup" && <SetupTab status={status} api={api} onChanged={() => void refresh()} onDone={() => setTab("scan")} />}
       {status && tab === "scan" && (
-        <ScanTab status={status} projects={projects} api={api} activeId={activeId} setActiveId={setActiveId} onChanged={() => void refresh()} onGoSetup={() => setTab("setup")} registerShortcuts={registerShortcuts} />
+        <ScanTab status={status} projects={projects} api={api} activeId={activeId} setActiveId={setActiveId} onChanged={() => void refresh()} onGoSetup={() => setTab("setup")} onSendToManager={onSendToManager} registerShortcuts={registerShortcuts} />
       )}
-      {status && tab === "results" && <ResultsTab status={status} api={api} onChanged={() => void refresh()} onResumed={(id) => { setActiveId(id); setTab("scan"); void refresh(); }} />}
+      {status && tab === "results" && <ResultsTab status={status} api={api} projects={projects} onSendToManager={onSendToManager} onChanged={() => void refresh()} onResumed={(id) => { setActiveId(id); setTab("scan"); void refresh(); }} />}
       {tab === "guide" && <GuideTab />}
     </div>
   );
