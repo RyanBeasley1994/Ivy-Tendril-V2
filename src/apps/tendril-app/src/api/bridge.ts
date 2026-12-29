@@ -120,6 +120,7 @@ import type {
   ProjectLinkInput,
   PeerMessage,
   PeerStatus,
+  ManagerSchedule,
   ManagerTab,
   ManagerTask,
   ManagerUsage,
@@ -1361,6 +1362,39 @@ export const tauriClient = {
       { projectName, action, tabId, title: title ?? null, goal: goal ?? null },
       `/api/projects/${encodeURIComponent(projectName)}/manager/tabs/${encodeURIComponent(tabId)}`,
       { method: "POST", body: JSON.stringify({ action, title: title ?? null, goal: goal ?? null }) },
+    );
+  },
+
+  /** The project's recurring manager schedules (Automations). */
+  async listManagerSchedules(this: void, projectName: string): Promise<ManagerSchedule[]> {
+    const body = await invokeOrFetch<{ schedules?: ManagerSchedule[] }>(
+      "cmd_manager_schedules",
+      { projectName, action: "list", id: null, cron: null, note: null, utcOffsetMinutes: 0, session: null },
+      `/api/projects/${encodeURIComponent(projectName)}/manager/schedules`,
+    );
+    return body.schedules ?? [];
+  },
+
+  /** Prompts the project's manager (or one of its tabs, via `session`) on a cron schedule. */
+  async addManagerSchedule(
+    this: void,
+    projectName: string,
+    input: { cron: string; note: string; utcOffsetMinutes: number; session?: string | null },
+  ): Promise<ManagerSchedule> {
+    return invokeOrFetch<ManagerSchedule>(
+      "cmd_manager_schedules",
+      { projectName, action: "add", id: null, cron: input.cron, note: input.note, utcOffsetMinutes: input.utcOffsetMinutes, session: input.session ?? null },
+      `/api/projects/${encodeURIComponent(projectName)}/manager/schedules`,
+      { method: "POST", body: JSON.stringify({ cron: input.cron, note: input.note, utcOffsetMinutes: input.utcOffsetMinutes, session: input.session ?? null }) },
+    );
+  },
+
+  async removeManagerSchedule(this: void, projectName: string, id: string): Promise<void> {
+    await invokeOrFetch<unknown>(
+      "cmd_manager_schedules",
+      { projectName, action: "remove", id, cron: null, note: null, utcOffsetMinutes: 0, session: null },
+      `/api/projects/${encodeURIComponent(projectName)}/manager/schedules/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
     );
   },
 

@@ -140,6 +140,22 @@ pub async fn cmd_manager_tabs(
     get_client_from_master()?.manager_tabs(&project_name, &action, tab_id.as_deref(), title, plain.unwrap_or(false), goal).await
 }
 
+/// A project's recurring manager schedules: `list`, `add` or `remove`.
+#[tauri::command]
+pub async fn cmd_manager_schedules(
+    project_name: String,
+    action: String,
+    id: Option<String>,
+    cron: Option<String>,
+    note: Option<String>,
+    utc_offset_minutes: Option<i32>,
+    session: Option<String>,
+) -> Result<serde_json::Value, BridgeError> {
+    get_client_from_master()?
+        .manager_schedules(&project_name, &action, id.as_deref(), cron, note, utc_offset_minutes.unwrap_or(0), session)
+        .await
+}
+
 #[tauri::command]
 pub async fn cmd_list_manager_tasks(project_name: String) -> Result<serde_json::Value, BridgeError> {
     get_client_from_master()?
