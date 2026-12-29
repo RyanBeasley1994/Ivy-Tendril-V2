@@ -123,8 +123,6 @@ export const APP_DESCRIPTORS: Record<string, AppDescriptor> = {
   insights: app("insights", () => i18n.t("common:appTitles.insights"), { fullBleed: true }),
   // Full-bleed: the view scrolls itself, like Settings.
   security: app("security", () => "Security", { fullBleed: true }),
-  // Full-bleed: the view scrolls itself, like Security.
-  automations: app("automations", () => "Automations", { fullBleed: true }),
   // Full-bleed: the board owns its own scroll, column by column.
   support: app("support", () => i18n.t("common:appTitles.support"), { fullBleed: true }),
   jobs: app("jobs", () => i18n.t("common:appTitles.jobs")),

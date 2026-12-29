@@ -22,7 +22,6 @@ import { requestManagerTab } from "./views/projects/managerChat";
 import { notificationsStore } from "./state/notificationsStore";
 import { serviceStore } from "./state/serviceStore";
 import { SecurityView } from "./views/security/SecurityView";
-import { AutomationsView } from "./views/automations/AutomationsView";
 import { bridge } from "./api/bridge";
 import { chatApi } from "./api/chatApi";
 import {
@@ -1304,8 +1303,6 @@ export const App: React.FC = () => {
           />
         );
 
-      case "automations":
-        return <AutomationsView projects={projects} onOpenProject={(project) => openProjectFrom(project)} />;
       case "security":
         return <SecurityView projects={projects} onSendToManager={(project, text) => openProjectFrom(project, { draft: text })} />;
 

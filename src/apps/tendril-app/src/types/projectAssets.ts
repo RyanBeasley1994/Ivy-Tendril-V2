@@ -73,22 +73,6 @@ export interface ManagerTab {
   plain?: boolean;
 }
 
-/** A recurring prompt for a project's manager (`tendril manager schedule`): what the Automations view lists. */
-export interface ManagerSchedule {
-  id: string;
-  project: string;
-  /** RFC 3339: the next run. */
-  dueAt: string;
-  /** The prompt the manager gets each time. */
-  note: string;
-  /** The manager tab it goes to; absent for the project's main manager. */
-  managerSession?: string;
-  /** Five fields: minute hour day-of-month month day-of-week. */
-  cron: string;
-  /** Minutes east of UTC for the cron's clock. */
-  utcOffsetMinutes?: number;
-}
-
 /** A small job the project's manager handed straight to one agent (`tendril manager task`). */
 export interface ManagerUsage {
   tokens: number;

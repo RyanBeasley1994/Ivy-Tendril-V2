@@ -1,6 +1,6 @@
 import { supportApi } from "../../api/support";
 import React from "react";
-import { CalendarClock, ChartBar, LifeBuoy, PanelLeftClose, PanelLeftOpen, ShieldAlert } from "lucide-react";
+import { ChartBar, LifeBuoy, PanelLeftClose, PanelLeftOpen, ShieldAlert } from "lucide-react";
 import { cn } from "@ivy-interactive/components/ui";
 import { useShell } from "@ivy-interactive/components/tendril";
 
@@ -18,9 +18,8 @@ export const SidebarQuickRow: React.FC<{
   supportLabel: string;
   insightsLabel: string;
   securityLabel?: string;
-  automationsLabel?: string;
   onSelectNav: (navId: string) => void;
-}> = ({ activeNav, supportUnread, supportLabel, insightsLabel, securityLabel = "Security", automationsLabel = "Automations", onSelectNav }) => {
+}> = ({ activeNav, supportUnread, supportLabel, insightsLabel, securityLabel = "Security", onSelectNav }) => {
   const { collapsed, toggle } = useShell();
   // Dashboard and Insights are one page, under either address.
   const isActive = (id: string) => activeNav === id || (id === "insights" && activeNav === "dashboard");
@@ -73,7 +72,6 @@ export const SidebarQuickRow: React.FC<{
 
   const supportBtn = button("support", supportLabel, <LifeBuoy className="size-3.5 shrink-0" aria-hidden="true" />, supportUnread);
   const insightsBtn = button("insights", insightsLabel, <ChartBar className="size-3.5 shrink-0" aria-hidden="true" />);
-  const automationsBtn = button("automations", automationsLabel, <CalendarClock className="size-3.5 shrink-0" aria-hidden="true" />);
   const securityBtn = button("security", securityLabel, <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />);
 
   if (collapsed) {
@@ -83,7 +81,6 @@ export const SidebarQuickRow: React.FC<{
         {supportBtn}
         {insightsBtn}
         {securityBtn}
-        {automationsBtn}
       </div>
     );
   }
@@ -97,10 +94,7 @@ export const SidebarQuickRow: React.FC<{
         {supportBtn}
         {securityBtn}
       </div>
-      <div className="flex items-center gap-1.5">
-        {insightsBtn}
-        {automationsBtn}
-      </div>
+      <div className="flex items-center gap-1.5">{insightsBtn}</div>
     </div>
   );
 };

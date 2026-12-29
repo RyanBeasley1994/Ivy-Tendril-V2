@@ -321,33 +321,6 @@ impl TendrilClient {
         self.project_assets_request(method, &path, body, "MANAGER_TABS_FAILED", "change the manager tabs", None).await
     }
 
-    /// A project's recurring manager schedules (the Automations view): `list` them, `add` one (a cron, the prompt,
-    /// and optionally the manager tab it goes to), or `remove` one by id.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn manager_schedules(
-        &self,
-        project_name: &str,
-        action: &str,
-        id: Option<&str>,
-        cron: Option<String>,
-        note: Option<String>,
-        utc_offset_minutes: i32,
-        session: Option<String>,
-    ) -> Result<serde_json::Value, BridgeError> {
-        let base = format!("/api/projects/{}/manager/schedules", path_segment(project_name));
-        let (method, path, body) = match (action, id) {
-            ("list", _) => (reqwest::Method::GET, base, None),
-            ("add", _) => (
-                reqwest::Method::POST,
-                base,
-                Some(serde_json::json!({ "cron": cron.unwrap_or_default(), "note": note.unwrap_or_default(), "utcOffsetMinutes": utc_offset_minutes, "session": session })),
-            ),
-            ("remove", Some(id)) if !id.is_empty() => (reqwest::Method::DELETE, format!("{base}/{}", path_segment(id)), None),
-            (other, _) => return Err(BridgeError::new("SCHEDULES_FAILED", format!("'{other}' is not something a schedule can do"))),
-        };
-        self.project_assets_request(method, &path, body, "SCHEDULES_FAILED", "change the automations", None).await
-    }
-
     /// The tasks the project's manager handed straight to an agent: running, and finished but not yet
     /// cleaned up.
     pub async fn list_manager_tasks(
