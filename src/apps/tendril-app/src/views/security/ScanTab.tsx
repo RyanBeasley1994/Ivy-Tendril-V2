@@ -34,7 +34,7 @@ const reportTitle = (r: { name: string; text: string }) => /^#+\s+(.+)$/m.exec(r
 // ---------------------------------------------------------------------------------------------
 
 /** `bare` drops the state chip and target names, for a list row that already shows them. */
-export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: SecurityApi; onStopped: () => void; bare?: boolean }> = ({ id, status, api, onStopped, bare }) => {
+export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: SecurityApi; onStopped: () => void; bare?: boolean; onResumed?: (id: string) => void }> = ({ id, status, api, onStopped, bare, onResumed }) => {
   const [detail, setDetail] = React.useState<ScanDetail | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const logRef = React.useRef<HTMLPreElement>(null);
@@ -148,6 +148,10 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
         </pre>
       </details>
 
+      {(detail.state === "failed" || detail.state === "stopped") && detail.status?.strixRun && onResumed && (
+        <ResumeBar scanId={id} previousBudget={detail.status.budget} previousMinutes={detail.status.minutes} api={api} onResumed={onResumed} />
+      )}
+
       {active && detail.reports.length === 0 && <p className="text-xs text-muted-foreground">No findings yet. They appear here as Strix confirms them.</p>}
       {detail.reports.length > 0 && (
         <div className="space-y-2" data-testid="scan-reports">
@@ -163,6 +167,50 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
           ))}
         </div>
       )}
+    </div>
+  );
+};
+
+/** Picks a stopped or failed scan back up where it was, with new caps. The cost so far counts against the new cap. */
+const ResumeBar: React.FC<{ scanId: string; previousBudget?: number; previousMinutes?: number; api: SecurityApi; onResumed: (id: string) => void }> = ({
+  scanId, previousBudget, previousMinutes, api, onResumed,
+}) => {
+  const [budget, setBudget] = React.useState(String(Math.max(5, (previousBudget ?? 5) * 2)));
+  const [minutes, setMinutes] = React.useState(String(previousMinutes ?? 60));
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const go = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const { id } = await api.startScan({ resumeOf: scanId, budget: Number(budget) || 5, minutes: Number(minutes) || 60 });
+      onResumed(id);
+    } catch (e) {
+      setError(describeBridgeError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-2 rounded-xl border border-primary/30 bg-primary/5 p-3.5" data-testid="resume-bar">
+      <p className="text-sm font-medium">Pick it up where it stopped</p>
+      <p className="text-xs text-muted-foreground">
+        Keeps the agents and everything they found. Set the new totals: the money already spent counts against the new spend cap, so make it higher than that.
+      </p>
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="space-y-1.5">
+          <Label htmlFor={`resume-budget-${scanId}`}>New spend cap ($)</Label>
+          <Input id={`resume-budget-${scanId}`} className="w-24" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} data-testid="resume-budget" />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor={`resume-minutes-${scanId}`}>New time cap (min)</Label>
+          <Input id={`resume-minutes-${scanId}`} className="w-24" inputMode="numeric" value={minutes} onChange={(e) => setMinutes(e.target.value)} />
+        </div>
+        <Button type="button" size="sm" disabled={busy} onClick={() => void go()} data-testid="resume-scan">
+          {busy ? <Spinner size="sm" aria-hidden /> : <Play className="size-4" aria-hidden />} Resume scan
+        </Button>
+      </div>
+      {error && <p className="text-xs text-destructive">{error}</p>}
     </div>
   );
 };
@@ -285,7 +333,7 @@ export const ScanTab: React.FC<{
 
       {activeId && (
         <Card title="Current scan">
-          <ScanPanel id={activeId} status={status} api={api} onStopped={onChanged} />
+          <ScanPanel id={activeId} status={status} api={api} onStopped={onChanged} onResumed={(id) => { setActiveId(id); onChanged(); }} />
         </Card>
       )}
 

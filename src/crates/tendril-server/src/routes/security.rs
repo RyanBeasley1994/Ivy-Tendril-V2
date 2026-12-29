@@ -199,7 +199,40 @@ pub fn host_path(value: &str, host_root: Option<&str>) -> String {
     }
 }
 
+/// Continues a stopped or failed scan where it left off: same Strix run, same targets, new caps. Strix
+/// restores the targets and the agent team from the run itself, so the job only names the run.
+fn create_resume(dir: &FsPath, of: &str, body: &Value) -> Result<String, String> {
+    if !valid_id(of) {
+        return Err("That is not a scan id".to_string());
+    }
+    let status = read_json(&dir.join("runs").join(of).join("status.json")).ok_or("No such scan")?;
+    if !matches!(status["state"].as_str(), Some("failed" | "stopped")) {
+        return Err("Only a stopped or failed scan can be resumed".to_string());
+    }
+    let run = status["strixRun"].as_str().filter(|n| valid_run_name(n)).ok_or("This scan never started its Strix run, so there is nothing to resume")?;
+    let original = job_for(dir, of).ok_or("The original scan is gone")?;
+    let config = read_json(&dir.join("config.json")).ok_or("Choose a model first")?;
+    if config.get("route").and_then(Value::as_str).is_none() {
+        return Err("Choose a model first".to_string());
+    }
+    let id = format!("{}-{}", now_secs(), &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    let mut job = json!({ "resume": run, "targets": original["targets"], "mode": original.get("mode").cloned().unwrap_or(json!("quick")) });
+    if let Some(v) = original.get("confirmedOwner") {
+        job["confirmedOwner"] = v.clone();
+    }
+    for key in ["budget", "minutes", "instruction"] {
+        if let Some(v) = body.get(key) {
+            job[key] = v.clone();
+        }
+    }
+    write_json_atomic(&dir.join("jobs").join(format!("{id}.json")), &job, false)?;
+    Ok(id)
+}
+
 pub fn create_scan(dir: &FsPath, body: &Value) -> Result<String, String> {
+    if let Some(of) = body.get("resumeOf").and_then(Value::as_str) {
+        return create_resume(dir, of, body);
+    }
     let targets = body.get("targets").and_then(Value::as_array).filter(|t| !t.is_empty()).ok_or("Choose at least one target")?;
     for target in targets {
         let kind = target.get("type").and_then(Value::as_str).unwrap_or("");
@@ -500,6 +533,27 @@ mod tests {
         // Cancelling before the runner picks it up marks it stopped and the runner will skip it.
         stop_scan(d.path(), &id).unwrap();
         assert_eq!(list_scans(d.path())[0]["state"], "stopped");
+    }
+
+    #[test]
+    fn a_stopped_scan_resumes_into_the_same_run_with_new_caps() {
+        let d = dir();
+        save_model(d.path(), &body("custom", Some("m"), Some("https://ai.example/v1"), Some("k"))).unwrap();
+        let first = create_scan(d.path(), &json!({ "targets": [{"type":"url","value":"https://example.com"}], "mode": "quick", "budget": 5, "minutes": 60, "confirmedOwner": true })).unwrap();
+        let run = d.path().join("runs").join(&first);
+        std::fs::create_dir_all(&run).unwrap();
+        // Still queued or running: not resumable.
+        std::fs::write(run.join("status.json"), r#"{"state":"running","strixRun":"site_4511"}"#).unwrap();
+        assert!(create_scan(d.path(), &json!({ "resumeOf": first })).is_err());
+        std::fs::write(run.join("status.json"), r#"{"state":"stopped","strixRun":"site_4511"}"#).unwrap();
+        let again = create_scan(d.path(), &json!({ "resumeOf": first, "budget": 20, "minutes": 120 })).unwrap();
+        let job = read_json(&d.path().join("jobs").join(format!("{again}.json"))).unwrap();
+        assert_eq!((job["resume"].as_str(), job["budget"].as_i64(), job["minutes"].as_i64(), job["confirmedOwner"].as_bool()), (Some("site_4511"), Some(20), Some(120), Some(true)));
+        assert_eq!(job["targets"][0]["value"], "https://example.com");
+        // No Strix run recorded: nothing to resume.
+        std::fs::write(run.join("status.json"), r#"{"state":"failed"}"#).unwrap();
+        assert!(create_scan(d.path(), &json!({ "resumeOf": first })).is_err());
+        assert!(create_scan(d.path(), &json!({ "resumeOf": "../x" })).is_err());
     }
 
     #[test]

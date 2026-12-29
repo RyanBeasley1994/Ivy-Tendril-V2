@@ -16,7 +16,7 @@ export interface ScanSummary {
   createdAt: number;
   targets?: SecurityTarget[];
   mode?: ScanMode;
-  status?: { error?: string | null; foundIssues?: boolean; web?: boolean; budget?: number; minutes?: number; startedAt?: number } | null;
+  status?: { strixRun?: string | null; error?: string | null; foundIssues?: boolean; web?: boolean; budget?: number; minutes?: number; startedAt?: number } | null;
 }
 
 export interface ScanDetail extends ScanSummary {
@@ -63,8 +63,11 @@ export interface ModelInput {
 }
 
 export interface ScanInput {
-  targets: SecurityTarget[];
-  mode: ScanMode;
+  /** Omitted when resuming: the earlier scan supplies them. */
+  targets?: SecurityTarget[];
+  /** Continue this stopped or failed scan where it left off, with the caps below. */
+  resumeOf?: string;
+  mode?: ScanMode;
   budget: number;
   minutes: number;
   instruction?: string;

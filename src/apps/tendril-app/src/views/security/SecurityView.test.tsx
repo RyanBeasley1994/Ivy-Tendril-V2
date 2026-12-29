@@ -140,3 +140,17 @@ test("a failed scan whose log says docker is missing offers the rebuild commands
   expect(card).toHaveTextContent("git pull");
   expect(card).toHaveTextContent("--build strix");
 });
+
+test("a stopped scan can be resumed with new caps from the results tab", async () => {
+  const stopped = { id: "100-abc", state: "stopped", createdAt: 100, targets: [{ type: "url" as const, value: "https://example.com" }], mode: "quick" as const, status: { strixRun: "site_4511", budget: 10, minutes: 60, web: true } };
+  const api = makeApi({ ...ready, scans: [stopped] });
+  api.scan.mockResolvedValue({ ...stopped, log: "stopped at the cap", reports: [] });
+  render(<SecurityView projects={projects} api={api as unknown as SecurityApi} />);
+  fireEvent.click(await screen.findByTestId("tab-results"));
+  fireEvent.click(await screen.findByTestId("scan-row"));
+  const budget = (await screen.findByTestId("resume-budget")) as HTMLInputElement;
+  expect(budget.value).toBe("20");
+  fireEvent.change(budget, { target: { value: "30" } });
+  fireEvent.click(screen.getByTestId("resume-scan"));
+  await waitFor(() => expect(api.startScan).toHaveBeenCalledWith({ resumeOf: "100-abc", budget: 30, minutes: 60 }));
+});

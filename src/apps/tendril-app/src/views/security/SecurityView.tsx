@@ -18,7 +18,7 @@ export interface SecurityViewProps {
 // Results and guide
 // ---------------------------------------------------------------------------------------------
 
-const ResultsTab: React.FC<{ status: SecurityStatus; api: SecurityApi; onChanged: () => void }> = ({ status, api, onChanged }) => {
+const ResultsTab: React.FC<{ status: SecurityStatus; api: SecurityApi; onChanged: () => void; onResumed: (id: string) => void }> = ({ status, api, onChanged, onResumed }) => {
   const scans = status.scans ?? [];
   const [open, setOpen] = React.useState<string | null>(null);
   if (scans.length === 0) return <p className="text-sm text-muted-foreground" data-testid="no-scans">No scans yet. Run one from the Scan tab.</p>;
@@ -33,7 +33,7 @@ const ResultsTab: React.FC<{ status: SecurityStatus; api: SecurityApi; onChanged
           </button>
           {open === s.id && (
             <div className="mt-3">
-              <ScanPanel id={s.id} status={status} api={api} onStopped={onChanged} bare />
+              <ScanPanel id={s.id} status={status} api={api} onStopped={onChanged} onResumed={onResumed} bare />
             </div>
           )}
         </div>
@@ -179,7 +179,7 @@ export const SecurityView: React.FC<SecurityViewProps> = ({ projects, api = defa
       {status && tab === "scan" && (
         <ScanTab status={status} projects={projects} api={api} activeId={activeId} setActiveId={setActiveId} onChanged={() => void refresh()} onGoSetup={() => setTab("setup")} registerShortcuts={registerShortcuts} />
       )}
-      {status && tab === "results" && <ResultsTab status={status} api={api} onChanged={() => void refresh()} />}
+      {status && tab === "results" && <ResultsTab status={status} api={api} onChanged={() => void refresh()} onResumed={(id) => { setActiveId(id); setTab("scan"); void refresh(); }} />}
       {tab === "guide" && <GuideTab />}
     </div>
   );
