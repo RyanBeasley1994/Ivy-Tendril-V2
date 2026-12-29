@@ -53,9 +53,15 @@ test("setup shows the firewall command and saves a custom model", async () => {
   fireEvent.change(screen.getByTestId("model-name"), { target: { value: "my-model" } });
   fireEvent.change(screen.getByTestId("model-key"), { target: { value: "sk-1" } });
   fireEvent.change(screen.getByTestId("model-base"), { target: { value: "https://ai.example/v1" } });
+  fireEvent.change(screen.getByTestId("price-in"), { target: { value: "0.45" } });
+  fireEvent.change(screen.getByTestId("price-out"), { target: { value: "2" } });
+  fireEvent.change(screen.getByTestId("price-cached"), { target: { value: "0" } });
   fireEvent.click(screen.getByTestId("save-model"));
   await waitFor(() =>
-    expect(api.saveModel).toHaveBeenCalledWith({ route: "custom", model: "my-model", baseUrl: "https://ai.example/v1", apiKey: "sk-1", chatCompletions: true }),
+    expect(api.saveModel).toHaveBeenCalledWith({
+      route: "custom", model: "my-model", baseUrl: "https://ai.example/v1", apiKey: "sk-1", chatCompletions: true,
+      inputCostPerMtok: 0.45, outputCostPerMtok: 2, cachedInputCostPerMtok: 0,
+    }),
   );
   fireEvent.click(await screen.findByTestId("step-3"));
   expect(await screen.findByTestId("firewall-command")).toHaveTextContent("iptables rule");

@@ -38,6 +38,9 @@ export interface SecurityStatus {
     model?: string | null;
     baseUrl?: string | null;
     chatCompletions?: boolean | null;
+    inputCostPerMtok?: number | null;
+    outputCostPerMtok?: number | null;
+    cachedInputCostPerMtok?: number | null;
     hasKey: boolean;
   };
   login?: { state: string; output?: string } | null;
@@ -53,6 +56,10 @@ export interface ModelInput {
   /** Left blank, the saved key is kept. */
   apiKey?: string;
   chatCompletions?: boolean;
+  /** Dollars per million tokens, so the spend cap follows the provider's real bill. */
+  inputCostPerMtok?: number;
+  outputCostPerMtok?: number;
+  cachedInputCostPerMtok?: number;
 }
 
 export interface ScanInput {

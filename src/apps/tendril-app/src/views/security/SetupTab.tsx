@@ -65,6 +65,10 @@ export const SetupTab: React.FC<{
   const [baseUrl, setBaseUrl] = React.useState(saved?.baseUrl ?? "");
   const [apiKey, setApiKey] = React.useState("");
   const [chat, setChat] = React.useState(saved?.chatCompletions ?? true);
+  const priceText = (n?: number | null) => (n === null || n === undefined ? "" : String(n));
+  const [priceIn, setPriceIn] = React.useState(priceText(saved?.inputCostPerMtok));
+  const [priceOut, setPriceOut] = React.useState(priceText(saved?.outputCostPerMtok));
+  const [priceCached, setPriceCached] = React.useState(priceText(saved?.cachedInputCostPerMtok));
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [savedNote, setSavedNote] = React.useState(false);
@@ -93,7 +97,17 @@ export const SetupTab: React.FC<{
 
   const save = () =>
     run(async () => {
-      await api.saveModel({ route, model: model || undefined, baseUrl: baseUrl || undefined, apiKey: apiKey || undefined, chatCompletions: chat });
+      const price = (text: string) => (text.trim() === "" || Number.isNaN(Number(text)) ? undefined : Number(text));
+      await api.saveModel({
+        route,
+        model: model || undefined,
+        baseUrl: baseUrl || undefined,
+        apiKey: apiKey || undefined,
+        chatCompletions: chat,
+        inputCostPerMtok: route === "chatgpt" ? undefined : price(priceIn),
+        outputCostPerMtok: route === "chatgpt" ? undefined : price(priceOut),
+        cachedInputCostPerMtok: route === "chatgpt" ? undefined : price(priceCached),
+      });
       setApiKey("");
     }, true);
 
@@ -254,6 +268,28 @@ export const SetupTab: React.FC<{
                     </label>
                   </>
                 )}
+                <div className="space-y-2 sm:col-span-2">
+                  <p className="text-sm font-medium">Prices (optional, but set them)</p>
+                  <p className="text-xs text-muted-foreground">
+                    Dollars per million tokens, from your provider's model page. Strix stops a scan at the spend cap using its own price guess, and the
+                    guess can be far too high for a model it does not know, so a scan stops while your real bill is still tiny. Real prices make the cap
+                    follow the bill. Cached input is often much cheaper or free.
+                  </p>
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="sec-price-in">Input</Label>
+                      <Input id="sec-price-in" inputMode="decimal" placeholder="0.45" value={priceIn} onChange={(e) => setPriceIn(e.target.value)} data-testid="price-in" />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="sec-price-out">Output</Label>
+                      <Input id="sec-price-out" inputMode="decimal" placeholder="2.00" value={priceOut} onChange={(e) => setPriceOut(e.target.value)} data-testid="price-out" />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="sec-price-cached">Cached input</Label>
+                      <Input id="sec-price-cached" inputMode="decimal" placeholder="0" value={priceCached} onChange={(e) => setPriceCached(e.target.value)} data-testid="price-cached" />
+                    </div>
+                  </div>
+                </div>
                 <div className="sm:col-span-2">
                   <Button type="button" disabled={busy} onClick={() => void save()} data-testid="save-model">
                     {busy && <Spinner size="sm" aria-hidden />} Save model

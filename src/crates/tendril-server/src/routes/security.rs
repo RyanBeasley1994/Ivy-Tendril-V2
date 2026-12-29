@@ -83,6 +83,12 @@ pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
+/// Strix names its own run folders (`propsuite-com_4511`), so underscores are allowed there too. Still one
+/// plain folder name: no dots, slashes or anything that could leave the data folder.
+pub fn valid_run_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 120 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 // ---------------------------------------------------------------------------------------------
 // Model settings
 // ---------------------------------------------------------------------------------------------
@@ -95,6 +101,11 @@ pub struct ModelBody {
     pub base_url: Option<String>,
     pub api_key: Option<String>,
     pub chat_completions: Option<bool>,
+    /// Dollars per million tokens. Strix enforces the spend cap from its own price guess unless it is told
+    /// the real prices, and a wrong guess stops a scan far below the cap (or lets it run past it).
+    pub input_cost_per_mtok: Option<f64>,
+    pub output_cost_per_mtok: Option<f64>,
+    pub cached_input_cost_per_mtok: Option<f64>,
 }
 
 pub fn save_model(dir: &FsPath, body: &ModelBody) -> Result<(), String> {
@@ -115,6 +126,17 @@ pub fn save_model(dir: &FsPath, body: &ModelBody) -> Result<(), String> {
                 .or_else(|| existing.get("apiKey").and_then(Value::as_str).map(str::to_string))
                 .ok_or("Paste the API key")?;
             config["apiKey"] = json!(key);
+            for (field, value) in [
+                ("inputCostPerMtok", body.input_cost_per_mtok),
+                ("outputCostPerMtok", body.output_cost_per_mtok),
+                ("cachedInputCostPerMtok", body.cached_input_cost_per_mtok),
+            ] {
+                match value {
+                    Some(v) if v.is_finite() && v >= 0.0 => config[field] = json!(v),
+                    Some(_) => return Err("Prices must be numbers of dollars per million tokens, zero or more".to_string()),
+                    None => {}
+                }
+            }
             if body.route == "custom" {
                 let base = body.base_url.as_deref().map(str::trim).filter(|b| !b.is_empty()).ok_or("Enter the API base URL")?;
                 if !(base.starts_with("https://") || base.starts_with("http://")) {
@@ -137,6 +159,9 @@ pub fn model_view(dir: &FsPath) -> Value {
         "model": config.get("model"),
         "baseUrl": config.get("baseUrl"),
         "chatCompletions": config.get("chatCompletions"),
+        "inputCostPerMtok": config.get("inputCostPerMtok"),
+        "outputCostPerMtok": config.get("outputCostPerMtok"),
+        "cachedInputCostPerMtok": config.get("cachedInputCostPerMtok"),
         "hasKey": config.get("apiKey").and_then(Value::as_str).is_some_and(|k| !k.is_empty()),
     })
 }
@@ -279,7 +304,7 @@ pub fn scan_detail(dir: &FsPath, id: &str) -> Option<Value> {
     let mut entry = scan_entry(dir, id);
     entry["log"] = json!(tail(&log, 8000));
     // Strix names its own run folder; the runner records which one this scan produced.
-    let strix_run = entry["status"]["strixRun"].as_str().filter(|n| valid_id(n)).map(str::to_string);
+    let strix_run = entry["status"]["strixRun"].as_str().filter(|n| valid_run_name(n)).map(str::to_string);
     entry["reports"] = json!(match strix_run {
         Some(name) => reports(&dir.join("work").join("strix_runs").join(name)),
         None => Vec::new(),
@@ -411,7 +436,25 @@ mod tests {
             base_url: base.map(Into::into),
             api_key: key.map(Into::into),
             chat_completions: None,
+            input_cost_per_mtok: None,
+            output_cost_per_mtok: None,
+            cached_input_cost_per_mtok: None,
         }
+    }
+
+    #[test]
+    fn prices_are_saved_for_the_runner_and_bad_ones_refused() {
+        let d = dir();
+        let mut b = body("custom", Some("m"), Some("https://ai.example/v1"), Some("k"));
+        b.input_cost_per_mtok = Some(0.45);
+        b.output_cost_per_mtok = Some(2.0);
+        b.cached_input_cost_per_mtok = Some(0.0);
+        save_model(d.path(), &b).unwrap();
+        let config = read_json(&d.path().join("config.json")).unwrap();
+        assert_eq!((config["inputCostPerMtok"].as_f64(), config["outputCostPerMtok"].as_f64(), config["cachedInputCostPerMtok"].as_f64()), (Some(0.45), Some(2.0), Some(0.0)));
+        assert_eq!(model_view(d.path())["inputCostPerMtok"], json!(0.45));
+        b.input_cost_per_mtok = Some(-1.0);
+        assert!(save_model(d.path(), &b).is_err());
     }
 
     #[test]
@@ -473,10 +516,10 @@ mod tests {
     fn detail_reads_log_and_reports_and_status_reports_the_runner() {
         let d = dir();
         let run = d.path().join("runs").join("100-abc");
-        let strix_run = d.path().join("work").join("strix_runs").join("r1");
+        let strix_run = d.path().join("work").join("strix_runs").join("prop-com_4511");
         std::fs::create_dir_all(&run).unwrap();
         std::fs::create_dir_all(&strix_run).unwrap();
-        std::fs::write(run.join("status.json"), r#"{"state":"done","foundIssues":true,"strixRun":"r1"}"#).unwrap();
+        std::fs::write(run.join("status.json"), r#"{"state":"done","foundIssues":true,"strixRun":"prop-com_4511"}"#).unwrap();
         std::fs::write(run.join("log.txt"), "scanning\nfound 1 issue").unwrap();
         std::fs::write(strix_run.join("report.md"), "# SQL injection").unwrap();
         let detail = scan_detail(d.path(), "100-abc").unwrap();
