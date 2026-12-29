@@ -14,6 +14,10 @@
 //! for hundreds of thousands of tokens per call. Once a turn's context passes [`MAX_CONTEXT_TOKENS`]
 //! the session is forgotten and the next turn opens a fresh one: briefing, the project's snapshot, the
 //! Goals memory and the latest messages, which is everything a manager is told to rely on anyway.
+//!
+//! **Compacting.** Before it is forgotten, the manager gets one last turn in that session to write a
+//! handover ([`compaction_prompt`]): open work, decisions, promises. It is kept ([`save_handover`]) and
+//! opens the next fresh session's state ([`handover_section`]), then dropped once that session has run.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -86,6 +90,78 @@ pub fn forget(tendril_home: &Path, chat_session: &str) {
     }
 }
 
+/// What starts the turn that asks a manager for its handover. Recognised by this prefix, so the turn
+/// can be told from an ordinary one without a new kind of message.
+pub const COMPACT_MARKER: &str = "[Forge context handover]";
+
+/// Longest handover kept: it is read at the start of every fresh session until one opens successfully.
+const MAX_HANDOVER_CHARS: usize = 6000;
+
+/// The request a manager gets when its context has outgrown [`MAX_CONTEXT_TOKENS`]: one last turn, in
+/// the session that holds everything, to write down what a fresh session must know.
+pub fn compaction_prompt() -> String {
+    format!(
+        "{COMPACT_MARKER} This conversation has grown too long and restarts with a fresh context after this reply. \
+Do not use tools and do not act on anything. Write a handover for yourself, as plain text, under 600 words:\n\
+1. What you were asked to do and where it stands.\n\
+2. Decisions made, and why.\n\
+3. Work in flight (missions, workers, pull requests, things you are waiting on), with ids.\n\
+4. What you promised, or must check back on.\n\
+5. Anything the operator said that must still be respected.\n\
+Leave out what the Goals memory and the project snapshot already hold."
+    )
+}
+
+/// Whether a prompt is the handover request.
+pub fn is_compaction_prompt(prompt: &str) -> bool {
+    prompt.trim_start().starts_with(COMPACT_MARKER)
+}
+
+fn handover_path(tendril_home: &Path) -> PathBuf {
+    tendril_home.join("manager-handovers.json")
+}
+
+fn read_handovers(tendril_home: &Path) -> HashMap<String, String> {
+    std::fs::read_to_string(handover_path(tendril_home))
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// Keeps what a manager wrote for its next session. An empty reply keeps nothing.
+pub fn save_handover(tendril_home: &Path, chat_session: &str, text: &str) {
+    let text = text.trim();
+    if text.is_empty() {
+        return;
+    }
+    let mut all = read_handovers(tendril_home);
+    let kept: String = text.chars().take(MAX_HANDOVER_CHARS).collect();
+    all.insert(chat_session.to_string(), kept);
+    let _ = std::fs::write(handover_path(tendril_home), serde_json::to_vec_pretty(&all).unwrap_or_default());
+}
+
+/// The handover waiting for a chat session's next fresh session, if there is one.
+pub fn handover(tendril_home: &Path, chat_session: &str) -> Option<String> {
+    read_handovers(tendril_home).remove(chat_session).filter(|t| !t.trim().is_empty())
+}
+
+/// Drops a handover once the session it was for has opened.
+pub fn clear_handover(tendril_home: &Path, chat_session: &str) {
+    let mut all = read_handovers(tendril_home);
+    if all.remove(chat_session).is_some() {
+        let _ = std::fs::write(handover_path(tendril_home), serde_json::to_vec_pretty(&all).unwrap_or_default());
+    }
+}
+
+/// The handover as the section a fresh session's prompt opens its state with.
+pub fn handover_section(text: &str) -> String {
+    format!(
+        "# Handover from your previous session\nYour earlier context was compacted. This is what you wrote for yourself \
+then. It can be a little out of date, so check the project snapshot and the Goals memory before acting on it.\n\n{}\n\n---\n\n",
+        text.trim()
+    )
+}
+
 /// How large a manager's resumed context may grow before its next turn starts a fresh session.
 pub const MAX_CONTEXT_TOKENS: u64 = 120_000;
 
@@ -140,6 +216,39 @@ mod tests {
             Some(900)
         );
         assert_ne!(super::briefing_key("a"), super::briefing_key("b"));
+    }
+
+    #[test]
+    fn the_handover_request_is_recognised_and_asks_for_no_action() {
+        let prompt = super::compaction_prompt();
+        assert!(super::is_compaction_prompt(&prompt));
+        assert!(super::is_compaction_prompt(&format!("  {prompt}")));
+        assert!(!super::is_compaction_prompt("Please check the deploy."));
+        assert!(prompt.contains("Do not use tools"));
+    }
+
+    #[test]
+    fn a_handover_waits_for_the_next_session_and_goes_once_it_has_opened() {
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(super::handover(home.path(), "manager-acme"), None);
+        super::save_handover(home.path(), "manager-acme", "   ");
+        assert_eq!(super::handover(home.path(), "manager-acme"), None);
+        super::save_handover(home.path(), "manager-acme", "  Waiting on PR 12.  ");
+        super::save_handover(home.path(), "manager-other", "Other project.");
+        assert_eq!(super::handover(home.path(), "manager-acme").as_deref(), Some("Waiting on PR 12."));
+        super::clear_handover(home.path(), "manager-acme");
+        assert_eq!(super::handover(home.path(), "manager-acme"), None);
+        assert_eq!(super::handover(home.path(), "manager-other").as_deref(), Some("Other project."));
+        let section = super::handover_section("Waiting on PR 12.");
+        assert!(section.starts_with("# Handover from your previous session"));
+        assert!(section.contains("Waiting on PR 12."));
+    }
+
+    #[test]
+    fn a_long_handover_is_cut_to_the_cap() {
+        let home = tempfile::tempdir().unwrap();
+        super::save_handover(home.path(), "manager-acme", &"x".repeat(20_000));
+        assert_eq!(super::handover(home.path(), "manager-acme").unwrap().chars().count(), 6000);
     }
 
     #[test]

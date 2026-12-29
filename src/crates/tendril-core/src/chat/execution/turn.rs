@@ -332,6 +332,15 @@ impl ChatExecutionManager {
                     }
                     (None, _) => &current_history,
                 };
+                // A fresh manager session opens with the handover its last one wrote, until one has run.
+                let handover = (is_manager && plain_dir.is_none() && resumed.is_none())
+                    .then(|| crate::chat::agent_session::handover(&mgr.tendril_home, &s_id))
+                    .flatten();
+                let state_text: Option<String> = match (&handover, manager_state.as_deref()) {
+                    (Some(h), Some(state)) => Some(format!("{}{state}", crate::chat::agent_session::handover_section(h))),
+                    (Some(h), None) => Some(crate::chat::agent_session::handover_section(h)),
+                    (None, state) => state.map(str::to_string),
+                };
                 let mut built_prompt = if plain_dir.is_some() {
                     crate::chat::plain::prompt(replayed, &current_prompt)
                 } else {
@@ -341,7 +350,7 @@ impl ChatExecutionManager {
                         &s_id,
                         &current_role,
                         &mgr.spawned_jobs(&s_id).await,
-                        manager_state.as_deref(),
+                        state_text.as_deref(),
                     )
                 };
                 if private.is_some() {
@@ -575,6 +584,8 @@ impl ChatExecutionManager {
                 let outcome = TurnOutcome::from_run(run_handle.await, stderr_tail);
                 let limit_message: Option<String>;
                 let said_nothing: bool;
+                // What a manager said once done, kept for the handover turn.
+                let mut captured_reply = String::new();
 
                 // The turn is over, so its buffer stops being live. The lock is held across the
                 // whole handover - deregister, snapshot, write - because this is the one flush an
@@ -598,6 +609,9 @@ impl ChatExecutionManager {
                     // Final message update & persistence
                     // A manager's reply is what it said once done, not its narration on the way.
                     let reply = if is_manager { final_reply(&buf.text, &buf.lines) } else { &buf.text };
+                    if is_manager {
+                        captured_reply = reply.to_string();
+                    }
                     mgr.finalize_message(
                         &s_id,
                         &current_assistant_msg_id,
@@ -624,10 +638,19 @@ impl ChatExecutionManager {
                         && said_nothing
                         && limit_message.is_none();
                     let outgrown = context_tokens > crate::chat::agent_session::MAX_CONTEXT_TOKENS;
-                    if outgrown {
-                        tracing::info!("manager {s_id}: context reached {context_tokens} tokens; the next turn opens a fresh session");
+                    // The turn that was asked for the handover: keep what it wrote, and end the session.
+                    let compacting = is_manager && crate::chat::agent_session::is_compaction_prompt(&current_prompt);
+                    if compacting && outcome.is_success() && !said_nothing {
+                        crate::chat::agent_session::save_handover(&mgr.tendril_home, &s_id, &captured_reply);
                     }
-                    if !lives_in_one_session || dead_resume || outgrown {
+                    // A manager that outgrew its context writes a handover first, in the session that holds
+                    // everything; the turn after that opens the fresh one. Any other turn that outgrew it
+                    // just starts over.
+                    let ask_for_handover = outgrown && !compacting && is_manager && lives_in_one_session && !dead_resume && outcome.is_success();
+                    if outgrown {
+                        tracing::info!("manager {s_id}: context reached {context_tokens} tokens; {}", if ask_for_handover { "asking for a handover before a fresh session" } else { "the next turn opens a fresh session" });
+                    }
+                    if !lives_in_one_session || dead_resume || compacting || (outgrown && !ask_for_handover) {
                         crate::chat::agent_session::forget(&mgr.tendril_home, &s_id);
                     } else if let Some(id) = agent_session_id.take().filter(|_| outcome.is_success()) {
                         crate::chat::agent_session::set(
@@ -635,6 +658,23 @@ impl ChatExecutionManager {
                             &s_id,
                             crate::chat::agent_session::AgentSession { id, directory: turn_directory.to_string_lossy().to_string(), briefing: briefing_fingerprint },
                         );
+                        // The fresh session this handover was for has opened.
+                        if handover.is_some() {
+                            crate::chat::agent_session::clear_handover(&mgr.tendril_home, &s_id);
+                        }
+                    }
+                    if ask_for_handover {
+                        mgr.enqueue_message_first(
+                            &s_id,
+                            crate::chat::ChatQueuedItem {
+                                id: Uuid::new_v4().to_string(),
+                                prompt: crate::chat::agent_session::compaction_prompt(),
+                                attachments: None,
+                                created_at: Utc::now(),
+                                role: Some("system".to_string()),
+                            },
+                        )
+                        .await;
                     }
                     // Run the request a dead resume swallowed again: with the session forgotten, that
                     // opens a fresh one with the recent conversation replayed. Once only, because that
@@ -684,6 +724,7 @@ impl ChatExecutionManager {
                     // the conversation.
                     if super::super::manager_brief::is_manager_session(&s_id)
                         && next_item.role.as_deref().is_some_and(is_event_role)
+                        && !crate::chat::agent_session::is_compaction_prompt(&next_item.prompt)
                     {
                         while let Some(more) = mgr.dequeue_event(&s_id).await {
                             next_item.prompt.push_str("\n\nAlso, while you were busy:\n");
