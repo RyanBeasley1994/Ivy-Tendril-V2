@@ -25,7 +25,9 @@ import {
 import { Settings, Info } from "lucide-react";
 import type { Job, ProjectSummary, ServiceInfo } from "../types/api";
 import { SidebarGroups } from "./shell/SidebarGroups";
+import { ShellRail } from "./shell/ShellRail";
 import { SidebarQuickRow } from "./shell/SidebarQuickRow";
+import { SidebarSearchRow } from "./shell/SidebarSearchRow";
 import { OfflineBanner } from "../components/OfflineBanner";
 // Lazy for the same budget, behind a placeholder of its own height so the page never shifts when
 // it arrives.
@@ -550,16 +552,53 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({
                 badges={{ managers: managersNeedYou }}
               />
             ),
-            // No brand row: Support, Insights and the fold button are the header, so the sidebar opens
-            // on what it is for. Folded, the same component is the rail's unfold button and two icons.
-            SidebarHeader: (
-              <SidebarQuickRow
+            // The icon rail (places, fold button, settings) sits beside the list pane; the pane opens on
+            // search and a new-project button, then the projects.
+            Rail: (
+              <ShellRail
                 activeNav={activeNav}
                 supportUnread={supportUnread}
                 supportLabel={t("sidebar.nav.support")}
                 insightsLabel={t("sidebar.nav.insights")}
                 onSelectNav={onSelectNav}
+                footer={
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label={t("sidebar.settings")}
+                        title={t("sidebar.settings")}
+                        data-testid="rail-settings"
+                        className={`grid size-10 shrink-0 place-items-center rounded-xl transition-colors ${
+                          activeNav === "settings" || activeNav.startsWith("settings:")
+                            ? "bg-foreground/10 text-foreground"
+                            : "text-muted-foreground hover:bg-secondary hover:text-foreground"
+                        }`}
+                      >
+                        <Settings className="size-[18px]" aria-hidden="true" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent side="right" align="end" data-drawer-close className="z-[100]">
+                      {renderMenuItems(settingsMenuItems)}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                }
               />
+            ),
+            // The phone drawer has no rail, so it keeps the quick row (Support, Security, Insights).
+            SidebarHeader: (
+              <div className="flex flex-col gap-2">
+                <div className="md:hidden">
+                  <SidebarQuickRow
+                    activeNav={activeNav}
+                    supportUnread={supportUnread}
+                    supportLabel={t("sidebar.nav.support")}
+                    insightsLabel={t("sidebar.nav.insights")}
+                    onSelectNav={onSelectNav}
+                  />
+                </div>
+                <SidebarSearchRow onSearch={onPlanSearch} onAddProject={onAddProject} />
+              </div>
             ),
             SidebarBody: (
               <>
@@ -605,6 +644,7 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({
                 </React.Suspense>
               </>
             ),
+            // On a desktop the settings button lives in the rail; the footer is the phone drawer's.
             SidebarFooter: (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>

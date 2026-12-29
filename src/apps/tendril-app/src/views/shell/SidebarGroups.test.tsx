@@ -48,6 +48,15 @@ test("global chat and the overview stay accessible above filtered projects", asy
   fireEvent.click(await screen.findByText("Needs you"));
   fireEvent.click(screen.getByRole("button", {name:"Global chat"}));
   expect(navigate).toHaveBeenCalledWith("global-chat");
-  fireEvent.click(screen.getByRole("button", {name:"Projects"}));
-  expect(navigate).toHaveBeenCalledWith("projects");
+});
+
+test("the All and Unread tabs switch what the list shows", async () => {
+  render(<SidebarGroups projects={projects} jobs={[]} activeProject={null} onOpenProject={vi.fn()} />);
+  const all = await screen.findByTestId("sidebar-tab-all");
+  expect(all.getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(screen.getByTestId("sidebar-tab-unread"));
+  expect(screen.getByTestId("sidebar-tab-unread").getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByTestId("sidebar-tab-all").getAttribute("aria-selected")).toBe("false");
+  fireEvent.click(screen.getByTestId("sidebar-tab-all"));
+  expect(screen.getByTestId("sidebar-tab-all").getAttribute("aria-selected")).toBe("true");
 });

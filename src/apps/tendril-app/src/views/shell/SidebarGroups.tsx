@@ -94,6 +94,28 @@ const CONTEXT: MenuKit = {
   Separator: ContextMenuSeparator,
 };
 
+/** "21:58" for today, "28 Dec" before. */
+const shortTime = (iso?: string | null): string => {
+  if (!iso) return "";
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "";
+  const now = new Date();
+  return at.toDateString() === now.toDateString()
+    ? at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
+    : at.toLocaleDateString([], { day: "numeric", month: "short" });
+};
+
+/** A soft two-tone tile for a project: its colour when it has one, else a hue from its name. */
+const avatarBackground = (name: string, tint?: string): string => {
+  if (tint) {
+    const c = ivyColorVar(tint);
+    return `linear-gradient(145deg, color-mix(in oklab, ${c} 75%, white), color-mix(in oklab, ${c} 55%, #000))`;
+  }
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  return `linear-gradient(145deg, hsl(${h} 70% 68%), hsl(${(h + 40) % 360} 65% 52%))`;
+};
+
 const STATE_KEY = "projectGroups";
 const OTHER_ID = "__other";
 
@@ -112,7 +134,7 @@ const load = async (): Promise<{ groups: Group[]; otherCollapsed: boolean }> => 
 
 const newId = () => Math.random().toString(36).slice(2, 10);
 
-type Activity = { busy: boolean; needsYou: number; unread: boolean; detail?: string };
+type Activity = { busy: boolean; needsYou: number; unread: boolean; detail?: string; at?: string | null };
 const filters = {
   all: "All projects",
   needs: "Needs you",
@@ -205,7 +227,7 @@ export const SidebarGroups: React.FC<Props> = ({
                 : s.runningJobs.length
                   ? "Queued"
                   : s.followUp || undefined;
-      out[p.name] = { busy, needsYou, unread: unread.has(p.name), detail };
+      out[p.name] = { busy, needsYou, unread: unread.has(p.name), detail, at: a?.lastReplyAt ?? a?.updatedAt ?? null };
     }
     return out;
   }, [projects, missions, jobs, activity, unread]);
@@ -310,43 +332,32 @@ export const SidebarGroups: React.FC<Props> = ({
           onClick={() => onOpenProject(project)}
           aria-current={activeProject === project ? "page" : undefined}
           className={cn(
-            "flex min-h-9 w-full items-center gap-2.5 rounded-lg py-1.5 text-left text-[13px] transition-colors",
-            filtering || !groups.length ? "pl-2.5" : "pl-6",
+            "flex min-h-[64px] w-full items-center gap-3 rounded-2xl py-2 text-left text-[14px] transition-colors",
+            filtering || !groups.length ? "pl-2.5" : "pl-5",
             groupId !== OTHER_ID ? "pr-8" : "pr-2",
             activeProject === project
-              ? "bg-primary/10 font-medium text-foreground shadow-[inset_2px_0_var(--primary)]"
+              ? "bg-foreground/10 text-foreground"
               : s.unread
-                ? "bg-primary/12 font-medium text-foreground shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--primary)_35%,transparent)] hover:bg-primary/18"
-                : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
+                ? "text-foreground hover:bg-secondary/60"
+                : "text-foreground/90 hover:bg-secondary/60",
           )}
           title={s.unread ? "The manager has replied" : undefined}
         >
           <span
             aria-hidden="true"
-            style={
-              tint
-                ? {
-                    backgroundColor: `color-mix(in oklab, ${ivyColorVar(tint)} 18%, transparent)`,
-                    color: "var(--foreground)",
-                  }
-                : undefined
-            }
-            className={cn(
-              "grid size-6 shrink-0 place-items-center rounded-md text-[11px] font-semibold uppercase",
-              activeProject === project
-                ? "bg-primary/20 text-foreground"
-                : "bg-secondary text-muted-foreground",
-            )}
+            style={{ background: avatarBackground(project, tint) }}
+            className="grid size-11 shrink-0 place-items-center rounded-2xl text-[17px] font-semibold uppercase text-white shadow-sm"
           >
             {Array.from(project)[0]}
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate">{project}</span>
-            {s.detail && (
-              <span className="block truncate text-[11px] font-normal text-muted-foreground">
-                {s.detail}
-              </span>
-            )}
+            <span className="flex items-baseline gap-2">
+              <span className={cn("min-w-0 flex-1 truncate text-[15px]", s.unread ? "font-semibold" : "font-medium")}>{project}</span>
+              {s.at && <span className="shrink-0 text-[12px] font-normal tabular-nums text-muted-foreground">{shortTime(s.at)}</span>}
+            </span>
+            <span className="block truncate text-[13px] font-normal text-muted-foreground">
+              {s.detail ?? "\u00a0"}
+            </span>
           </span>
           {!s.needsYou && <ActivityDot busy={s.busy} needsYou={0} unread={s.unread} />}
           {s.needsYou > 0 && (
@@ -493,7 +504,7 @@ export const SidebarGroups: React.FC<Props> = ({
       {onNavigate && (
         <button type="button" onClick={() => onNavigate("global-chat")}
           aria-current={currentPage === "global-chat" ? "page" : undefined}
-          className={cn("mb-3 flex w-full shrink-0 items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left text-[13px] font-medium transition-colors",
+          className={cn("mb-3 flex w-full shrink-0 items-center gap-2.5 rounded-lg border px-3 py-2.5 md:hidden text-left text-[13px] font-medium transition-colors",
             currentPage === "global-chat" ? "border-primary/50 bg-primary/15 text-foreground" : "border-border bg-card text-foreground hover:bg-secondary")}>
           <Orbit className="size-4 shrink-0 text-primary" aria-hidden="true" />
           Global chat
@@ -502,10 +513,24 @@ export const SidebarGroups: React.FC<Props> = ({
         </button>
       )}
       <div className="flex shrink-0 items-center gap-2 px-2 pb-2">
-        <button type="button" onClick={() => onNavigate?.("projects")}
-          aria-current={currentPage === "projects" ? "page" : undefined}
-          className="text-[13px] font-semibold text-foreground hover:text-primary">Projects</button>
-        <span className="font-mono text-[11px] text-muted-foreground">{names.size}</span>
+        <div className="flex items-center gap-1" role="tablist" aria-label="Show projects">
+          {([["all", "All"], ["unread", "Unread"]] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={filter === id}
+              onClick={() => setFilter(id)}
+              data-testid={`sidebar-tab-${id}`}
+              className={cn(
+                "-mb-px border-b-2 px-2 py-1.5 text-[14px] transition-colors",
+                filter === id ? "border-foreground font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button

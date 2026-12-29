@@ -17,6 +17,9 @@ interface TendrilShellProps extends ShellWidgetProps {
   activeSessionIndex?: number | null;
   hasTabs?: boolean;
   slots?: {
+    /** A slim column of icons left of the sidebar, always visible: the app's places. With it, folding the
+     *  sidebar hides the list pane and leaves the rail. */
+    Rail?: React.ReactNode;
     SidebarHeader?: React.ReactNode;
     SidebarBody?: React.ReactNode;
     SidebarFooter?: React.ReactNode;
@@ -194,6 +197,7 @@ export const TendrilShell: React.FC<TendrilShellProps> = ({
          in one place instead: `AppDescriptor.fullBleed` in the app registry, read by `ShellLayout`. */
         className="tsh-root"
         data-collapsed={effectiveCollapsed}
+        data-has-rail={!mobile && !!slots?.Rail}
         data-mobile={mobile}
         data-drawer-open={drawerOpen}
         data-resizing={isDragging}
@@ -222,6 +226,11 @@ export const TendrilShell: React.FC<TendrilShellProps> = ({
           <div className="tsh-backdrop" aria-hidden="true" onClick={() => setDrawerOpen(false)} />
         )}
         <ShellContext.Provider value={{ collapsed: effectiveCollapsed, toggle }}>
+          {!mobile && slots?.Rail && (
+            <div className="tsh-rail" data-testid="shell-rail">
+              {slots.Rail}
+            </div>
+          )}
           <div
             className="tsh-sidebar"
             aria-hidden={mobile && !drawerOpen ? true : undefined}
