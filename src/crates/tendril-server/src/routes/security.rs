@@ -223,8 +223,55 @@ fn stage_code_target_in(value: &str, workspace: &FsPath) -> Result<String, Strin
     let dest = workspace.join(".strix-scans").join(&name);
     let _ = std::fs::remove_dir_all(&dest);
     let mut budget: u64 = 2 * 1024 * 1024 * 1024;
-    copy_tree(&real, &dest, &mut budget).map_err(|e| format!("Could not copy {value} for the scan: {e}"))?;
+    // A git checkout copies what git would show (tracked, plus untracked and not ignored), which leaves out
+    // every ignored build, cache and dependency folder however it is named.
+    let listed = if real.join(".git").exists() { git_file_list(&real) } else { None };
+    match listed {
+        Some(files) => copy_listed(&real, &dest, &files, &mut budget),
+        None => copy_tree(&real, &dest, &mut budget),
+    }
+    .map_err(|e| format!("Could not copy {value} for the scan: {e}"))?;
     Ok(format!("/workspace/.strix-scans/{name}"))
+}
+
+/// Files over this size are binaries, dumps or archives, not code a scan needs.
+const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
+
+fn git_file_list(repo: &FsPath) -> Option<Vec<String>> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).split('\0').filter(|f| !f.is_empty()).map(str::to_string).collect())
+}
+
+fn copy_listed(from: &FsPath, to: &FsPath, files: &[String], budget: &mut u64) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    for rel in files {
+        if rel.split('/').any(|c| c == "..") {
+            continue;
+        }
+        let src = from.join(rel);
+        let Ok(meta) = std::fs::symlink_metadata(&src) else { continue };
+        if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+            continue;
+        }
+        if meta.len() > *budget {
+            return Err("the tracked files are over 2 GB".to_string());
+        }
+        *budget -= meta.len();
+        let dst = to.join(rel);
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::copy(&src, &dst).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 fn copy_tree(from: &FsPath, to: &FsPath, budget: &mut u64) -> Result<(), String> {
@@ -242,6 +289,9 @@ fn copy_tree(from: &FsPath, to: &FsPath, budget: &mut u64) -> Result<(), String>
             copy_tree(&entry.path(), &to.join(&name), budget)?;
         } else if kind.is_file() {
             let len = entry.metadata().map_err(|e| e.to_string())?.len();
+            if len > MAX_FILE_BYTES {
+                continue;
+            }
             if len > *budget {
                 return Err("the folder is over 2 GB once build folders are left out".to_string());
             }
@@ -687,6 +737,27 @@ mod stage_tests {
         assert!(copy.join("src/a.txt").is_file());
         assert!(!copy.join("node_modules").exists());
         assert!(!copy.join(".git").exists());
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn a_git_checkout_copies_only_what_git_shows() {
+        let base = std::env::temp_dir().join(format!("strix-stage-{}", uuid::Uuid::new_v4().simple()));
+        let ws = base.join("workspace");
+        let repo = base.join("home/app");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(repo.join("big-cache")).unwrap();
+        std::fs::write(repo.join(".gitignore"), "big-cache/\n").unwrap();
+        std::fs::write(repo.join("keep.txt"), "hi").unwrap();
+        std::fs::write(repo.join("big-cache/x.bin"), "no").unwrap();
+        let ok = std::process::Command::new("git").arg("-C").arg(&repo).args(["init", "-q"]).status().map(|s| s.success()).unwrap_or(false);
+        if !ok {
+            return;
+        }
+        let out = stage_code_target_in(repo.to_str().unwrap(), &ws).unwrap();
+        let copy = ws.join(out.trim_start_matches("/workspace/"));
+        assert!(copy.join("keep.txt").is_file());
+        assert!(!copy.join("big-cache").exists());
         std::fs::remove_dir_all(&base).ok();
     }
 
