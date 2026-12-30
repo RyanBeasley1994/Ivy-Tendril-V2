@@ -199,6 +199,59 @@ pub fn host_path(value: &str, host_root: Option<&str>) -> String {
     }
 }
 
+/// Strix can only reach the repos mount (`/workspace` here). A project's own checkout lives in the Tendril
+/// home, which the scanner cannot see, so a code target outside `/workspace` is copied to
+/// `/workspace/.strix-scans/<name>` (a fresh copy each scan, without `.git` and build folders) and that copy
+/// is what gets scanned. Targets already under `/workspace`, and anything that is not a folder, pass through.
+pub fn stage_code_target(value: &str) -> Result<String, String> {
+    stage_code_target_in(value, FsPath::new("/workspace"))
+}
+
+fn stage_code_target_in(value: &str, workspace: &FsPath) -> Result<String, String> {
+    let src = FsPath::new(value);
+    if value.starts_with("/workspace") || !workspace.is_dir() || !src.is_dir() {
+        return Ok(value.to_string());
+    }
+    let real = std::fs::canonicalize(src).map_err(|e| format!("Cannot read {value}: {e}"))?;
+    let parts: Vec<String> = real
+        .components()
+        .rev()
+        .take(2)
+        .map(|c| c.as_os_str().to_string_lossy().chars().map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '-' }).collect())
+        .collect();
+    let name = parts.into_iter().rev().collect::<Vec<_>>().join("-");
+    let dest = workspace.join(".strix-scans").join(&name);
+    let _ = std::fs::remove_dir_all(&dest);
+    let mut budget: u64 = 2 * 1024 * 1024 * 1024;
+    copy_tree(&real, &dest, &mut budget).map_err(|e| format!("Could not copy {value} for the scan: {e}"))?;
+    Ok(format!("/workspace/.strix-scans/{name}"))
+}
+
+fn copy_tree(from: &FsPath, to: &FsPath, budget: &mut u64) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    for entry in std::fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        if kind.is_symlink() {
+            continue;
+        }
+        if kind.is_dir() {
+            if matches!(name.as_str(), ".git" | "node_modules" | "target" | ".venv" | "__pycache__" | ".next" | "dist") {
+                continue;
+            }
+            copy_tree(&entry.path(), &to.join(&name), budget)?;
+        } else if kind.is_file() {
+            let len = entry.metadata().map_err(|e| e.to_string())?.len();
+            if len > *budget {
+                return Err("the folder is over 2 GB once build folders are left out".to_string());
+            }
+            *budget -= len;
+            std::fs::copy(entry.path(), to.join(&name)).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 /// Continues a stopped or failed scan where it left off: same Strix run, same targets, new caps. Strix
 /// restores the targets and the agent team from the run itself, so the job only names the run.
 fn create_resume(dir: &FsPath, of: &str, body: &Value) -> Result<String, String> {
@@ -247,13 +300,17 @@ pub fn create_scan(dir: &FsPath, body: &Value) -> Result<String, String> {
     }
     let id = format!("{}-{}", now_secs(), &uuid::Uuid::new_v4().simple().to_string()[..8]);
     let host_root = std::env::var("TENDRIL_HOST_REPOS_PATH").ok();
-    let targets: Vec<Value> = targets
-        .iter()
-        .map(|t| match (t.get("type").and_then(Value::as_str), t.get("value").and_then(Value::as_str)) {
-            (Some("code"), Some(v)) => json!({ "type": "code", "value": host_path(v.trim(), host_root.as_deref()) }),
+    let mut staged: Vec<Value> = Vec::new();
+    for t in targets {
+        staged.push(match (t.get("type").and_then(Value::as_str), t.get("value").and_then(Value::as_str)) {
+            (Some("code"), Some(v)) => {
+                let visible = stage_code_target(v.trim())?;
+                json!({ "type": "code", "value": host_path(&visible, host_root.as_deref()) })
+            }
             _ => t.clone(),
-        })
-        .collect();
+        });
+    }
+    let targets = staged;
     let mut job = json!({ "targets": targets });
     for key in ["mode", "budget", "minutes", "instruction", "confirmedOwner"] {
         if let Some(v) = body.get(key) {
@@ -606,5 +663,37 @@ mod tests {
         assert_eq!(status_view(d.path())["targets"][0]["label"], "Site");
         assert!(save_targets(d.path(), &json!([{ "type": "x", "value": "y" }])).is_err());
         assert!(save_targets(d.path(), &json!("nope")).is_err());
+    }
+}
+
+#[cfg(test)]
+mod stage_tests {
+    use super::*;
+
+    #[test]
+    fn copies_a_target_outside_the_workspace_and_skips_heavy_folders() {
+        let base = std::env::temp_dir().join(format!("strix-stage-{}", uuid::Uuid::new_v4().simple()));
+        let ws = base.join("workspace");
+        let repo = base.join("home/Projects/p/Repos/o/app");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::create_dir_all(repo.join("node_modules/x")).unwrap();
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(repo.join("src/a.txt"), "hi").unwrap();
+        std::fs::write(repo.join("node_modules/x/b.txt"), "no").unwrap();
+        let out = stage_code_target_in(repo.to_str().unwrap(), &ws).unwrap();
+        assert!(out.starts_with("/workspace/.strix-scans/"));
+        let copy = ws.join(out.trim_start_matches("/workspace/"));
+        assert!(copy.join("src/a.txt").is_file());
+        assert!(!copy.join("node_modules").exists());
+        assert!(!copy.join(".git").exists());
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn leaves_workspace_and_missing_targets_alone() {
+        let ws = std::env::temp_dir();
+        assert_eq!(stage_code_target_in("/workspace/app", &ws).unwrap(), "/workspace/app");
+        assert_eq!(stage_code_target_in("/nope/missing", &ws).unwrap(), "/nope/missing");
     }
 }
