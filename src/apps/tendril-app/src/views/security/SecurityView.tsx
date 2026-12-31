@@ -18,7 +18,7 @@ const HeaderStat: React.FC<{ label: string; value: React.ReactNode; tone?: "succ
 
 export interface SecurityViewProps {
   projects: ProjectSummary[];
-  /** Opens a project's manager chat with the text as an unsent draft. */
+  /** Sends the text straight to a project's manager chat. */
   onSendToManager?: (project: string, text: string) => void;
   /** Injectable for tests. */
   api?: SecurityApi;
@@ -161,7 +161,7 @@ export const SecurityView: React.FC<SecurityViewProps> = ({ projects, api = defa
   const modelLabel = !status?.model?.route ? "not chosen" : status.model.route === "chatgpt" ? "ChatGPT" : status.model.route === "anthropic" ? "Anthropic" : "Custom";
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-5xl flex-col gap-4 overflow-y-auto p-6" data-testid="security-view">
+    <div className="mx-auto flex h-full w-full max-w-4xl flex-col gap-4 overflow-y-auto p-6" data-testid="security-view">
       <header className="space-y-4 rounded-2xl border border-border/80 bg-card/60 p-4">
         <div className="flex items-center gap-3">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">

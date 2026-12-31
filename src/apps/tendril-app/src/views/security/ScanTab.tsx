@@ -37,7 +37,7 @@ const clock = (seconds: number) => `${Math.floor(seconds / 60)}m ${String(second
 /** First markdown heading of a report, else its file name. */
 const reportTitle = (r: { name: string; text: string }) => /^#+\s+(.+)$/m.exec(r.text)?.[1]?.trim() || r.name;
 
-/** What the project manager is asked to do with a finding; the user reads and edits it before sending. */
+/** What the project manager is asked to do with a finding, sent straight to its chat. */
 export const managerDraft = (detail: ScanDetail, reports: { name: string; text: string }[]): string => {
   const where = (detail.targets ?? []).map((t) => t.label || t.value).join(", ");
   const body = reports.map((r) => `### ${reportTitle(r)}\n\n${r.text.slice(0, 6000)}`).join("\n\n---\n\n");
@@ -97,7 +97,7 @@ const ManagerBar: React.FC<{ projects: ProjectSummary[]; value: string; onChange
         <CheckCircle2 className="size-3.5" aria-hidden /> All sent, being handled
       </span>
     ) : (
-      <span className="text-xs text-muted-foreground">It opens as a draft in the manager chat, and you send it.</span>
+      <span className="text-xs text-muted-foreground">Sends straight to the manager's chat.</span>
     )}
   </div>
 );
