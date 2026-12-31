@@ -1,5 +1,11 @@
 import React from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { save } from "@tauri-apps/plugin-dialog";
 import { Check, Copy } from "lucide-react";
+import { describeBridgeError } from "../../types/api";
+import { notificationsStore } from "../../state/notificationsStore";
+import { isTauri } from "../../utils/tauri";
+import { markdownToPdf } from "./pdf";
 
 export const FINISHED = ["done", "failed", "stopped"];
 
@@ -116,38 +122,32 @@ export function markdownToHtml(md: string): string {
   return out.join("\n");
 }
 
-/** Prints a report to PDF through the system print panel ("Save as PDF"), via a detached iframe
- * so it never touches the app's own layout or styles. No new dependency for something this simple. */
-export function exportReportAsPdf(title: string, markdown: string): void {
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1a1a1a; max-width: 760px; margin: 2rem auto; padding: 0 1.5rem; line-height: 1.55; }
-    h1, h2, h3 { line-height: 1.25; }
-    h1 { font-size: 1.5rem; border-bottom: 1px solid #ddd; padding-bottom: .4rem; }
-    h2 { font-size: 1.2rem; margin-top: 1.5rem; }
-    h3 { font-size: 1.05rem; }
-    pre { background: #f4f4f5; padding: .75rem 1rem; border-radius: 8px; overflow-x: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
-    code { background: #f4f4f5; padding: .1rem .3rem; border-radius: 4px; font-size: 0.9em; }
-    pre code { background: none; padding: 0; }
-    blockquote { border-left: 3px solid #ccc; margin: 0; padding-left: 1rem; color: #555; }
-    @media print { body { margin: 0; padding: 1rem; } }
-  </style></head><body>${markdownToHtml(markdown)}</body></html>`;
-
-  const iframe = document.createElement("iframe");
-  iframe.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;";
-  document.body.appendChild(iframe);
-  const cleanup = () => iframe.remove();
-  iframe.onload = () => {
-    const win = iframe.contentWindow;
-    if (!win) {
-      cleanup();
+/** Saves a report as a PDF: a save dialog in the desktop app, a download in a browser. The PDF is built
+ * here (see pdf.ts) because the desktop webview has no print panel to "Save as PDF" from. */
+export async function exportReportAsPdf(title: string, markdown: string): Promise<void> {
+  const bytes = markdownToPdf(markdown);
+  const name = `${title.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "security-report"}.pdf`;
+  try {
+    if (isTauri()) {
+      const path = await save({ defaultPath: name, filters: [{ name: "PDF", extensions: ["pdf"] }] });
+      if (!path) return;
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      await invoke("cmd_save_file", { path, dataBase64: btoa(bin) });
+      notificationsStore.notifySuccess("Saved", `Saved ${name}.`);
       return;
     }
-    win.addEventListener("afterprint", cleanup, { once: true });
-    win.focus();
-    win.print();
-    setTimeout(cleanup, 60_000);
-  };
-  iframe.srcdoc = html;
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/pdf" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  } catch (e) {
+    notificationsStore.notifyError(describeBridgeError(e), "Could not save the PDF");
+  }
 }
 
 export interface Fix {

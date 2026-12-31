@@ -28,3 +28,20 @@ test("escapes HTML so a finding cannot inject markup into the printed page", () 
   expect(html).not.toContain("<script>");
   expect(html).toContain("&lt;script&gt;");
 });
+
+import { markdownToPdf } from "./pdf";
+
+test("a report becomes a well-formed PDF holding its text, across pages", () => {
+  const long = Array.from({ length: 160 }, (_, i) => `- finding line ${i} with (parens) and a \\ slash`).join("\n");
+  const bytes = markdownToPdf(`# SQL injection\n\nUser input reaches **the query**.\n\n\`\`\`\nSELECT * FROM t\n\`\`\`\n\n${long}`);
+  const text = new TextDecoder("latin1").decode(bytes);
+  expect(text.startsWith("%PDF-1.4")).toBe(true);
+  expect(text.trimEnd().endsWith("%%EOF")).toBe(true);
+  expect(text).toContain("(SQL injection) Tj");
+  expect(text).toContain("SELECT * FROM t");
+  expect(text).toContain("\\(parens\\)");
+  expect(/\/Count (\d+)/.exec(text)![1]).not.toBe("1");
+  // The xref offset points at the table.
+  const start = Number(/startxref\n(\d+)/.exec(text)![1]);
+  expect(text.slice(start, start + 4)).toBe("xref");
+});
