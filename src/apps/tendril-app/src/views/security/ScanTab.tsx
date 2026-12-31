@@ -1,10 +1,10 @@
 import React from "react";
 import { Button, Input, Label, Spinner } from "@ivy-interactive/components/ui";
-import { Bug, CheckCircle2, ExternalLink, FolderGit2, Gauge, Globe, LayoutDashboard, Play, Send, Square, Trash2 } from "lucide-react";
+import { Bug, CheckCircle2, ExternalLink, FileDown, FolderGit2, Gauge, Globe, LayoutDashboard, Play, Send, Square, Trash2 } from "lucide-react";
 import type { ScanDetail, ScanMode, SecurityApi, SecurityStatus, SecurityTarget } from "../../api/securityApi";
 import { describeBridgeError, type ProjectSummary } from "../../types/api";
 import { openUrl } from "../../utils/opener";
-import { diagnose, FINISHED, FixCard, stripAnsi } from "./parts";
+import { diagnose, exportReportAsPdf, FINISHED, FixCard, stripAnsi } from "./parts";
 
 /** Strix's live dashboard runs on this port in the scanner's container; the app forwards it. */
 const VIEWER_PORT = 8089;
@@ -253,6 +253,15 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
               <Bug className="size-4 text-destructive" aria-hidden /> Findings
               <span className="rounded-full bg-destructive/15 px-1.5 py-0.5 font-mono text-[11px] text-destructive">{detail.reports.length}</span>
             </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => exportReportAsPdf(targets.join(", ") || "Security scan report", detail.reports.map((r) => `# ${reportTitle(r)}\n\n${r.text}`).join("\n\n---\n\n"))}
+              data-testid="export-all-pdf"
+            >
+              <FileDown className="size-3.5" aria-hidden /> Export all as PDF
+            </Button>
           </div>
           {canSend && <ManagerBar projects={projectList} value={toProject} onChange={setManagerProject} count={detail.reports.length} allSent={allSent} onSendAll={() => sendToManager(detail.reports)} />}
           {detail.reports.map((r) => {
@@ -276,8 +285,11 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
                 </summary>
                 <div className="border-t border-border/60 p-3 pt-2.5">
                   <pre className="max-h-96 overflow-auto whitespace-pre-wrap text-[12px] leading-relaxed">{r.text}</pre>
-                  <div className="mt-2.5 flex items-center gap-3 border-t border-border/60 pt-2.5">
+                  <div className="mt-2.5 flex items-center gap-2 border-t border-border/60 pt-2.5">
                     <p className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">{r.name}</p>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => exportReportAsPdf(reportTitle(r), r.text)} data-testid="export-pdf">
+                      <FileDown className="size-3.5" aria-hidden /> PDF
+                    </Button>
                     {canSend && (
                       <Button type="button" size="sm" variant="outline" onClick={() => sendToManager([r])} data-testid="send-one">
                         <Send className="size-3.5" aria-hidden /> {record ? `Resend to ${toProject}` : `Send to ${toProject}`}

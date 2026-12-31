@@ -36,6 +36,120 @@ export const Cmd: React.FC<{ text: string; testId?: string }> = ({ text, testId 
   );
 };
 
+const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+const inlineMd = (s: string): string =>
+  escapeHtml(s)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, "<em>$1</em>")
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, text: string, href: string) => `<a href="${escapeHtml(href)}">${text}</a>`);
+
+/** Just enough markdown for a Strix report to read well printed: headings, lists, code fences,
+ * quotes, bold/italic/code/links. Not a general-purpose renderer, only for the PDF export below. */
+export function markdownToHtml(md: string): string {
+  const lines = md.replace(/\r\n/g, "\n").split("\n");
+  const out: string[] = [];
+  let listType: "ul" | "ol" | null = null;
+  const closeList = () => {
+    if (listType) out.push(`</${listType}>`);
+    listType = null;
+  };
+  for (let i = 0; i < lines.length; ) {
+    const line = lines[i];
+    const fence = /^```(\w*)\s*$/.exec(line);
+    if (fence) {
+      closeList();
+      const body: string[] = [];
+      i++;
+      while (i < lines.length && !/^```\s*$/.test(lines[i])) {
+        body.push(lines[i]);
+        i++;
+      }
+      i++;
+      out.push(`<pre><code>${escapeHtml(body.join("\n"))}</code></pre>`);
+      continue;
+    }
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (heading) {
+      closeList();
+      out.push(`<h${heading[1].length}>${inlineMd(heading[2])}</h${heading[1].length}>`);
+      i++;
+      continue;
+    }
+    if (/^\s*([-*]\s*){3,}$/.test(line) && line.trim().length >= 3) {
+      closeList();
+      out.push("<hr/>");
+      i++;
+      continue;
+    }
+    const ul = /^\s*[-*]\s+(.*)$/.exec(line);
+    const ol = /^\s*\d+\.\s+(.*)$/.exec(line);
+    if (ul || ol) {
+      const wantType = ul ? "ul" : "ol";
+      if (listType !== wantType) {
+        closeList();
+        out.push(`<${wantType}>`);
+        listType = wantType;
+      }
+      out.push(`<li>${inlineMd((ul ?? ol)![1])}</li>`);
+      i++;
+      continue;
+    }
+    const quote = /^>\s?(.*)$/.exec(line);
+    if (quote) {
+      closeList();
+      out.push(`<blockquote>${inlineMd(quote[1])}</blockquote>`);
+      i++;
+      continue;
+    }
+    if (line.trim() === "") {
+      closeList();
+      i++;
+      continue;
+    }
+    closeList();
+    out.push(`<p>${inlineMd(line)}</p>`);
+    i++;
+  }
+  closeList();
+  return out.join("\n");
+}
+
+/** Prints a report to PDF through the system print panel ("Save as PDF"), via a detached iframe
+ * so it never touches the app's own layout or styles. No new dependency for something this simple. */
+export function exportReportAsPdf(title: string, markdown: string): void {
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1a1a1a; max-width: 760px; margin: 2rem auto; padding: 0 1.5rem; line-height: 1.55; }
+    h1, h2, h3 { line-height: 1.25; }
+    h1 { font-size: 1.5rem; border-bottom: 1px solid #ddd; padding-bottom: .4rem; }
+    h2 { font-size: 1.2rem; margin-top: 1.5rem; }
+    h3 { font-size: 1.05rem; }
+    pre { background: #f4f4f5; padding: .75rem 1rem; border-radius: 8px; overflow-x: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+    code { background: #f4f4f5; padding: .1rem .3rem; border-radius: 4px; font-size: 0.9em; }
+    pre code { background: none; padding: 0; }
+    blockquote { border-left: 3px solid #ccc; margin: 0; padding-left: 1rem; color: #555; }
+    @media print { body { margin: 0; padding: 1rem; } }
+  </style></head><body>${markdownToHtml(markdown)}</body></html>`;
+
+  const iframe = document.createElement("iframe");
+  iframe.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;";
+  document.body.appendChild(iframe);
+  const cleanup = () => iframe.remove();
+  iframe.onload = () => {
+    const win = iframe.contentWindow;
+    if (!win) {
+      cleanup();
+      return;
+    }
+    win.addEventListener("afterprint", cleanup, { once: true });
+    win.focus();
+    win.print();
+    setTimeout(cleanup, 60_000);
+  };
+  iframe.srcdoc = html;
+}
+
 export interface Fix {
   title: string;
   why: string;
