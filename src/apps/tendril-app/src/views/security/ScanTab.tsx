@@ -72,7 +72,7 @@ const saveSent = (scanId: string, reportNames: string[], project: string): Recor
 };
 
 /** The project the findings go to: the scanned project's own, else the last one used, else the first. */
-const defaultManagerProject = (detail: ScanDetail, projects: ProjectSummary[]): string => {
+export const defaultManagerProject = (detail: ScanDetail, projects: ProjectSummary[]): string => {
   const own = (detail.targets ?? []).map((t) => t.label).find((l) => l && projects.some((p) => p.name === l));
   const last = localStorage.getItem("security.managerProject");
   return own ?? (last && projects.some((p) => p.name === last) ? last : projects[0]?.name ?? "");

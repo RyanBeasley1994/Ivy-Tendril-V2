@@ -16,12 +16,26 @@ export interface ScanSummary {
   createdAt: number;
   targets?: SecurityTarget[];
   mode?: ScanMode;
+  /** Findings the Strix dashboard's "Send to Tendril manager" button left that have not gone to a manager yet. */
+  managerPending?: number;
   status?: { strixRun?: string | null; error?: string | null; foundIssues?: boolean; web?: boolean; budget?: number; minutes?: number; startedAt?: number } | null;
+}
+
+/** A finding handed over from the Strix dashboard, with the message to send to the project manager. */
+export interface ManagerRequest {
+  finding_id: string;
+  title?: string;
+  message: string;
+  requested_at?: number;
+  status: "requested" | "sent";
+  sent_at?: number;
+  project?: string;
 }
 
 export interface ScanDetail extends ScanSummary {
   log: string;
   reports: { name: string; text: string }[];
+  managerRequests?: ManagerRequest[];
 }
 
 export interface SecurityStatus {
@@ -82,6 +96,9 @@ export const securityApi = {
   saveTargets: (targets: SecurityTarget[]) => bridge.securityRequest<unknown>("PUT", "/api/security/targets", { targets }),
   startScan: (input: ScanInput) => bridge.securityRequest<{ id: string }>("POST", "/api/security/scans", input),
   scan: (id: string) => bridge.securityRequest<ScanDetail>("GET", `/api/security/scans/${id}`),
+  /** Marks a handed-over finding as sent, so the dashboard shows it and nothing sends it twice. */
+  managerAck: (id: string, finding: string, project: string) =>
+    bridge.securityRequest<unknown>("POST", `/api/security/scans/${id}/manager-ack`, { finding, project }),
   stopScan: (id: string) => bridge.securityRequest<unknown>("POST", `/api/security/scans/${id}/stop`, {}),
 };
 

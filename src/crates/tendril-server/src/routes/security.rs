@@ -389,8 +389,51 @@ fn job_for(dir: &FsPath, id: &str) -> Option<Value> {
     read_json(&dir.join("jobs").join(format!("{id}.json"))).or_else(|| read_json(&dir.join("jobs").join(format!("{id}.json.done"))))
 }
 
+/// The Strix run folder a scan produced, once the runner has recorded which one it is.
+fn strix_run_dir(dir: &FsPath, status: Option<&Value>) -> Option<PathBuf> {
+    let name = status?.get("strixRun")?.as_str().filter(|n| valid_run_name(n))?;
+    Some(dir.join("work").join("strix_runs").join(name))
+}
+
+/// A finding id the viewer files a hand-off under: the same shape the viewer accepts.
+fn valid_finding_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 80 && !id.contains("..") && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+}
+
+/// Findings the dashboard's "Send to Tendril manager" button left for us (`manager/<finding>.json` in the
+/// run folder), each with the message to send and whether it has gone yet.
+fn manager_requests(run_dir: &FsPath) -> Vec<Value> {
+    let Ok(entries) = std::fs::read_dir(run_dir.join("manager")) else { return Vec::new() };
+    let mut found: Vec<Value> = entries
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| read_json(&e.path()))
+        .filter(|v| v["finding_id"].as_str().is_some_and(valid_finding_id))
+        .collect();
+    found.sort_by(|a, b| a["requested_at"].as_f64().partial_cmp(&b["requested_at"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));
+    found
+}
+
+/// Records that a handed-over finding is now in a project manager's chat, so neither side sends it again.
+pub fn ack_manager_request(dir: &FsPath, id: &str, finding: &str, project: &str) -> Result<(), String> {
+    if !valid_id(id) || !valid_finding_id(finding) {
+        return Err("Not a valid scan or finding".to_string());
+    }
+    let status = read_json(&dir.join("runs").join(id).join("status.json"));
+    let run_dir = strix_run_dir(dir, status.as_ref()).ok_or("This scan has no Strix run")?;
+    let path = run_dir.join("manager").join(format!("{finding}.json"));
+    let mut record = read_json(&path).ok_or("That finding was not handed over")?;
+    record["status"] = json!("sent");
+    record["sent_at"] = json!(now_secs());
+    record["project"] = json!(project);
+    write_json_atomic(&path, &record, false)
+}
+
 fn scan_entry(dir: &FsPath, id: &str) -> Value {
     let status = read_json(&dir.join("runs").join(id).join("status.json"));
+    let pending = strix_run_dir(dir, status.as_ref())
+        .map(|run| manager_requests(&run).iter().filter(|r| r["status"] != "sent").count())
+        .unwrap_or(0);
     let job = job_for(dir, id).unwrap_or_else(|| json!({}));
     let created = id.split('-').next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
     json!({
@@ -400,6 +443,8 @@ fn scan_entry(dir: &FsPath, id: &str) -> Value {
         "targets": job.get("targets"),
         "mode": job.get("mode"),
         "status": status,
+        // Findings waiting to be sent to a project manager, so the view knows which scans to open.
+        "managerPending": pending,
     })
 }
 
@@ -461,6 +506,10 @@ pub fn scan_detail(dir: &FsPath, id: &str) -> Option<Value> {
     let strix_run = entry["status"]["strixRun"].as_str().filter(|n| valid_run_name(n)).map(str::to_string);
     entry["reports"] = json!(match strix_run {
         Some(name) => reports(&dir.join("work").join("strix_runs").join(name)),
+        None => Vec::new(),
+    });
+    entry["managerRequests"] = json!(match strix_run_dir(dir, entry.get("status")) {
+        Some(run) => manager_requests(&run),
         None => Vec::new(),
     });
     Some(entry)
@@ -575,6 +624,16 @@ pub async fn stop_scan_handler(State(_state): State<Arc<AppState>>, Path(id): Pa
     }
 }
 
+pub async fn manager_ack_handler(State(_state): State<Arc<AppState>>, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
+    let Some(dir) = data_dir() else { return unavailable() };
+    let finding = body.get("finding").and_then(Value::as_str).unwrap_or("");
+    let project = body.get("project").and_then(Value::as_str).unwrap_or("").chars().take(120).collect::<String>();
+    match ack_manager_request(&dir, &id, finding, &project) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => bad(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -654,6 +713,31 @@ mod tests {
         // Cancelling before the runner picks it up marks it stopped and the runner will skip it.
         stop_scan(d.path(), &id).unwrap();
         assert_eq!(list_scans(d.path())[0]["state"], "stopped");
+    }
+
+    #[test]
+    fn a_finding_handed_over_from_the_dashboard_is_listed_then_marked_sent() {
+        let d = dir();
+        let id = "1700000000-abcd";
+        let run = d.path().join("runs").join(id);
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("status.json"), r#"{"state":"done","strixRun":"site_1"}"#).unwrap();
+        let manager = d.path().join("work").join("strix_runs").join("site_1").join("manager");
+        std::fs::create_dir_all(&manager).unwrap();
+        std::fs::write(manager.join("vuln-1.json"), r#"{"finding_id":"vuln-1","title":"SQLi","message":"fix it","requested_at":1.0,"status":"requested"}"#).unwrap();
+
+        assert_eq!(scan_entry(d.path(), id)["managerPending"], 1);
+        let detail = scan_detail(d.path(), id).unwrap();
+        assert_eq!((detail["managerRequests"][0]["message"].as_str(), detail["managerRequests"][0]["status"].as_str()), (Some("fix it"), Some("requested")));
+
+        ack_manager_request(d.path(), id, "vuln-1", "Shop").unwrap();
+        assert_eq!(scan_entry(d.path(), id)["managerPending"], 0);
+        let after = scan_detail(d.path(), id).unwrap();
+        assert_eq!((after["managerRequests"][0]["status"].as_str(), after["managerRequests"][0]["project"].as_str()), (Some("sent"), Some("Shop")));
+
+        // Nothing handed over under that name, or a name that climbs out of the folder.
+        assert!(ack_manager_request(d.path(), id, "other", "Shop").is_err());
+        assert!(ack_manager_request(d.path(), id, "../x", "Shop").is_err());
     }
 
     #[test]

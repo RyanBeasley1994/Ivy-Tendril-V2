@@ -36,6 +36,7 @@ function makeApi(status: SecurityStatus): { [K in keyof SecurityApi]: ReturnType
       log: "scanning the target", reports: [{ name: "r1/report.md", text: "# SQL injection" }],
     })),
     stopScan: vi.fn(async () => ({})),
+    managerAck: vi.fn(async () => ({})),
   };
 }
 
@@ -190,4 +191,37 @@ test("a sent finding shows a status badge and survives a re-render", async () =>
   fireEvent.click(codeAgain);
   fireEvent.click(screen.getByTestId("run-scan"));
   expect(await screen.findByTestId("sent-badge")).toBeInTheDocument();
+});
+
+const handedOver = {
+  id: "100-abc", state: "done", createdAt: 100, mode: "quick",
+  targets: [{ type: "code" as const, value: "/workspace/shop", label: "Shop" }],
+  status: { foundIssues: true },
+  log: "", reports: [],
+  managerRequests: [
+    { finding_id: "vuln-1", message: "Please fix the SQL injection", status: "requested" as const },
+    { finding_id: "vuln-2", message: "already handled", status: "sent" as const },
+  ],
+};
+
+test("a finding sent from the Strix dashboard goes to the project manager once, then is marked sent", async () => {
+  const send = vi.fn(async () => true);
+  const api = makeApi({ ...ready, scans: [{ id: "100-abc", state: "done", createdAt: 100, managerPending: 1, targets: handedOver.targets, status: { foundIssues: true } }] });
+  api.scan.mockImplementation(async () => handedOver);
+  render(<SecurityView projects={projects} api={api as unknown as SecurityApi} onSendToManager={send} />);
+  await waitFor(() => expect(api.managerAck).toHaveBeenCalledWith("100-abc", "vuln-1", "Shop"));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledWith("Shop", "Please fix the SQL injection");
+  // The next status poll must not send it again while the ack is still landing.
+  await new Promise((r) => setTimeout(r, 50));
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+test("a dashboard finding that could not be sent is not marked sent", async () => {
+  const send = vi.fn(async () => false);
+  const api = makeApi({ ...ready, scans: [{ id: "100-abc", state: "done", createdAt: 100, managerPending: 1, targets: handedOver.targets }] });
+  api.scan.mockImplementation(async () => handedOver);
+  render(<SecurityView projects={projects} api={api as unknown as SecurityApi} onSendToManager={send} />);
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  expect(api.managerAck).not.toHaveBeenCalled();
 });

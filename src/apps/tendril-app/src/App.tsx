@@ -1307,19 +1307,19 @@ export const App: React.FC = () => {
         return (
           <SecurityView
             projects={projects}
-            onSendToManager={(project, text) => {
-              void (async () => {
-                try {
-                  const { chatStore } = await import("./state/chatStore");
-                  await chatStore.connect();
-                  const { id } = await bridge.getProjectManager(project);
-                  await chatStore.selectSession(id);
-                  await chatStore.sendMessage(text);
-                  notificationsStore.notifySuccess("Sent", `Sent to ${project}'s manager.`);
-                } catch (e) {
-                  notificationsStore.notifyError(describeBridgeError(e), "Could not send to the manager");
-                }
-              })();
+            onSendToManager={async (project, text) => {
+              try {
+                const { chatStore } = await import("./state/chatStore");
+                await chatStore.connect();
+                const { id } = await bridge.getProjectManager(project);
+                await chatStore.selectSession(id);
+                await chatStore.sendMessage(text);
+                notificationsStore.notifySuccess("Sent", `Sent to ${project}'s manager.`);
+                return true;
+              } catch (e) {
+                notificationsStore.notifyError(describeBridgeError(e), "Could not send to the manager");
+                return false;
+              }
             }}
           />
         );

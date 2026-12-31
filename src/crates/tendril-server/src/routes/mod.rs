@@ -203,6 +203,7 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/api/security/scans", get(security::list_scans_handler).post(security::create_scan_handler))
         .route("/api/security/scans/:id", get(security::scan_handler))
         .route("/api/security/scans/:id/stop", post(security::stop_scan_handler))
+        .route("/api/security/scans/:id/manager-ack", post(security::manager_ack_handler))
         // Browser push for the installed web app
         .route("/api/push/status", get(push::status_handler))
         .route("/api/push/subscribe", post(push::subscribe_handler))
