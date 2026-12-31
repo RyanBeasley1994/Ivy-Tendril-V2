@@ -225,3 +225,51 @@ test("a dashboard finding that could not be sent is not marked sent", async () =
   await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
   expect(api.managerAck).not.toHaveBeenCalled();
 });
+
+const scanRow = (n: number, extra: object = {}) => ({
+  id: `${1000 + n}-abc`, state: "done", createdAt: 1000 + n, mode: "quick" as const,
+  targets: [{ type: "url" as const, value: `https://site${n}.example` }], status: { foundIssues: false }, ...extra,
+});
+
+test("results can be filtered, finished off the review list, brought back, and paged", async () => {
+  const scans = [...Array.from({ length: 11 }, (_, i) => scanRow(i)), scanRow(50, { status: { foundIssues: true } })];
+  const api = makeApi({ ...ready, scans });
+  render(<SecurityView projects={projects} api={api as unknown as SecurityApi} />);
+  fireEvent.click(await screen.findByTestId("tab-results"));
+
+  // 12 scans, 8 to a page.
+  expect(await screen.findAllByTestId("scan-row")).toHaveLength(8);
+  expect(screen.getByTestId("results-pager")).toHaveTextContent("1-8 of 12");
+  fireEvent.click(screen.getByTestId("page-next"));
+  expect(screen.getAllByTestId("scan-row")).toHaveLength(4);
+  expect(screen.getByTestId("page-next")).toBeDisabled();
+
+  // Filters count and narrow the list.
+  fireEvent.click(screen.getByTestId("filter-issues"));
+  expect(screen.getByTestId("filter-issues")).toHaveTextContent("1");
+  expect(screen.getAllByTestId("scan-row")).toHaveLength(1);
+
+  // Finishing it takes it off the review list, and it lives under Finished.
+  fireEvent.click(screen.getByTestId("finish-scan"));
+  expect(screen.queryAllByTestId("scan-row")).toHaveLength(0);
+  fireEvent.click(screen.getByTestId("filter-review"));
+  expect(screen.getByTestId("filter-review")).toHaveTextContent("11");
+  fireEvent.click(screen.getByTestId("filter-finished"));
+  expect(screen.getAllByTestId("scan-row")).toHaveLength(1);
+  expect(JSON.parse(localStorage.getItem("security.finishedScans")!)).toEqual(["1050-abc"]);
+
+  // Reopen puts it back.
+  fireEvent.click(screen.getByTestId("reopen-scan"));
+  fireEvent.click(screen.getByTestId("filter-review"));
+  expect(screen.getByTestId("filter-review")).toHaveTextContent("12");
+});
+
+test("an old scan's dashboard link names its own run, not the running one", async () => {
+  const api = makeApi({ ...ready, scans: [scanRow(1)] });
+  api.scan.mockImplementation(async () => ({ ...scanRow(1), log: "", reports: [], status: { strixRun: "site_old", foundIssues: false } }));
+  render(<SecurityView projects={projects} api={api as unknown as SecurityApi} />);
+  fireEvent.click(await screen.findByTestId("tab-results"));
+  fireEvent.click(await screen.findByTestId("scan-row"));
+  fireEvent.click(await screen.findByTestId("open-dashboard"));
+  expect(open).toHaveBeenCalledWith("http://localhost:8089/?token=abc&run=site_old");
+});

@@ -151,7 +151,12 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
       setError(describeBridgeError(e));
     }
   };
-  const dashboard = status.viewer ? `http://localhost:${VIEWER_PORT}${status.viewer}` : null;
+  // The viewer is one process holding the access token; `run=` picks which scan's dashboard it shows, so an
+  // old scan opens its own and not whichever one is running now.
+  const strixRun = detail.status?.strixRun;
+  const dashboard = status.viewer
+    ? `http://localhost:${VIEWER_PORT}${status.viewer}${strixRun ? `${status.viewer.includes("?") ? "&" : "?"}run=${encodeURIComponent(strixRun)}` : ""}`
+    : null;
   const started = detail.status?.startedAt;
   const secs = started ? Math.max(0, Math.floor(Date.now() / 1000) - started) : 0;
   const capSecs = (detail.status?.minutes ?? 0) * 60;

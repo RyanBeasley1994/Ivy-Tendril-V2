@@ -8,6 +8,8 @@ import { SetupTab } from "./SetupTab";
 
 type Tab = "setup" | "scan" | "results" | "guide";
 
+const FINISHED_STATES = ["done", "failed", "stopped"];
+
 type Outcome = "clean" | "flagged" | "failed" | "stopped" | "running" | "queued";
 
 /** One word for how a scan ended: what the sweep strip and result rails colour by. */
@@ -106,33 +108,112 @@ export interface SecurityViewProps {
 // Results and guide
 // ---------------------------------------------------------------------------------------------
 
-const ResultsTab: React.FC<{ status: SecurityStatus; api: SecurityApi; onChanged: () => void; onResumed: (id: string) => void; projects: ProjectSummary[]; onSendToManager?: (project: string, text: string) => void }> = ({ status, api, onChanged, onResumed, projects, onSendToManager }) => {
+// Scans you are done with. Kept on this device (like which findings were sent), not on the server.
+const DONE_KEY = "security.finishedScans";
+const loadDone = (): Set<string> => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(DONE_KEY) ?? "[]") as string[]);
+  } catch {
+    return new Set();
+  }
+};
+
+type Filter = "review" | "issues" | "clean" | "problems" | "finished";
+const PAGE_SIZE = 8;
+
+const ResultsTab: React.FC<{ status: SecurityStatus; api: SecurityApi; onChanged: () => void; onResumed: (id: string) => void; projects: ProjectSummary[]; onSendToManager?: (project: string, text: string) => void | Promise<boolean> }> = ({ status, api, onChanged, onResumed, projects, onSendToManager }) => {
   const scans = status.scans ?? [];
   const [open, setOpen] = React.useState<string | null>(null);
+  const [done, setDone] = React.useState<Set<string>>(() => loadDone());
+  const [filter, setFilter] = React.useState<Filter>("review");
+  const [page, setPage] = React.useState(0);
+
+  const setFinished = (id: string, finished: boolean) => {
+    setDone((current) => {
+      const next = new Set(current);
+      if (finished) next.add(id);
+      else next.delete(id);
+      localStorage.setItem(DONE_KEY, JSON.stringify([...next]));
+      return next;
+    });
+    if (finished && open === id) setOpen(null);
+  };
+
+  const matches: Record<Filter, (s: ScanSummary) => boolean> = {
+    review: (s) => !done.has(s.id),
+    issues: (s) => !done.has(s.id) && outcomeOf(s) === "flagged",
+    clean: (s) => !done.has(s.id) && outcomeOf(s) === "clean",
+    problems: (s) => !done.has(s.id) && ["failed", "stopped"].includes(outcomeOf(s)),
+    finished: (s) => done.has(s.id),
+  };
+  const counts = Object.fromEntries((Object.keys(matches) as Filter[]).map((f) => [f, scans.filter(matches[f]).length])) as Record<Filter, number>;
+  const shown = scans.filter(matches[filter]);
+  const pages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));
+  const at = Math.min(page, pages - 1);
+  const visible = shown.slice(at * PAGE_SIZE, at * PAGE_SIZE + PAGE_SIZE);
+
   if (scans.length === 0) return <p className="rounded-xl border border-dashed border-border/70 px-3 py-6 text-center text-sm text-muted-foreground" data-testid="no-scans">No scans yet. Run one from the Scan tab.</p>;
+
+  const filters: [Filter, string][] = [["review", "To review"], ["issues", "Issues found"], ["clean", "Clean"], ["problems", "Failed or stopped"], ["finished", "Finished"]];
   return (
-    <div className="space-y-2" data-testid="security-results">
-      {scans.map((s) => {
+    <div className="space-y-3" data-testid="security-results">
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter scans">
+        {filters.map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={filter === id}
+            data-testid={`filter-${id}`}
+            onClick={() => { setFilter(id); setPage(0); }}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors ${filter === id ? "border-primary/50 bg-primary/10 font-medium text-foreground" : "border-border/70 text-muted-foreground hover:text-foreground"}`}
+          >
+            {label}
+            <span className="font-mono text-[10px] text-muted-foreground">{counts[id]}</span>
+          </button>
+        ))}
+      </div>
+
+      {visible.length === 0 && (
+        <p className="rounded-xl border border-dashed border-border/70 px-3 py-6 text-center text-sm text-muted-foreground" data-testid="no-matching-scans">
+          {filter === "review" ? "Nothing left to review. Finished scans are under Finished." : "No scans here."}
+        </p>
+      )}
+
+      {visible.map((s) => {
         const isOpen = open === s.id;
         const o = outcomeOf(s);
+        const isDone = done.has(s.id);
         return (
-          <div key={s.id} className={`relative overflow-hidden rounded-xl border transition-colors ${isOpen ? "border-border bg-card" : "border-border/70 bg-card/50 hover:bg-card"}`}>
+          <div key={s.id} className={`relative overflow-hidden rounded-xl border transition-colors ${isOpen ? "border-border bg-card" : "border-border/70 bg-card/50 hover:bg-card"} ${isDone ? "opacity-75" : ""}`}>
             <span className={`absolute inset-y-0 left-0 w-[3px] ${outcomeColor[o]}`} aria-hidden />
-            <button type="button" className="flex w-full items-center gap-3 py-3 pl-4 pr-3 text-left text-sm" onClick={() => setOpen(isOpen ? null : s.id)} data-testid="scan-row">
-              <ChevronRight className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${isOpen ? "rotate-90" : ""}`} aria-hidden />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{(s.targets ?? []).map((t) => t.label || t.value).join(", ") || s.id}</span>
-                <span className="mt-0.5 block font-mono text-[11px] text-muted-foreground">
-                  {s.mode ?? "standard"} · {s.createdAt ? `${ago(s.createdAt)} · ${new Date(s.createdAt * 1000).toLocaleString()}` : ""}
+            <div className="flex items-center">
+              <button type="button" className="flex min-w-0 flex-1 items-center gap-3 py-3 pl-4 pr-2 text-left text-sm" onClick={() => setOpen(isOpen ? null : s.id)} data-testid="scan-row">
+                <ChevronRight className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${isOpen ? "rotate-90" : ""}`} aria-hidden />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{(s.targets ?? []).map((t) => t.label || t.value).join(", ") || s.id}</span>
+                  <span className="mt-0.5 block font-mono text-[11px] text-muted-foreground">
+                    {s.mode ?? "standard"} · {s.createdAt ? `${ago(s.createdAt)} · ${new Date(s.createdAt * 1000).toLocaleString()}` : ""}
+                  </span>
                 </span>
-              </span>
-              {!!s.managerPending && (
-                <span className="rounded-full bg-warning/15 px-2 py-0.5 font-mono text-[10px] text-warning" data-testid="manager-pending">
-                  {s.managerPending} to manager
-                </span>
+                {!!s.managerPending && (
+                  <span className="rounded-full bg-warning/15 px-2 py-0.5 font-mono text-[10px] text-warning" data-testid="manager-pending">
+                    {s.managerPending} to manager
+                  </span>
+                )}
+                <StateChip state={s.state} issues={s.status?.foundIssues} />
+              </button>
+              {FINISHED_STATES.includes(s.state) && (
+                <button
+                  type="button"
+                  onClick={() => setFinished(s.id, !isDone)}
+                  data-testid={isDone ? "reopen-scan" : "finish-scan"}
+                  title={isDone ? "Move back to the review list" : "Mark as finished: moves it off the review list"}
+                  className="mr-3 inline-flex shrink-0 items-center gap-1 rounded-md border border-border/70 px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <Check className="size-3" aria-hidden /> {isDone ? "Reopen" : "Finish"}
+                </button>
               )}
-              <StateChip state={s.state} issues={s.status?.foundIssues} />
-            </button>
+            </div>
             {isOpen && (
               <div className="border-t border-border/60 p-3">
                 <ScanPanel id={s.id} status={status} api={api} onStopped={onChanged} onResumed={onResumed} projects={projects} onSendToManager={onSendToManager} bare />
@@ -141,6 +222,16 @@ const ResultsTab: React.FC<{ status: SecurityStatus; api: SecurityApi; onChanged
           </div>
         );
       })}
+
+      {shown.length > PAGE_SIZE && (
+        <div className="flex items-center justify-between text-xs text-muted-foreground" data-testid="results-pager">
+          <span className="font-mono">{at * PAGE_SIZE + 1}-{Math.min(shown.length, (at + 1) * PAGE_SIZE)} of {shown.length}</span>
+          <div className="flex gap-1.5">
+            <button type="button" disabled={at === 0} onClick={() => setPage(at - 1)} data-testid="page-prev" className="rounded-md border border-border/70 px-2.5 py-1 hover:bg-muted disabled:opacity-40">Previous</button>
+            <button type="button" disabled={at >= pages - 1} onClick={() => setPage(at + 1)} data-testid="page-next" className="rounded-md border border-border/70 px-2.5 py-1 hover:bg-muted disabled:opacity-40">Next</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -2055,6 +2055,34 @@ export class ChatStore {
     }
   }
 
+  /**
+   * Sends to the active chat, or parks the message in its queue when a turn is already running,
+   * instead of failing because the agent is busy. Asks the daemon rather than trusting the local
+   * flag, which can lag a turn that just started; and if the send is still refused because a turn
+   * began in between, queues it then. Resolves whether it went straight in or was queued.
+   */
+  public async sendOrQueue(prompt: string): Promise<{ queued: boolean }> {
+    const id = this.state.activeSessionId;
+    let busy = id ? this.generatingSessionIds.has(id) : false;
+    if (id && !busy) {
+      try {
+        busy = (await chatApi.generatingSessions()).includes(id);
+      } catch {
+        /* Unknown: try a direct send, and queue below if it is refused. */
+      }
+    }
+    try {
+      await this.sendMessage(prompt, { enqueue: busy });
+      return { queued: busy };
+    } catch (err) {
+      if (busy) throw err;
+      // Refused as a turn started between the check and the send: queue it behind that turn.
+      this.dismissError();
+      await this.sendMessage(prompt, { enqueue: true });
+      return { queued: true };
+    }
+  }
+
   public async sendMessage(
     prompt: string,
     options?: { enqueue?: boolean; attachments?: ChatAttachment[]; role?: string },

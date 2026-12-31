@@ -463,7 +463,7 @@ pub fn list_scans(dir: &FsPath) -> Vec<Value> {
     }
     let mut scans: Vec<Value> = ids.iter().map(|id| scan_entry(dir, id)).collect();
     scans.sort_by(|a, b| b["createdAt"].as_u64().cmp(&a["createdAt"].as_u64()));
-    scans.truncate(30);
+    scans.truncate(200);
     scans
 }
 

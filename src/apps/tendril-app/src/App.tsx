@@ -1313,8 +1313,11 @@ export const App: React.FC = () => {
                 await chatStore.connect();
                 const { id } = await bridge.getProjectManager(project);
                 await chatStore.selectSession(id);
-                await chatStore.sendMessage(text);
-                notificationsStore.notifySuccess("Sent", `Sent to ${project}'s manager.`);
+                const { queued } = await chatStore.sendOrQueue(text);
+                notificationsStore.notifySuccess(
+                  queued ? "Queued" : "Sent",
+                  queued ? `${project}'s manager is busy. Queued behind its current turn.` : `Sent to ${project}'s manager.`,
+                );
                 return true;
               } catch (e) {
                 notificationsStore.notifyError(describeBridgeError(e), "Could not send to the manager");
