@@ -17,6 +17,7 @@ import {
   useAttachmentPreview,
 } from "../hooks/useAttachmentPreview";
 import { ManagerReply } from "../components/chat/ManagerReply";
+import { isStructuredMessage, LongMessage } from "../components/chat/LongMessage";
 import { chatStore, type ChatStore } from "../state/chatStore";
 import type { ChatAttachment, ChatMessage, InProgressQuestionAnswers } from "../types/chat";
 import type { Job } from "../types/api";
@@ -408,18 +409,23 @@ export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(function
     );
   }
 
+  // A long or markdown message of yours (a pasted finding or report) reads as a card, not raw text.
+  const structuredUser = isUser && !userContent?.attachments?.length && isStructuredMessage(content);
+
   return (
     <ChatBubble variant={isUser ? "sent" : "received"} layout={isUser ? "default" : "ai"}>
       <div
         data-message-id={message.id}
-        className={`flex min-w-0 flex-col ${isUser ? "max-w-[80%] items-end" : "w-full"}`}
+        className={`flex min-w-0 flex-col ${isUser ? (structuredUser ? "w-full max-w-3xl items-end" : "max-w-[80%] items-end") : "w-full"}`}
       >
         <ChatBubbleMessage
-          variant={isUser ? "sent" : "received"}
+          variant={isUser && !structuredUser ? "sent" : "received"}
           className={isUser ? "max-w-full" : undefined}
           title={isUser ? message.timestamp : undefined}
         >
-          {isUser ? (
+          {structuredUser ? (
+            <LongMessage content={content} renderMarkdown={renderMarkdown} />
+          ) : isUser ? (
             <div className="self-stretch whitespace-pre-wrap">{content}</div>
           ) : (
             <div>

@@ -120,7 +120,15 @@
   },
   "messageRow": {
     "openAttachment": "Open {{name}}",
-    "submittingAnswer": "Submitting answer..."
+    "submittingAnswer": "Submitting answer...",
+    "longMessage": {
+      "lines_one": "{{count}} line",
+      "lines_other": "{{count}} lines",
+      "showMore": "Show all",
+      "showLess": "Show less",
+      "copy": "Copy",
+      "copied": "Copied"
+    }
   },
   "view": {
     "dropOverlay": "Drop files here to attach to message",
