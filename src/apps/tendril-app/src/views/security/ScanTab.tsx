@@ -1,6 +1,6 @@
 import React from "react";
 import { Button, Input, Label, Spinner } from "@ivy-interactive/components/ui";
-import { Bug, CheckCircle2, ExternalLink, FolderGit2, Globe, Play, Send, Square, Trash2 } from "lucide-react";
+import { Bug, CheckCircle2, ExternalLink, FolderGit2, Gauge, Globe, LayoutDashboard, Play, Send, Square, Trash2 } from "lucide-react";
 import type { ScanDetail, ScanMode, SecurityApi, SecurityStatus, SecurityTarget } from "../../api/securityApi";
 import { describeBridgeError, type ProjectSummary } from "../../types/api";
 import { openUrl } from "../../utils/opener";
@@ -22,6 +22,14 @@ export const StateChip: React.FC<{ state: string; issues?: boolean }> = ({ state
     {state === "running" && <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden />}
     {state === "done" && issues ? "done, issues found" : state}
   </span>
+);
+
+/** A small dashboard-style stat, matching the tiles used on project cards. */
+const Stat: React.FC<{ label: string; value: React.ReactNode }> = ({ label, value }) => (
+  <div className="flex min-w-0 flex-col gap-0.5">
+    <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">{label}</span>
+    <span className="truncate font-mono text-[13px] text-foreground">{value}</span>
+  </div>
 );
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
@@ -74,8 +82,8 @@ const defaultManagerProject = (detail: ScanDetail, projects: ProjectSummary[]): 
 const ManagerBar: React.FC<{ projects: ProjectSummary[]; value: string; onChange: (p: string) => void; count: number; allSent: boolean; onSendAll: () => void }> = ({
   projects, value, onChange, count, allSent, onSendAll,
 }) => (
-  <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/60 p-2.5" data-testid="manager-bar">
-    <span className="text-xs text-muted-foreground">Send to project manager:</span>
+  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-muted/40 p-2.5" data-testid="manager-bar">
+    <span className="text-xs font-medium text-muted-foreground">Send to project manager</span>
     <select className="h-8 rounded-md border border-input bg-background px-2 text-sm" value={value} onChange={(e) => onChange(e.target.value)} aria-label="Project" data-testid="manager-project">
       {projects.map((p) => (
         <option key={p.name} value={p.name}>{p.name}</option>
@@ -165,7 +173,7 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
     <div className="space-y-3" data-testid="scan-panel">
       <div className="flex flex-wrap items-center gap-2">
         {!bare && <StateChip state={detail.state} issues={detail.status?.foundIssues} />}
-        <span className="min-w-0 flex-1 truncate text-sm" title={targets.join(", ")}>
+        <span className="min-w-0 flex-1 truncate text-sm font-medium" title={targets.join(", ")}>
           {bare ? "" : targets.join(", ") || id}
         </span>
         <div className="flex gap-2">
@@ -177,12 +185,13 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
         </div>
       </div>
 
-      <p className="text-xs text-muted-foreground">
-        {detail.mode} scan{detail.status?.web ? ", with URLs" : ", code only"}
-        {detail.status?.budget ? `, up to $${detail.status.budget}` : ""}
-        {detail.state === "running" && started ? `, running for ${clock(secs)}` : ""}
-        {detail.reports.length > 0 ? `, ${detail.reports.length} finding${detail.reports.length === 1 ? "" : "s"} so far` : ""}
-      </p>
+      <div className="flex flex-wrap gap-5 rounded-lg border border-border/60 bg-muted/30 px-3.5 py-2.5">
+        <Stat label="Mode" value={detail.mode} />
+        <Stat label="Scope" value={detail.status?.web ? "code + urls" : "code only"} />
+        {detail.status?.budget != null && <Stat label="Cap" value={`$${detail.status.budget}`} />}
+        {detail.state === "running" && started && <Stat label="Elapsed" value={clock(secs)} />}
+        <Stat label="Findings" value={detail.reports.length} />
+      </div>
 
       {detail.state === "running" && capSecs > 0 && (
         <div className="h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Time used of the cap">
@@ -192,6 +201,9 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
 
       {active && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-primary/30 bg-primary/5 p-3.5" data-testid="dashboard-card">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
+            <LayoutDashboard className="size-4" aria-hidden />
+          </span>
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium">Watch it work</p>
             <p className="text-xs text-muted-foreground">
@@ -229,19 +241,29 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
         <ResumeBar scanId={id} previousBudget={detail.status.budget} previousMinutes={detail.status.minutes} api={api} onResumed={onResumed} />
       )}
 
-      {active && detail.reports.length === 0 && <p className="text-xs text-muted-foreground">No findings yet. They appear here as Strix confirms them.</p>}
+      {active && detail.reports.length === 0 && (
+        <p className="rounded-lg border border-dashed border-border/70 px-3 py-4 text-center text-xs text-muted-foreground">
+          No findings yet. They appear here as Strix confirms them.
+        </p>
+      )}
       {detail.reports.length > 0 && (
-        <div className="space-y-2" data-testid="scan-reports">
-          <p className="flex items-center gap-1.5 text-sm font-medium">
-            <Bug className="size-4 text-destructive" aria-hidden /> Findings ({detail.reports.length})
-          </p>
+        <div className="space-y-2.5" data-testid="scan-reports">
+          <div className="flex items-center justify-between">
+            <p className="flex items-center gap-1.5 text-sm font-semibold">
+              <Bug className="size-4 text-destructive" aria-hidden /> Findings
+              <span className="rounded-full bg-destructive/15 px-1.5 py-0.5 font-mono text-[11px] text-destructive">{detail.reports.length}</span>
+            </p>
+          </div>
           {canSend && <ManagerBar projects={projectList} value={toProject} onChange={setManagerProject} count={detail.reports.length} allSent={allSent} onSendAll={() => sendToManager(detail.reports)} />}
           {detail.reports.map((r) => {
             const record = sentOf(r.name);
             return (
-              <details key={r.name} className="rounded-lg border border-border/80 border-l-4 border-l-destructive/70 p-3">
-                <summary className="flex cursor-pointer items-center gap-2 text-sm font-medium">
-                  <span className="min-w-0 flex-1 truncate">{reportTitle(r)}</span>
+              <details key={r.name} className="group rounded-xl border border-border/80 bg-card/60 transition-colors open:bg-card">
+                <summary className="flex cursor-pointer list-none items-center gap-2.5 p-3">
+                  <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-destructive/10 text-destructive">
+                    <Bug className="size-3.5" aria-hidden />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{reportTitle(r)}</span>
                   {record && (
                     <span
                       className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success"
@@ -252,14 +274,16 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
                     </span>
                   )}
                 </summary>
-                <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap text-[12px] leading-relaxed">{r.text}</pre>
-                <div className="mt-2 flex items-center gap-3">
-                  <p className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">{r.name}</p>
-                  {canSend && (
-                    <Button type="button" size="sm" variant="outline" onClick={() => sendToManager([r])} data-testid="send-one">
-                      <Send className="size-3.5" aria-hidden /> {record ? `Resend to ${toProject}` : `Send to ${toProject}`}
-                    </Button>
-                  )}
+                <div className="border-t border-border/60 p-3 pt-2.5">
+                  <pre className="max-h-96 overflow-auto whitespace-pre-wrap text-[12px] leading-relaxed">{r.text}</pre>
+                  <div className="mt-2.5 flex items-center gap-3 border-t border-border/60 pt-2.5">
+                    <p className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">{r.name}</p>
+                    {canSend && (
+                      <Button type="button" size="sm" variant="outline" onClick={() => sendToManager([r])} data-testid="send-one">
+                        <Send className="size-3.5" aria-hidden /> {record ? `Resend to ${toProject}` : `Send to ${toProject}`}
+                      </Button>
+                    )}
+                  </div>
                 </div>
               </details>
             );
@@ -437,139 +461,152 @@ export const ScanTab: React.FC<{
         </Card>
       )}
 
-      <Card title="1. What to scan" hint="Tick one or more. Folders are code scans, URLs are live tests of a site or API.">
-        {targets.length === 0 && <p className="text-sm text-muted-foreground">Nothing added yet. Add a project folder or a URL below.</p>}
-        <div className="space-y-1.5">
-          {targets.map((t) => {
-            const on = picked.has(targetKey(t));
-            return (
-              <label
-                key={targetKey(t)}
-                className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm transition-colors ${on ? "border-primary bg-primary/5" : "border-border/80 hover:bg-secondary/60"}`}
-              >
-                <input type="checkbox" checked={on} onChange={() => toggle(t)} data-testid="target-pick" aria-label={`Scan ${t.label || t.value}`} />
-                {t.type === "code" ? <FolderGit2 className="size-4 shrink-0 text-muted-foreground" aria-hidden /> : <Globe className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
-                <span className="min-w-0 flex-1 truncate" title={t.value}>
-                  {t.label && <span className="font-medium">{t.label} </span>}
-                  <span className="font-mono text-xs text-muted-foreground">{t.value}</span>
-                </span>
-                <button
-                  type="button"
-                  aria-label={`Remove ${t.value}`}
-                  className="text-muted-foreground hover:text-destructive"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    void saveTargets(targets.filter((x) => targetKey(x) !== targetKey(t)));
-                  }}
+      <div className="grid gap-4 lg:grid-cols-[1fr_300px] lg:items-start">
+        <Card title="What to scan" hint="Tick one or more. Folders are code scans, URLs are live tests of a site or API.">
+          {targets.length === 0 && <p className="text-sm text-muted-foreground">Nothing added yet. Add a project folder or a URL below.</p>}
+          <div className="space-y-1.5">
+            {targets.map((t) => {
+              const on = picked.has(targetKey(t));
+              return (
+                <label
+                  key={targetKey(t)}
+                  className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm transition-colors ${on ? "border-primary bg-primary/5" : "border-border/80 hover:bg-secondary/60"}`}
                 >
-                  <Trash2 className="size-3.5" aria-hidden />
+                  <input type="checkbox" checked={on} onChange={() => toggle(t)} data-testid="target-pick" aria-label={`Scan ${t.label || t.value}`} />
+                  <span className={`flex size-7 shrink-0 items-center justify-center rounded-lg ${t.type === "code" ? "bg-info/10 text-info" : "bg-violet/10 text-violet"}`}>
+                    {t.type === "code" ? <FolderGit2 className="size-3.5" aria-hidden /> : <Globe className="size-3.5" aria-hidden />}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate" title={t.value}>
+                    {t.label && <span className="font-medium">{t.label} </span>}
+                    <span className="font-mono text-xs text-muted-foreground">{t.value}</span>
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${t.value}`}
+                    className="text-muted-foreground hover:text-destructive"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      void saveTargets(targets.filter((x) => targetKey(x) !== targetKey(t)));
+                    }}
+                  >
+                    <Trash2 className="size-3.5" aria-hidden />
+                  </button>
+                </label>
+              );
+            })}
+          </div>
+
+          <div className="space-y-2 border-t border-border/60 pt-3">
+            <div className="inline-flex rounded-lg bg-muted p-0.5 text-xs" role="tablist" aria-label="Kind of target to add">
+              {(["code", "url"] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="tab"
+                  aria-selected={addKind === k}
+                  onClick={() => setAddKind(k)}
+                  className={`rounded-md px-3 py-1 ${addKind === k ? "bg-background font-medium shadow-sm" : "text-muted-foreground"}`}
+                >
+                  {k === "code" ? "Project folder" : "Website or API"}
                 </button>
-              </label>
-            );
-          })}
-        </div>
-
-        <div className="space-y-2 border-t border-border/60 pt-3">
-          <div className="inline-flex rounded-lg bg-muted p-0.5 text-xs" role="tablist" aria-label="Kind of target to add">
-            {(["code", "url"] as const).map((k) => (
-              <button
-                key={k}
-                type="button"
-                role="tab"
-                aria-selected={addKind === k}
-                onClick={() => setAddKind(k)}
-                className={`rounded-md px-3 py-1 ${addKind === k ? "bg-background font-medium shadow-sm" : "text-muted-foreground"}`}
-              >
-                {k === "code" ? "Project folder" : "Website or API"}
-              </button>
-            ))}
+              ))}
+            </div>
+            {addKind === "code" ? (
+              <div className="flex gap-2">
+                <select className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm" value={newCode} onChange={(e) => setNewCode(e.target.value)} aria-label="Project folder" data-testid="code-select">
+                  <option value="">Choose one of your projects…</option>
+                  {repoChoices.map((r) => (
+                    <option key={`${r.project}:${r.path}`} value={`${r.project}|${r.path}`}>{r.project}: {r.path}</option>
+                  ))}
+                </select>
+                <Button type="button" size="sm" variant="outline" disabled={!newCode} data-testid="code-add"
+                  onClick={() => {
+                    const [label, value] = newCode.split("|");
+                    void saveTargets([...targets, { type: "code", value, label }]);
+                    setNewCode("");
+                  }}>Add</Button>
+              </div>
+            ) : (
+              <div className="flex gap-2">
+                <Input value={newUrl} placeholder="https://your-site.com or https://api.your-site.com" onChange={(e) => setNewUrl(e.target.value)} aria-label="URL" data-testid="url-input" />
+                <Button type="button" size="sm" variant="outline" disabled={!/^https?:\/\/.+/.test(newUrl.trim())} data-testid="url-add"
+                  onClick={() => {
+                    void saveTargets([...targets, { type: "url", value: newUrl.trim() }]);
+                    setNewUrl("");
+                  }}>Add</Button>
+              </div>
+            )}
           </div>
-          {addKind === "code" ? (
-            <div className="flex gap-2">
-              <select className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm" value={newCode} onChange={(e) => setNewCode(e.target.value)} aria-label="Project folder" data-testid="code-select">
-                <option value="">Choose one of your projects…</option>
-                {repoChoices.map((r) => (
-                  <option key={`${r.project}:${r.path}`} value={`${r.project}|${r.path}`}>{r.project}: {r.path}</option>
+        </Card>
+
+        <div className="space-y-3 lg:sticky lg:top-4">
+          <section className="space-y-3.5 rounded-xl border border-border/80 p-4">
+            <div className="flex items-center gap-2">
+              <Gauge className="size-4 text-muted-foreground" aria-hidden />
+              <h3 className="text-sm font-semibold">Run settings</h3>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Depth">
+                {MODES.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={mode === m.id}
+                    data-testid={`mode-${m.id}`}
+                    onClick={() => setMode(m.id)}
+                    className={`rounded-lg border px-1 py-1.5 text-center text-xs font-medium transition-colors ${mode === m.id ? "border-primary bg-primary/5 text-foreground" : "border-border/80 text-muted-foreground hover:bg-secondary/60"}`}
+                  >
+                    {m.title}
+                  </button>
                 ))}
-              </select>
-              <Button type="button" size="sm" variant="outline" disabled={!newCode} data-testid="code-add"
-                onClick={() => {
-                  const [label, value] = newCode.split("|");
-                  void saveTargets([...targets, { type: "code", value, label }]);
-                  setNewCode("");
-                }}>Add</Button>
+              </div>
+              <p className="text-[11px] text-muted-foreground">{MODES.find((m) => m.id === mode)?.blurb}</p>
             </div>
-          ) : (
-            <div className="flex gap-2">
-              <Input value={newUrl} placeholder="https://your-site.com or https://api.your-site.com" onChange={(e) => setNewUrl(e.target.value)} aria-label="URL" data-testid="url-input" />
-              <Button type="button" size="sm" variant="outline" disabled={!/^https?:\/\/.+/.test(newUrl.trim())} data-testid="url-add"
-                onClick={() => {
-                  void saveTargets([...targets, { type: "url", value: newUrl.trim() }]);
-                  setNewUrl("");
-                }}>Add</Button>
-            </div>
-          )}
-        </div>
-      </Card>
 
-      <Card title="2. How thorough" hint="Every scan stops itself at the spend cap or the time cap, whichever comes first.">
-        <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Depth">
-          {MODES.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              role="radio"
-              aria-checked={mode === m.id}
-              data-testid={`mode-${m.id}`}
-              onClick={() => setMode(m.id)}
-              className={`rounded-xl border p-3 text-left transition-colors ${mode === m.id ? "border-primary bg-primary/5" : "border-border/80 hover:bg-secondary/60"}`}
-            >
-              <p className="text-sm font-medium">{m.title}</p>
-              <p className="text-xs text-muted-foreground">{m.blurb}</p>
-            </button>
-          ))}
-        </div>
-        <div className="flex flex-wrap gap-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="sec-budget">Spend cap</Label>
-            <div className="flex items-center gap-1.5">
-              <span className="text-sm text-muted-foreground">$</span>
-              <Input id="sec-budget" className="w-24" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} />
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="sec-budget">Spend cap</Label>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm text-muted-foreground">$</span>
+                  <Input id="sec-budget" className="w-full" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} />
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="sec-minutes">Time cap</Label>
+                <div className="flex items-center gap-1.5">
+                  <Input id="sec-minutes" className="w-full" inputMode="numeric" value={minutes} onChange={(e) => setMinutes(e.target.value)} />
+                  <span className="text-xs text-muted-foreground">min</span>
+                </div>
+              </div>
             </div>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="sec-minutes">Time cap</Label>
-            <div className="flex items-center gap-1.5">
-              <Input id="sec-minutes" className="w-24" inputMode="numeric" value={minutes} onChange={(e) => setMinutes(e.target.value)} />
-              <span className="text-sm text-muted-foreground">minutes</span>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="sec-instruction">Anything it should know</Label>
+              <Input id="sec-instruction" value={instruction} placeholder="Focus on authentication. Do not test /admin." onChange={(e) => setInstruction(e.target.value)} />
             </div>
-          </div>
-        </div>
-      </Card>
 
-      <Card title="3. Anything it should know" hint="Optional. Tell it where to focus or what to leave alone.">
-        <Input id="sec-instruction" value={instruction} placeholder="Focus on authentication. Do not test /admin." onChange={(e) => setInstruction(e.target.value)} aria-label="Instructions" />
-      </Card>
+            {usesUrl && (
+              <label className="flex items-start gap-2 text-xs text-muted-foreground" data-testid="owner-confirm">
+                <input type="checkbox" className="mt-0.5" checked={owner} onChange={(e) => setOwner(e.target.checked)} />
+                I own these URLs, or I am authorised to test them.
+              </label>
+            )}
 
-      <div className="sticky bottom-0 -mx-1 space-y-2 rounded-xl border border-border/80 bg-background/95 p-3 shadow-sm backdrop-blur">
-        {usesUrl && (
-          <label className="flex items-start gap-2 text-sm" data-testid="owner-confirm">
-            <input type="checkbox" className="mt-1" checked={owner} onChange={(e) => setOwner(e.target.checked)} />
-            I own these URLs, or I am authorised to test them.
-          </label>
-        )}
-        {error && (
-          <div className="space-y-2" data-testid="security-error">
-            <p className="text-xs text-destructive">{error}</p>
-            {fixError && <FixCard fix={fixError} />}
-          </div>
-        )}
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{summary}</span>
-          <span className="hidden text-xs text-muted-foreground sm:inline">⌘↵ runs · ⌘. stops</span>
-          <Button type="button" disabled={!canRun} onClick={() => void run()} data-testid="run-scan">
-            {busy ? <Spinner size="sm" aria-hidden /> : <Play className="size-4" aria-hidden />} Run scan
-          </Button>
+            {error && (
+              <div className="space-y-2" data-testid="security-error">
+                <p className="text-xs text-destructive">{error}</p>
+                {fixError && <FixCard fix={fixError} />}
+              </div>
+            )}
+
+            <Button type="button" className="w-full" disabled={!canRun} onClick={() => void run()} data-testid="run-scan">
+              {busy ? <Spinner size="sm" aria-hidden /> : <Play className="size-4" aria-hidden />} Run scan
+            </Button>
+            <p className="text-center text-[11px] text-muted-foreground">{summary}</p>
+            <p className="hidden text-center text-[11px] text-muted-foreground sm:block">⌘↵ runs · ⌘. stops</p>
+          </section>
         </div>
       </div>
     </div>

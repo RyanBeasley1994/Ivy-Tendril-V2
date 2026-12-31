@@ -1,12 +1,20 @@
 import React from "react";
 import { Spinner } from "@ivy-interactive/components/ui";
-import { ShieldAlert } from "lucide-react";
+import { ChevronRight, ShieldAlert } from "lucide-react";
 import { securityApi as defaultApi, type SecurityApi, type SecurityStatus } from "../../api/securityApi";
 import { describeBridgeError, type ProjectSummary } from "../../types/api";
 import { ScanPanel, ScanTab, StateChip } from "./ScanTab";
 import { SetupTab } from "./SetupTab";
 
 type Tab = "setup" | "scan" | "results" | "guide";
+
+/** A dashboard stat tile for the header strip. */
+const HeaderStat: React.FC<{ label: string; value: React.ReactNode; tone?: "success" | "warning" | "destructive" }> = ({ label, value, tone }) => (
+  <div className="flex min-w-0 flex-col gap-0.5 px-3.5 py-2.5 first:pl-0">
+    <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">{label}</span>
+    <span className={`truncate text-sm font-semibold ${tone === "success" ? "text-success" : tone === "warning" ? "text-warning" : tone === "destructive" ? "text-destructive" : "text-foreground"}`}>{value}</span>
+  </div>
+);
 
 export interface SecurityViewProps {
   projects: ProjectSummary[];
@@ -23,23 +31,27 @@ export interface SecurityViewProps {
 const ResultsTab: React.FC<{ status: SecurityStatus; api: SecurityApi; onChanged: () => void; onResumed: (id: string) => void; projects: ProjectSummary[]; onSendToManager?: (project: string, text: string) => void }> = ({ status, api, onChanged, onResumed, projects, onSendToManager }) => {
   const scans = status.scans ?? [];
   const [open, setOpen] = React.useState<string | null>(null);
-  if (scans.length === 0) return <p className="text-sm text-muted-foreground" data-testid="no-scans">No scans yet. Run one from the Scan tab.</p>;
+  if (scans.length === 0) return <p className="rounded-xl border border-dashed border-border/70 px-3 py-6 text-center text-sm text-muted-foreground" data-testid="no-scans">No scans yet. Run one from the Scan tab.</p>;
   return (
     <div className="space-y-2" data-testid="security-results">
-      {scans.map((s) => (
-        <div key={s.id} className="rounded-xl border border-border/80 p-3">
-          <button type="button" className="flex w-full items-center gap-2 text-left text-sm" onClick={() => setOpen(open === s.id ? null : s.id)} data-testid="scan-row">
-            <StateChip state={s.state} issues={s.status?.foundIssues} />
-            <span className="min-w-0 flex-1 truncate">{(s.targets ?? []).map((t) => t.value).join(", ") || s.id}</span>
-            <span className="text-xs text-muted-foreground">{s.createdAt ? new Date(s.createdAt * 1000).toLocaleString() : ""}</span>
-          </button>
-          {open === s.id && (
-            <div className="mt-3">
-              <ScanPanel id={s.id} status={status} api={api} onStopped={onChanged} onResumed={onResumed} projects={projects} onSendToManager={onSendToManager} bare />
-            </div>
-          )}
-        </div>
-      ))}
+      {scans.map((s) => {
+        const isOpen = open === s.id;
+        return (
+          <div key={s.id} className={`rounded-xl border transition-colors ${isOpen ? "border-primary/40 bg-card" : "border-border/80 bg-card/60"}`}>
+            <button type="button" className="flex w-full items-center gap-2.5 p-3 text-left text-sm" onClick={() => setOpen(isOpen ? null : s.id)} data-testid="scan-row">
+              <ChevronRight className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${isOpen ? "rotate-90" : ""}`} aria-hidden />
+              <StateChip state={s.state} issues={s.status?.foundIssues} />
+              <span className="min-w-0 flex-1 truncate font-medium">{(s.targets ?? []).map((t) => t.label || t.value).join(", ") || s.id}</span>
+              <span className="shrink-0 font-mono text-xs text-muted-foreground">{s.createdAt ? new Date(s.createdAt * 1000).toLocaleString() : ""}</span>
+            </button>
+            {isOpen && (
+              <div className="border-t border-border/60 p-3">
+                <ScanPanel id={s.id} status={status} api={api} onStopped={onChanged} onResumed={onResumed} projects={projects} onSendToManager={onSendToManager} bare />
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 };
@@ -144,23 +156,39 @@ export const SecurityView: React.FC<SecurityViewProps> = ({ projects, api = defa
   }, [tab]);
 
   const tabs: [Tab, string][] = [["setup", "Setup"], ["scan", "Scan"], ["results", "Results"], ["guide", "Guide"]];
+  const scans = status?.scans ?? [];
+  const flagged = scans.filter((s) => s.status?.foundIssues).length;
+  const modelLabel = !status?.model?.route ? "not chosen" : status.model.route === "chatgpt" ? "ChatGPT" : status.model.route === "anthropic" ? "Anthropic" : "Custom";
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-4xl flex-col gap-4 overflow-y-auto p-6" data-testid="security-view">
-      <header className="flex items-center gap-3">
-        <ShieldAlert className="size-6 text-primary" aria-hidden />
-        <div className="min-w-0 flex-1">
-          <h1 className="text-lg font-semibold">Security</h1>
-          <p className="text-xs text-muted-foreground">AI penetration testing of your own code and sites, with Strix, in an isolated container.</p>
-        </div>
-        {status?.enabled && (
-          <span className={`rounded-full px-2 py-0.5 text-[11px] ${status.runnerUp ? "bg-success/15 text-success" : "bg-warning/15 text-warning"}`} data-testid="runner-chip">
-            {status.runnerUp ? "scanner running" : "scanner offline"}
+    <div className="mx-auto flex h-full w-full max-w-5xl flex-col gap-4 overflow-y-auto p-6" data-testid="security-view">
+      <header className="space-y-4 rounded-2xl border border-border/80 bg-card/60 p-4">
+        <div className="flex items-center gap-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
+            <ShieldAlert className="size-5" aria-hidden />
           </span>
+          <div className="min-w-0 flex-1">
+            <h1 className="text-lg font-semibold leading-tight">Security</h1>
+            <p className="text-xs text-muted-foreground">AI penetration testing of your own code and sites, with Strix, in an isolated container.</p>
+          </div>
+          {status?.enabled && (
+            <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${status.runnerUp ? "bg-success/15 text-success" : "bg-warning/15 text-warning"}`} data-testid="runner-chip">
+              <span className={`size-1.5 rounded-full ${status.runnerUp ? "bg-success animate-pulse" : "bg-warning"}`} aria-hidden />
+              {status.runnerUp ? "Scanner running" : "Scanner offline"}
+            </span>
+          )}
+        </div>
+
+        {status?.enabled && (
+          <div className="grid grid-cols-3 divide-x divide-border/60 border-t border-border/60 pt-3 sm:grid-cols-3">
+            <HeaderStat label="Model" value={modelLabel} />
+            <HeaderStat label="Scans run" value={scans.length} />
+            <HeaderStat label="Flagged" value={flagged} tone={flagged > 0 ? "destructive" : "success"} />
+          </div>
         )}
       </header>
 
-      <nav className="flex gap-1 border-b border-border/80" role="tablist">
+      <nav className="inline-flex w-fit gap-1 rounded-lg bg-muted p-1" role="tablist">
         {tabs.map(([id, label]) => (
           <button
             key={id}
@@ -169,7 +197,7 @@ export const SecurityView: React.FC<SecurityViewProps> = ({ projects, api = defa
             aria-selected={tab === id}
             data-testid={`tab-${id}`}
             onClick={() => setTab(id)}
-            className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === id ? "border-primary font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+            className={`rounded-md px-3.5 py-1.5 text-sm transition-colors ${tab === id ? "bg-background font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
           >
             {label}
           </button>
