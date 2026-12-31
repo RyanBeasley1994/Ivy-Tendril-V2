@@ -16,6 +16,24 @@ use tendril_core::git::{query_project_issues, resolve_project_github_repos, Issu
 use tendril_core::models::{ProjectConfig, ProjectVerificationRef, RepoRef};
 use tendril_core::plans::delete_project_plans;
 
+/// Distinct, colourful names from the Ivy palette - the neutrals (`Slate`, `Gray`, ...) and the
+/// app's own semantic tokens (`Primary`, `Destructive`, ...) are left out, since neither reads as
+/// "this project's colour".
+const DEFAULT_COLOR_NAMES: &[&str] = &[
+    "Red", "Orange", "Amber", "Yellow", "Lime", "Green", "Emerald", "Teal", "Cyan", "Sky", "Blue",
+    "Indigo", "Violet", "Purple", "Fuchsia", "Pink", "Rose",
+];
+
+/// A colour for a project nobody picked one for, from its name, so projects created without
+/// choosing a colour still end up looking different from one another rather than all identical.
+fn default_color_for(name: &str) -> String {
+    let mut hash: u32 = 0;
+    for b in name.bytes() {
+        hash = hash.wrapping_mul(31).wrapping_add(u32::from(b));
+    }
+    DEFAULT_COLOR_NAMES[(hash as usize) % DEFAULT_COLOR_NAMES.len()].to_string()
+}
+
 pub async fn list_projects(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let settings = load_config(&state.config_path).unwrap_or_default();
     Json(settings.projects)
@@ -138,7 +156,7 @@ pub async fn create_project(
     }
 
     let color = if req.color.trim().is_empty() {
-        "Blue".to_string()
+        default_color_for(&name)
     } else {
         req.color.trim().to_string()
     };
@@ -798,6 +816,17 @@ mod tests {
     use super::*;
     use axum::http::Uri;
     use tendril_core::git::IssueCategory;
+
+    #[test]
+    fn default_color_differs_for_different_names_and_is_stable_for_one() {
+        let a = default_color_for("Monorepo-Propfirm");
+        let b = default_color_for("tradopay-monorepo");
+        let c = default_color_for("exeterstarlites");
+        assert!(DEFAULT_COLOR_NAMES.contains(&a.as_str()));
+        assert_ne!(a, b);
+        assert_ne!(b, c);
+        assert_eq!(a, default_color_for("Monorepo-Propfirm"));
+    }
 
     #[test]
     fn test_issue_query_params_deserialization_defaults() {

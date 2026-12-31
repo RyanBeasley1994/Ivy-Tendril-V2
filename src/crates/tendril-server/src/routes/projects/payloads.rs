@@ -115,8 +115,10 @@ pub struct CreateProjectRequest {
     pub extra: ExtraKeys,
 }
 
+/// Empty, not a fixed colour name: `create_project` reads "no colour chosen" as empty and picks one
+/// from the project's own name, so projects nobody coloured by hand do not all land on the same one.
 fn default_project_color() -> String {
-    "Blue".to_string()
+    String::new()
 }
 
 /// A partial update to a project's [`AgentSecurityConfig`]: every field is `Option`, and only the

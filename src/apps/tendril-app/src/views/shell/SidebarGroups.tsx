@@ -332,7 +332,7 @@ export const SidebarGroups: React.FC<Props> = ({
           onClick={() => onOpenProject(project)}
           aria-current={activeProject === project ? "page" : undefined}
           className={cn(
-            "flex min-h-[64px] w-full items-center gap-3 rounded-2xl py-2 text-left text-[14px] transition-colors",
+            "flex min-h-[56px] w-full items-center gap-3 rounded-2xl py-2 text-left text-[14px] transition-colors",
             filtering || !groups.length ? "pl-2.5" : "pl-5",
             groupId !== OTHER_ID ? "pr-8" : "pr-2",
             activeProject === project
@@ -346,7 +346,7 @@ export const SidebarGroups: React.FC<Props> = ({
           <span
             aria-hidden="true"
             style={{ background: avatarBackground(project, tint) }}
-            className="grid size-11 shrink-0 place-items-center rounded-2xl text-[17px] font-semibold uppercase text-white shadow-sm"
+            className="grid size-8 shrink-0 place-items-center rounded-xl text-[13px] font-semibold uppercase text-white shadow-sm"
           >
             {Array.from(project)[0]}
           </span>
