@@ -1,6 +1,6 @@
 import React from "react";
 import { Button, Input, Label, Spinner } from "@ivy-interactive/components/ui";
-import { Bug, ExternalLink, FolderGit2, Globe, Play, Send, Square, Trash2 } from "lucide-react";
+import { Bug, CheckCircle2, ExternalLink, FolderGit2, Globe, Play, Send, Square, Trash2 } from "lucide-react";
 import type { ScanDetail, ScanMode, SecurityApi, SecurityStatus, SecurityTarget } from "../../api/securityApi";
 import { describeBridgeError, type ProjectSummary } from "../../types/api";
 import { openUrl } from "../../utils/opener";
@@ -40,6 +40,29 @@ export const managerDraft = (detail: ScanDetail, reports: { name: string; text: 
   );
 };
 
+type SentRecord = { project: string; at: number };
+
+const SENT_KEY = "security.sentReports";
+const sentMapKey = (scanId: string, reportName: string) => `${scanId}:${reportName}`;
+
+/** Which findings have already been sent to a manager, and where, so re-opening a scan still shows
+ * it. Keyed by scan id + report file name (same file, so renamed reports just look unsent again). */
+const loadSent = (): Record<string, SentRecord> => {
+  try {
+    return JSON.parse(localStorage.getItem(SENT_KEY) ?? "{}") as Record<string, SentRecord>;
+  } catch {
+    return {};
+  }
+};
+
+const saveSent = (scanId: string, reportNames: string[], project: string): Record<string, SentRecord> => {
+  const all = loadSent();
+  const at = Date.now();
+  for (const name of reportNames) all[sentMapKey(scanId, name)] = { project, at };
+  localStorage.setItem(SENT_KEY, JSON.stringify(all));
+  return all;
+};
+
 /** The project the findings go to: the scanned project's own, else the last one used, else the first. */
 const defaultManagerProject = (detail: ScanDetail, projects: ProjectSummary[]): string => {
   const own = (detail.targets ?? []).map((t) => t.label).find((l) => l && projects.some((p) => p.name === l));
@@ -48,8 +71,8 @@ const defaultManagerProject = (detail: ScanDetail, projects: ProjectSummary[]): 
 };
 
 /** Hands the findings to a project's manager as a draft in its chat. Nothing is sent until the user sends it. */
-const ManagerBar: React.FC<{ projects: ProjectSummary[]; value: string; onChange: (p: string) => void; count: number; onSendAll: () => void }> = ({
-  projects, value, onChange, count, onSendAll,
+const ManagerBar: React.FC<{ projects: ProjectSummary[]; value: string; onChange: (p: string) => void; count: number; allSent: boolean; onSendAll: () => void }> = ({
+  projects, value, onChange, count, allSent, onSendAll,
 }) => (
   <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/60 p-2.5" data-testid="manager-bar">
     <span className="text-xs text-muted-foreground">Send to project manager:</span>
@@ -58,10 +81,16 @@ const ManagerBar: React.FC<{ projects: ProjectSummary[]; value: string; onChange
         <option key={p.name} value={p.name}>{p.name}</option>
       ))}
     </select>
-    <Button type="button" size="sm" onClick={onSendAll} data-testid="send-all">
-      <Send className="size-3.5" aria-hidden /> Send all {count}
+    <Button type="button" size="sm" variant={allSent ? "outline" : "default"} onClick={onSendAll} data-testid="send-all">
+      <Send className="size-3.5" aria-hidden /> {allSent ? "Resend all" : "Send all"} {count}
     </Button>
-    <span className="text-xs text-muted-foreground">It opens as a draft in the manager chat, and you send it.</span>
+    {allSent ? (
+      <span className="inline-flex items-center gap-1 text-xs text-success" data-testid="all-sent-badge">
+        <CheckCircle2 className="size-3.5" aria-hidden /> All sent, being handled
+      </span>
+    ) : (
+      <span className="text-xs text-muted-foreground">It opens as a draft in the manager chat, and you send it.</span>
+    )}
   </div>
 );
 
@@ -75,6 +104,7 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
   const [error, setError] = React.useState<string | null>(null);
   const logRef = React.useRef<HTMLPreElement>(null);
   const [managerProject, setManagerProject] = React.useState<string | null>(null);
+  const [sent, setSent] = React.useState<Record<string, SentRecord>>(() => loadSent());
 
   React.useEffect(() => {
     let live = true;
@@ -126,7 +156,10 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
   const sendToManager = (reports: { name: string; text: string }[]) => {
     localStorage.setItem("security.managerProject", toProject);
     onSendToManager?.(toProject, managerDraft(detail, reports));
+    setSent(saveSent(id, reports.map((r) => r.name), toProject));
   };
+  const sentOf = (reportName: string): SentRecord | undefined => sent[sentMapKey(id, reportName)];
+  const allSent = detail.reports.length > 0 && detail.reports.every((r) => sentOf(r.name));
 
   return (
     <div className="space-y-3" data-testid="scan-panel">
@@ -202,21 +235,35 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
           <p className="flex items-center gap-1.5 text-sm font-medium">
             <Bug className="size-4 text-destructive" aria-hidden /> Findings ({detail.reports.length})
           </p>
-          {canSend && <ManagerBar projects={projectList} value={toProject} onChange={setManagerProject} count={detail.reports.length} onSendAll={() => sendToManager(detail.reports)} />}
-          {detail.reports.map((r) => (
-            <details key={r.name} className="rounded-lg border border-border/80 border-l-4 border-l-destructive/70 p-3">
-              <summary className="cursor-pointer text-sm font-medium">{reportTitle(r)}</summary>
-              <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap text-[12px] leading-relaxed">{r.text}</pre>
-              <div className="mt-2 flex items-center gap-3">
-                <p className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">{r.name}</p>
-                {canSend && (
-                  <Button type="button" size="sm" variant="outline" onClick={() => sendToManager([r])} data-testid="send-one">
-                    <Send className="size-3.5" aria-hidden /> Send to {toProject}
-                  </Button>
-                )}
-              </div>
-            </details>
-          ))}
+          {canSend && <ManagerBar projects={projectList} value={toProject} onChange={setManagerProject} count={detail.reports.length} allSent={allSent} onSendAll={() => sendToManager(detail.reports)} />}
+          {detail.reports.map((r) => {
+            const record = sentOf(r.name);
+            return (
+              <details key={r.name} className="rounded-lg border border-border/80 border-l-4 border-l-destructive/70 p-3">
+                <summary className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+                  <span className="min-w-0 flex-1 truncate">{reportTitle(r)}</span>
+                  {record && (
+                    <span
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success"
+                      title={`Sent to ${record.project} ${new Date(record.at).toLocaleString()}`}
+                      data-testid="sent-badge"
+                    >
+                      <CheckCircle2 className="size-3 shrink-0" aria-hidden /> Sent to {record.project}
+                    </span>
+                  )}
+                </summary>
+                <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap text-[12px] leading-relaxed">{r.text}</pre>
+                <div className="mt-2 flex items-center gap-3">
+                  <p className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">{r.name}</p>
+                  {canSend && (
+                    <Button type="button" size="sm" variant="outline" onClick={() => sendToManager([r])} data-testid="send-one">
+                      <Send className="size-3.5" aria-hidden /> {record ? `Resend to ${toProject}` : `Send to ${toProject}`}
+                    </Button>
+                  )}
+                </div>
+              </details>
+            );
+          })}
         </div>
       )}
     </div>

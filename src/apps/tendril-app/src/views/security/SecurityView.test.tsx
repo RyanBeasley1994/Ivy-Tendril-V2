@@ -170,3 +170,24 @@ test("findings can be sent to a project manager as a draft", async () => {
   fireEvent.click(screen.getByTestId("send-one"));
   expect(send).toHaveBeenCalledTimes(2);
 });
+
+test("a sent finding shows a status badge and survives a re-render", async () => {
+  const send = vi.fn();
+  const api = makeApi(ready);
+  const { unmount } = render(<SecurityView projects={projects} api={api as unknown as SecurityApi} onSendToManager={send} />);
+  const [code] = await screen.findAllByTestId("target-pick");
+  fireEvent.click(code);
+  fireEvent.click(screen.getByTestId("run-scan"));
+  expect(screen.queryByTestId("sent-badge")).toBeNull();
+  fireEvent.click(await screen.findByTestId("send-all"));
+  expect(await screen.findByTestId("sent-badge")).toHaveTextContent("Sent to Shop");
+  expect(screen.getByTestId("all-sent-badge")).toBeInTheDocument();
+  expect(screen.getByTestId("send-one")).toHaveTextContent("Resend to Shop");
+  // The badge is stored outside React state, so it is still there after the component remounts.
+  unmount();
+  render(<SecurityView projects={projects} api={api as unknown as SecurityApi} onSendToManager={send} />);
+  const [codeAgain] = await screen.findAllByTestId("target-pick");
+  fireEvent.click(codeAgain);
+  fireEvent.click(screen.getByTestId("run-scan"));
+  expect(await screen.findByTestId("sent-badge")).toBeInTheDocument();
+});
