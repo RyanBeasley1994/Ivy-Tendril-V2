@@ -209,6 +209,9 @@ pub fn stage_code_target(value: &str) -> Result<String, String> {
 
 fn stage_code_target_in(value: &str, workspace: &FsPath) -> Result<String, String> {
     let src = FsPath::new(value);
+    if src.is_dir() {
+        pull_latest(src);
+    }
     if value.starts_with("/workspace") || !workspace.is_dir() || !src.is_dir() {
         return Ok(value.to_string());
     }
@@ -232,6 +235,16 @@ fn stage_code_target_in(value: &str, workspace: &FsPath) -> Result<String, Strin
     }
     .map_err(|e| format!("Could not copy {value} for the scan: {e}"))?;
     Ok(format!("/workspace/.strix-scans/{name}"))
+}
+
+/// Brings a git checkout up to date before it's scanned, so results reflect what's on the remote
+/// rather than a stale local copy. Best-effort: a repo with no remote, a detached HEAD, or local
+/// changes that would block a fast-forward is scanned as it stands instead of failing the scan.
+fn pull_latest(repo: &FsPath) {
+    if !repo.join(".git").exists() {
+        return;
+    }
+    let _ = std::process::Command::new("git").arg("-C").arg(repo).args(["pull", "--ff-only"]).output();
 }
 
 /// Files over this size are binaries, dumps or archives, not code a scan needs.
