@@ -1383,8 +1383,8 @@ export const tauriClient = {
     );
   },
 
-  /** A call to the Security view's routes (`/api/security/*`). */
-  async securityRequest<T>(this: void, method: "GET" | "POST" | "PUT", path: string, body?: unknown): Promise<T> {
+  /** A call to the Strix dashboard-link route (`/api/security/*`). */
+  async securityRequest<T>(this: void, method: "GET", path: string, body?: unknown): Promise<T> {
     return invokeOrFetch<T>(
       "cmd_security_request",
       { method, path, body: body ?? null },

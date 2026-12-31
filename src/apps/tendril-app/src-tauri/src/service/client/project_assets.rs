@@ -50,6 +50,7 @@ impl TendrilClient {
             "GET" => reqwest::Method::GET,
             "POST" => reqwest::Method::POST,
             "PUT" => reqwest::Method::PUT,
+            "DELETE" => reqwest::Method::DELETE,
             _ => return Err(BridgeError::new("SECURITY_BAD_REQUEST", "Unsupported method")),
         };
         let clean = path.strip_prefix("/api/security/").map(|rest| !rest.is_empty() && rest.split('/').all(|part| {

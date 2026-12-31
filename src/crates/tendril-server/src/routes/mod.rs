@@ -195,15 +195,9 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         // SSH keys for the machine's shell user, when the server is set up to manage them
         .route("/api/ssh-keys", get(ssh_keys::list_handler).post(ssh_keys::create_handler))
         .route("/api/ssh-keys/:fingerprint", delete(ssh_keys::revoke_handler))
-        // The Strix security scanner (a container of its own in coding-env), when the server is set up for it
-        .route("/api/security/status", get(security::status_handler))
-        .route("/api/security/model", put(security::model_handler))
-        .route("/api/security/chatgpt-login", post(security::login_handler))
-        .route("/api/security/targets", put(security::targets_handler))
-        .route("/api/security/scans", get(security::list_scans_handler).post(security::create_scan_handler))
-        .route("/api/security/scans/:id", get(security::scan_handler))
-        .route("/api/security/scans/:id/stop", post(security::stop_scan_handler))
-        .route("/api/security/scans/:id/manager-ack", post(security::manager_ack_handler))
+        // The Strix security scanner (a container of its own in coding-env): mints a fresh
+        // one-time token for its viewer dashboard, when the server is set up for it.
+        .route("/api/security/dashboard-link", get(security::dashboard_link_handler))
         // Browser push for the installed web app
         .route("/api/push/status", get(push::status_handler))
         .route("/api/push/subscribe", post(push::subscribe_handler))

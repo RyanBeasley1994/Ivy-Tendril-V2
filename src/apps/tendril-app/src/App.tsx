@@ -21,7 +21,6 @@ import { chatStore } from "./state/chatStore";
 import { requestManagerTab } from "./views/projects/managerChat";
 import { notificationsStore } from "./state/notificationsStore";
 import { serviceStore } from "./state/serviceStore";
-import { SecurityView } from "./views/security/SecurityView";
 import { bridge } from "./api/bridge";
 import { chatApi } from "./api/chatApi";
 import {
@@ -32,6 +31,7 @@ import {
   onServiceStatus,
 } from "./api/events";
 import { applyChangeEvent } from "./api/changes";
+import { openSecurityDashboard } from "./utils/openSecurityDashboard";
 import {
   describeBridgeError,
   type OnboardingStatus,
@@ -395,12 +395,12 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // ⌘⇧S opens the Security view from anywhere.
+  // ⌘⇧S opens the Strix dashboard from anywhere.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        uiStore.setActiveNav("security");
+        void openSecurityDashboard();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -1303,30 +1303,6 @@ export const App: React.FC = () => {
           />
         );
 
-      case "security":
-        return (
-          <SecurityView
-            projects={projects}
-            onSendToManager={async (project, text) => {
-              try {
-                const { chatStore } = await import("./state/chatStore");
-                await chatStore.connect();
-                const { id } = await bridge.getProjectManager(project);
-                await chatStore.selectSession(id);
-                const { queued } = await chatStore.sendOrQueue(text);
-                notificationsStore.notifySuccess(
-                  queued ? "Queued" : "Sent",
-                  queued ? `${project}'s manager is busy. Queued behind its current turn.` : `Sent to ${project}'s manager.`,
-                );
-                return true;
-              } catch (e) {
-                notificationsStore.notifyError(describeBridgeError(e), "Could not send to the manager");
-                return false;
-              }
-            }}
-          />
-        );
-
       case "support":
         return <SupportView projects={projects} initialTicket={uiState.pageArgs.ticket} />;
 
@@ -1473,7 +1449,14 @@ export const App: React.FC = () => {
         serviceInfo={serviceState.info}
         connectionStatus={serviceState.status}
         reconnectCountdown={serviceState.reconnectCountdown}
-        onSelectNav={(nav) => uiStore.setActiveNav(nav)}
+        onSelectNav={(nav) => {
+          // The Security button has no page of its own anymore: it only opens the Strix dashboard.
+          if (nav === "security") {
+            void openSecurityDashboard();
+            return;
+          }
+          uiStore.setActiveNav(nav);
+        }}
         /* V1 `SelectSession`, which redirects with `tabId: tab.Id` (`TendrilAppShell.SelectSession`).
            `setActiveNav` was the wrong seam: it passes its argument as an *appId*, so navigation
            rule 1 - the one that reveals an existing pane - was never reached and rule 4 fired
