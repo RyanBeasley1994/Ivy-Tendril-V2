@@ -32,7 +32,35 @@ export interface ManagerRequest {
   project?: string;
 }
 
+/** One finding as Strix recorded it (`vulnerabilities.json`): every field the scan filled in. */
+export interface Finding {
+  id?: string;
+  title?: string;
+  severity?: string;
+  cvss?: number | null;
+  cve?: string | null;
+  cwe?: string | string[] | null;
+  target?: string | null;
+  endpoint?: string | null;
+  method?: string | null;
+  timestamp?: string | number | null;
+  description?: string | null;
+  impact?: string | null;
+  technical_analysis?: string | null;
+  assumptions?: string | null;
+  evidence?: string | null;
+  poc_description?: string | null;
+  poc_script_code?: string | null;
+  remediation_steps?: string | null;
+  fix_effort?: string | null;
+  code_locations?: { file: string; start_line?: number; end_line?: number; fix_before?: string; fix_after?: string }[] | null;
+}
+
 export interface ScanDetail extends ScanSummary {
+  /** The structured findings, the executive report and the run's own record, when Strix wrote them. */
+  findings?: Finding[];
+  executiveReport?: string;
+  run?: Record<string, unknown> | null;
   log: string;
   reports: { name: string; text: string }[];
   managerRequests?: ManagerRequest[];

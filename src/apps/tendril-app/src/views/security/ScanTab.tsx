@@ -4,7 +4,8 @@ import { Bug, CheckCircle2, ExternalLink, FileDown, FolderGit2, Gauge, Globe, La
 import type { ScanDetail, ScanMode, SecurityApi, SecurityStatus, SecurityTarget } from "../../api/securityApi";
 import { describeBridgeError, type ProjectSummary } from "../../types/api";
 import { openUrl } from "../../utils/opener";
-import { diagnose, exportReportAsPdf, FINISHED, FixCard, stripAnsi } from "./parts";
+import { diagnose, exportReportAsMarkdown, exportReportAsPdf, FINISHED, FixCard, stripAnsi } from "./parts";
+import { scanReportMarkdown, scanReportName } from "./scanReport";
 
 /** Strix's live dashboard runs on this port in the scanner's container; the app forwards it. */
 const VIEWER_PORT = 8089;
@@ -250,6 +251,20 @@ export const ScanPanel: React.FC<{ id: string; status: SecurityStatus; api: Secu
         <p className="rounded-lg border border-dashed border-border/70 px-3 py-4 text-center text-xs text-muted-foreground">
           No findings yet. They appear here as Strix confirms them.
         </p>
+      )}
+      {FINISHED.includes(detail.state) && (detail.reports.length > 0 || (detail.findings?.length ?? 0) > 0) && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/80 bg-card/60 p-3" data-testid="full-export">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium">Full scan report</p>
+            <p className="text-xs text-muted-foreground">Every finding in full: evidence, proof of concept and exploitation, impact, fix and code changes, plus the scan's settings, outcome and log.</p>
+          </div>
+          <Button type="button" size="sm" onClick={() => void exportReportAsPdf(scanReportName(detail), scanReportMarkdown(detail))} data-testid="export-full-pdf">
+            <FileDown className="size-3.5" aria-hidden /> PDF
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => void exportReportAsMarkdown(scanReportName(detail), scanReportMarkdown(detail))} data-testid="export-full-md">
+            <FileDown className="size-3.5" aria-hidden /> Markdown
+          </Button>
+        </div>
       )}
       {detail.reports.length > 0 && (
         <div className="space-y-2.5" data-testid="scan-reports">

@@ -472,6 +472,14 @@ fn tail(text: &str, max: usize) -> String {
     text.chars().skip(skip).collect()
 }
 
+/// The findings Strix recorded for a run (`vulnerabilities.json`), as written, at most 300 of them.
+fn run_findings(run_dir: &FsPath) -> Vec<Value> {
+    match read_json(&run_dir.join("vulnerabilities.json")) {
+        Some(Value::Array(items)) => items.into_iter().filter(Value::is_object).take(300).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Markdown reports Strix wrote under one run folder, newest first, each capped in size.
 fn reports(run_dir: &FsPath) -> Vec<Value> {
     let mut found = Vec::new();
@@ -504,10 +512,18 @@ pub fn scan_detail(dir: &FsPath, id: &str) -> Option<Value> {
     entry["log"] = json!(tail(&log, 8000));
     // Strix names its own run folder; the runner records which one this scan produced.
     let strix_run = entry["status"]["strixRun"].as_str().filter(|n| valid_run_name(n)).map(str::to_string);
-    entry["reports"] = json!(match strix_run {
+    entry["reports"] = json!(match &strix_run {
         Some(name) => reports(&dir.join("work").join("strix_runs").join(name)),
         None => Vec::new(),
     });
+    // The structured record of the run, for the full export: every finding with all its fields (evidence,
+    // proof of concept, exploitation detail, fix), the executive report, and the run's own summary.
+    if let Some(name) = &strix_run {
+        let folder = dir.join("work").join("strix_runs").join(name);
+        entry["findings"] = json!(run_findings(&folder));
+        entry["executiveReport"] = json!(std::fs::read_to_string(folder.join("penetration_test_report.md")).map(|t| tail(&t, 120_000)).unwrap_or_default());
+        entry["run"] = read_json(&folder.join("run.json")).unwrap_or(Value::Null);
+    }
     entry["managerRequests"] = json!(match strix_run_dir(dir, entry.get("status")) {
         Some(run) => manager_requests(&run),
         None => Vec::new(),
@@ -729,6 +745,12 @@ mod tests {
         assert_eq!(scan_entry(d.path(), id)["managerPending"], 1);
         let detail = scan_detail(d.path(), id).unwrap();
         assert_eq!((detail["managerRequests"][0]["message"].as_str(), detail["managerRequests"][0]["status"].as_str()), (Some("fix it"), Some("requested")));
+
+        let folder = d.path().join("work").join("strix_runs").join("site_1");
+        std::fs::write(folder.join("vulnerabilities.json"), r#"[{"id":"vuln-1","title":"SQLi","evidence":"proof"},"junk"]"#).unwrap();
+        std::fs::write(folder.join("penetration_test_report.md"), "# Executive").unwrap();
+        let full = scan_detail(d.path(), id).unwrap();
+        assert_eq!((full["findings"].as_array().map(Vec::len), full["findings"][0]["evidence"].as_str(), full["executiveReport"].as_str()), (Some(1), Some("proof"), Some("# Executive")));
 
         ack_manager_request(d.path(), id, "vuln-1", "Shop").unwrap();
         assert_eq!(scan_entry(d.path(), id)["managerPending"], 0);

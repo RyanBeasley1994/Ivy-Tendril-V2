@@ -122,14 +122,11 @@ export function markdownToHtml(md: string): string {
   return out.join("\n");
 }
 
-/** Saves a report as a PDF: a save dialog in the desktop app, a download in a browser. The PDF is built
- * here (see pdf.ts) because the desktop webview has no print panel to "Save as PDF" from. */
-export async function exportReportAsPdf(title: string, markdown: string): Promise<void> {
-  const bytes = markdownToPdf(markdown);
-  const name = `${title.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "security-report"}.pdf`;
+/** Hands bytes to the user as a file: a save dialog in the desktop app, a download in a browser. */
+async function saveFile(name: string, bytes: Uint8Array, type: string, filter: { name: string; extensions: string[] }): Promise<void> {
   try {
     if (isTauri()) {
-      const path = await save({ defaultPath: name, filters: [{ name: "PDF", extensions: ["pdf"] }] });
+      const path = await save({ defaultPath: name, filters: [filter] });
       if (!path) return;
       let bin = "";
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -137,7 +134,7 @@ export async function exportReportAsPdf(title: string, markdown: string): Promis
       notificationsStore.notifySuccess("Saved", `Saved ${name}.`);
       return;
     }
-    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/pdf" }));
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
     const a = document.createElement("a");
     a.href = url;
     a.download = name;
@@ -146,8 +143,21 @@ export async function exportReportAsPdf(title: string, markdown: string): Promis
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   } catch (e) {
-    notificationsStore.notifyError(describeBridgeError(e), "Could not save the PDF");
+    notificationsStore.notifyError(describeBridgeError(e), `Could not save ${name}`);
   }
+}
+
+const safeName = (title: string) => title.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "security-report";
+
+/** Saves a report as a PDF. The PDF is built here (see pdf.ts) because the desktop webview has no print
+ * panel to "Save as PDF" from. */
+export async function exportReportAsPdf(title: string, markdown: string): Promise<void> {
+  await saveFile(`${safeName(title)}.pdf`, markdownToPdf(markdown), "application/pdf", { name: "PDF", extensions: ["pdf"] });
+}
+
+/** Saves a report as a Markdown file. */
+export async function exportReportAsMarkdown(title: string, markdown: string): Promise<void> {
+  await saveFile(`${safeName(title)}.md`, new TextEncoder().encode(markdown), "text/markdown", { name: "Markdown", extensions: ["md"] });
 }
 
 export interface Fix {
